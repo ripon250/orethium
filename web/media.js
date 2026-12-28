@@ -153,7 +153,16 @@ function mediaURL(root,dispose) {
   observer.observe(document.querySelector('#main'),{childList:true});
   return blob=>{
     release();
-    if(blob && root.isConnected) href = URL.createObjectURL(blob);
+    if(blob && root.isConnected) {
+      const objectURL = URL.createObjectURL(blob);
+      const prefix = 'blob:'+location.origin+'/';
+      if(!objectURL.startsWith(prefix) ||
+          !/^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i.test(objectURL.slice(prefix.length))){
+        URL.revokeObjectURL(objectURL);
+        throw Error('Invalid local media URL.');
+      }
+      href = objectURL;
+    }
     return href;
   };
 }
@@ -388,6 +397,20 @@ export function mountMedia(ctx) {
   const preview=root.querySelector('#md-preview');
   const issue=post.querySelector('.md-error');
   let mode='post',kind='text',revision=0;
+  async function previewAsset(media,file,selectedKind) {
+    // Validate the actual container using the publisher's rules before decoding.
+    // A new selection or a route change disconnects the old preview element.
+    try {
+      const draft=await buildPublication({kind:selectedKind,title:'Local preview',file,recipient:''});
+      if(!media.isConnected || asset.files[0]!==file)return;
+      const bytes=Uint8Array.from(atob(draft.data),c=>c.charCodeAt(0));
+      media.src=localURL(new Blob([bytes],{type:draft.mime}));
+    } catch {
+      if(!media.isConnected || asset.files[0]!==file)return;
+      media.remove();
+      issue.textContent='Cannot preview this file. Check its format and contents.';
+    }
+  }
   function previewCopy() {
     counter.textContent=caption.value.length.toLocaleString('en-US')+' / 1,600';
     const title=preview.querySelector('[data-md-title]'), message=find(preview, '[data-md-caption]', HTMLElement);
@@ -427,7 +450,7 @@ export function mountMedia(ctx) {
         info.append(name,' · '+byteSize(file.size));
         preview.querySelector('.md-illustration').replaceWith(media,info);
         fallbackPreview(preview);
-        media.src=localURL(file);
+        void previewAsset(media,file,kind);
       } else {
         issue.textContent='Choose a supported '+kind+' within the size limit.';
       }

@@ -154,6 +154,10 @@ async function publication(kind,file,title,caption,to) {
       await upload('compose','asset',{...file,buffer:Buffer.alloc(384*1024+1)});
       await wait('#md-compose .md-error:not(:empty)');
     }
+    await upload('compose','asset',{...file,buffer:Buffer.from('uncoded content')});
+    await wait('#md-compose .md-error:not(:empty)');
+    assert.match(await select('#md-compose .md-error').textContent(),/Cannot preview/);
+    assert.equal(await select('#md-preview [src]').count(),0);
     const fileLabel='Design &amp; <b>draft</b>.'+(kind==='image'?'png':'webm');
     await upload('compose','asset',{...file,name:fileLabel});
     const label=select('#md-preview small bdi');
@@ -163,7 +167,8 @@ async function publication(kind,file,title,caption,to) {
     await wait('#md-preview .md-picture');
     await page.waitForFunction(()=>{
       const el=document.querySelector('#md-preview .md-picture');
-      return el instanceof HTMLImageElement ? el.naturalWidth>0 : el instanceof HTMLVideoElement && el.videoWidth>0;
+      return el?.getAttribute('src')?.startsWith('blob:'+location.origin+'/') &&
+        (el instanceof HTMLImageElement ? el.naturalWidth>0 : el instanceof HTMLVideoElement && el.videoWidth>0);
     });
   }
   if(kind==='text') {

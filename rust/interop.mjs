@@ -71,13 +71,22 @@ try {
   ].map((action, i) => signTx(wallet, i + 1, {...action,network}))
   await submit('validator', { mode: 'stop', id: 4 })
   await submit('submit', { txs })
-  const account = await cmd('account', wallet.address)
-  assert(account.includes(wallet.address))
+  const hidden = 'ACCOUNT RESPONSE VALID - DETAILS HIDDEN'
+  assert.equal((await cmd('account', wallet.address)).trim(), hidden)
+  assert.equal((await cmd('account', address, hash)).trim(), hidden)
+  await assert.rejects(cmd('account', '--show', wallet.address), {
+    stdout: '',
+    stderr: /^OTH: Account details require an interactive terminal\r?\n$/,
+  })
+  await assert.rejects(cmd('account', '--show'), /Expected an OTH address/)
+  await assert.rejects(cmd('account', wallet.address, hash, 'unexpected'), /Unexpected account arguments/)
   await assert.rejects(cmd('account', 'oth' + wallet.address.slice(3)), /Invalid OTH address/)
-  assert.match(account, /995\.999999 OTH/)
-  assert.match(account, /STAKED\s+3 OTH/)
-  assert.match(account, /NONCE\s+4/)
-  assert.match(await cmd('account', address), /1\.000001 OTH/)
+  const account = await get('account/' + wallet.address)
+  assert.equal(account.address, wallet.address)
+  assert.equal(account.balance, 995_999_999)
+  assert.equal(account.staked, 3 * UNIT)
+  assert.equal(account.nonce, 4)
+  assert.equal((await get('account/' + address)).balance, 1_000_001)
   assert.match(await cmd('status'), /3\/4/)
   assert.equal((await get('state')).contracts[id].value, -17)
   const report = await cmd('verify', hash)

@@ -1,7 +1,7 @@
 //! Local validator client and offline transfer signing. Amounts are integer micro-OTH.
 
 mod transfer;
-pub use transfer::{HybridSigningKey, sign_transfer, signing_address};
+pub use transfer::{HybridSigningKey, next_transaction_sequence, sign_transfer, signing_address};
 mod verify;
 pub use verify::{Verification, authenticated_signer, verify_transaction};
 mod protected;
@@ -350,7 +350,7 @@ impl Status {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Deserialize)]
 pub struct Account {
     #[serde(default)]
     pub rewards: u64,
@@ -360,6 +360,13 @@ pub struct Account {
     pub balance: u64,
     pub staked: u64,
     pub nonce: u64,
+}
+
+// An accidental debug log should not correlate a queried address with its holdings.
+impl std::fmt::Debug for Account {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Account { details hidden }")
+    }
 }
 
 pub struct Client {

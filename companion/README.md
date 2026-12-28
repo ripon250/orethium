@@ -2,9 +2,11 @@
 
 This optional native viewer tracks one **public** Orethium devnet address over a USB connection to a trusted computer. It is separate from the offline wallet. It cannot create a wallet, hold keys, approve a transaction or sign a message. Never paste a private key, recovery phrase, password or backup into this app.
 
-## Verify build 14
+## Verify build 15
 
-Place the downloaded APK and signed `Orethium-0.11.0-Builds.json` in the same directory. From a trusted checkout with an independently confirmed public key pin run `node tools/verify-downloads.mjs ../downloads Orethium-Portfolio-0.11.0-android-debug.apk`, replacing the directory as needed. Check Android build code 14 and the signing identity before updating. The read-only companion needs network access to the forwarded local reader. It never needs a wallet unlock.
+Place the downloaded APK and signed `Orethium-0.11.0-Builds.json` in the same directory. From a trusted checkout with an independently confirmed public key pin run `node tools/verify-downloads.mjs ../downloads Orethium-Portfolio-0.11.0-android-debug.apk`, replacing the directory as needed. Check Android build code 15 and the signing identity before updating. The read-only companion needs network access to the forwarded local reader. It never needs a wallet unlock.
+
+The address field checks exactly 61 ASCII characters after trimming. It preserves the mixed-case address and rejects oversized input before copying the text. This local format check does not establish account ownership.
 
 ## Connect your reader
 

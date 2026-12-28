@@ -65,16 +65,24 @@ async function openVault(item,pass) {
     throw e
   }
 }
-const esc = value => String(value).replace(/[&<>"']/g, c => ({
-  '&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'
-})[c])
 const btn = (id,label,icon='',cls='') =>
   '<button type="button" id="'+id+'" class="'+cls+'">'+icon+label+'</button>'
 const password = (id,label) => '<label>'+label+'<input type="password" id="'+id+'" required maxlength="256" autocomplete="off" autocapitalize="off" spellcheck="false"></label>'
 const head = (title,text) => '<h1>'+title+'</h1><p>'+text+'</p>'
 const hero = '<div class="solar"><img src="oth.png" alt=""></div>'
 const input = (id, label, lines=4) => '<label>'+label+'<textarea id="'+id+'" rows="'+lines+'" maxlength="12000" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" required></textarea></label>'
-const line = (name,value) => '<div class="pair"><small>'+name+'</small><div class="key break">'+esc(value)+'</div></div>'
+// Imported data and signing details never become part of a page template.
+function line(name,value) {
+  const pair=document.createElement('div')
+  pair.className='pair'
+  const label=document.createElement('small')
+  label.textContent=name
+  const detail=document.createElement('div')
+  detail.className='key break'
+  detail.textContent=String(value)
+  pair.append(label,detail)
+  return pair
+}
 const fmt = n => String(Math.floor(n / 1e6)) + (n % 1e6 ? '.' + String(n % 1e6).padStart(6, '0').replace(/0+$/, '') : '')
 let vault, timer, epoch = 0, unlocked = false, busy = false, snapshot = null
 let loading=true, storageError='', readSequence=0, storageRecord=null
@@ -149,10 +157,13 @@ window.addEventListener('pagehide',lock)
 document.addEventListener('pointerdown',resetTimer)
 document.addEventListener('keydown',resetTimer)
 document.addEventListener('input',resetTimer)
-function page(html,back) {
+// Only application-authored markup and bundled icons go into the template.
+function page(markup,back) {
   $('error').hidden = true
   $('lock').hidden = !unlocked
-  main.innerHTML = (back ? btn('back','Back',backIcon,'text back') : '')+html
+  const frame=document.createElement('template')
+  frame.innerHTML = (back ? btn('back','Back',backIcon,'text back') : '')+markup
+  main.replaceChildren(frame.content)
   if (back) $('back').onclick = back
   resetTimer()
   window.scrollTo(0,0)
@@ -162,9 +173,9 @@ async function copy(button,value) {
     if (android) check(android.copy(value), 'Unable to copy.')
     else if (ios) await ios.postMessage({op:'copy',text:value})
     else await navigator.clipboard.writeText(value)
-    const label=button.innerHTML
+    const children=Array.from(button.childNodes)
     button.textContent='Copied'
-    setTimeout(()=>{button.innerHTML=label},1300)
+    setTimeout(()=>{if(button.isConnected)button.replaceChildren(...children)},1300)
   } catch { fail('Select the text and copy it manually.') }
 }
 function form(fn) {
@@ -233,8 +244,9 @@ function landing() {
     return
   }
   page(hero+head('Welcome back','Unlock your local wallet to receive test OTH or sign a transfer.')+
-    '<form>'+suiteBadge()+'<div class="key break">'+esc(vault.address)+'</div>'+password('password','Wallet password')+
+    '<form>'+suiteBadge()+'<div class="key break" id="lockedAddress"></div>'+password('password','Wallet password')+
     '<button type="submit" class="primary">Unlock wallet</button></form>')
+  $('lockedAddress').textContent=vault.address
   form(async alive=>{
     const pass=field('password').value
     field('password').value=''
@@ -270,8 +282,13 @@ function words(){
   for(const n of [12,24]) $('words'+n).onclick=()=>{
     const phrase=newRecoveryPhrase(n)
     page(head('Write down your words','Shown once. Leaving this screen or two minutes of inactivity cancels setup.')+
-      '<ol translate="no" data-sensitive>'+phrase.split(' ').map(w=>'<li>'+w+'</li>').join('')+'</ol>'+
+      '<ol translate="no" data-sensitive id="wordsList"></ol>'+
       '<div class="stack">'+btn('recorded','I recorded every word',keyIcon,'primary')+'</div>',landing)
+    for (const word of phrase.split(' ')) {
+      const item=document.createElement('li')
+      item.textContent=word
+      $('wordsList').append(item)
+    }
     $('recorded').onclick=()=>recover(false,phrase)
   }
 }
@@ -337,10 +354,15 @@ function loadBalances(){
 }
 function balances(){
   if(!snapshot)return btn('balances','Import balances',saveIcon)
-  return '<div class="panel"><div class="eyebrow">Unverified snapshot · #'+snapshot.height+'</div>'+
-    line('Available OTH',fmt(snapshot.available))+line('Staked OTH',fmt(snapshot.staked))+
-    snapshot.tokens.map(([symbol,n])=>line(symbol,fmt(n))).join('')+line('Network',snapshot.network)+line('Block hash',snapshot.tip)+
+  return '<div class="panel"><div class="eyebrow" id="snapshotHeight"></div>'+
     btn('balances','Refresh snapshot',saveIcon)+'</div>'
+}
+function fillBalances(){
+  if(!snapshot)return
+  $('snapshotHeight').textContent='Unverified snapshot · #'+snapshot.height
+  $('balances').before(line('Available OTH',fmt(snapshot.available)),line('Staked OTH',fmt(snapshot.staked)),
+    ...snapshot.tokens.map(([symbol,n])=>line(symbol,fmt(n))),
+    line('Network',snapshot.network),line('Block hash',snapshot.tip))
 }
 function parseJSON(text) {
   check(text.length <= 12000,'JSON exceeds the 12,000 character limit.')
@@ -420,13 +442,15 @@ function setup(restore,previous=false) {
 function home() {
   unlocked=true
   page('<div class="hero"><div class="bar">My address'+btn('copy','',copyIcon,'round')+'</div>'+
-    '<div id="address" class="address">'+esc(vault.address)+'</div>'+suiteBadge()+'</div>'+
+    '<div id="address" class="address"></div>'+suiteBadge()+'</div>'+
     '<div class="stack"><div class="row">'+btn('receive','Receive',qrIcon)+btn('send','Transfer',arrowIcon,'primary')+'</div>'+
     '<div class="panel"><div class="eyebrow">Offline signing</div><h2>From wallet to node</h2>'+
     '<p>Prepare a request on the local Handoff page. Review it here, then return the signed JSON to that page for submission.</p></div>'+
     balances()+btn('backup','Encrypted backup',keyIcon)+(policy().tag?btn('reveal','Export private key',lockIcon):'')+
     (android?.biometric?(wrapped()?'<div class="suite"><b>Biometric</b> Hardware lock active</div>':btn('protect','Device protection',lockIcon)):'')+
     '<small>Track live activity in Explorer. This device locks after two idle minutes.</small></div>')
+  $('address').textContent=vault.address
+  fillBalances()
   $('copy').setAttribute('aria-label','Copy address')
   $('copy').onclick=()=>copy($('copy'),vault.address)
   $('receive').onclick=receive
@@ -438,8 +462,9 @@ function home() {
 }
 function receive() {
   page(head('Receive OTH','Share this public address exactly as shown. Letter case matters.')+
-    '<img class="qr" id="qr" alt="Receiving address QR"><div class="panel key address">'+esc(vault.address)+'</div>'+
+    '<img class="qr" id="qr" alt="Receiving address QR"><div class="panel key address" id="receivingAddress"></div>'+
     '<div class="stack">'+btn('copy','Copy address',copyIcon,'primary')+btn('invoice','Create payment request',qrIcon)+'</div>',home)
+  $('receivingAddress').textContent=vault.address
   $('invoice').onclick=invoice
   const image=$('qr')
   if(!(image instanceof HTMLImageElement))throw Error('Missing address QR')
@@ -464,10 +489,11 @@ function invoice() {
     readRequest(request,request.network,validAddress)
     const text=JSON.stringify(request)
     page(head('Payment request','Share this unsigned JSON with the payer. Open the file in Connect to inspect the request before paying.')+
-      '<div class="stack"><div class="panel">'+line('Recipient',request.to)+line('Amount',fmt(request.amount)+' OTH')+
-      line('Reference',request.reference)+line('Valid until',new Date(request.expiresAt).toISOString())+'</div>'+
+      '<div class="stack"><div class="panel" id="invoiceDetails"></div>'+
       '<textarea aria-label="Payment request" rows="4" id="invoiceJson" readonly spellcheck="false"></textarea>'+
       btn('copy','Copy JSON',copyIcon,'primary')+(mobile?'':btn('save','Save JSON file',saveIcon))+btn('done','Done')+'</div>',receive)
+    $('invoiceDetails').append(line('Recipient',request.to),line('Amount',fmt(request.amount)+' OTH'),
+      line('Reference',request.reference),line('Valid until',new Date(request.expiresAt).toISOString()))
     field('invoiceJson').value=text
     $('copy').onclick=()=>copy($('copy'),text)
     if(!mobile)$('save').onclick=()=>download(text,'OTH-'+request.reference+'.json')
@@ -516,12 +542,14 @@ function review(req) {
   check(typeof memo==='string' && memo.length<=120 && (!memo||memo.trim().length>0) &&
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(memo),'Memo must contain up to 120 printable characters.')
   const action={type:'transfer',to:a.to,amount:a.amount,memo,network:a.network}
-  page('<div class="eyebrow">Review transfer</div><h1>'+fmt(a.amount)+' OTH</h1>'+
+  page('<div class="eyebrow">Review transfer</div><h1 id="transferAmount"></h1>'+
     '<p>Check the recipient and network against a trusted local node. The wallet cannot verify balances offline.</p>'+
-    '<form><div class="panel">'+line('From',vault.address)+line('Recipient',a.to)+
-    line('Network ID',a.network)+btn('copyNet','Copy network ID',copyIcon,'text')+line('Next nonce',nonce)+
-    line('Public memo',memo||'No memo')+'</div>'+suiteBadge()+password('confirm','Confirm wallet password')+
+    '<form><div class="panel">'+btn('copyNet','Copy network ID',copyIcon,'text')+
+    '</div>'+suiteBadge()+password('confirm','Confirm wallet password')+
     '<button type="submit" class="primary">Sign transfer</button>'+btn('cancel','Cancel')+'</form>',request)
+  $('transferAmount').textContent=fmt(a.amount)+' OTH'
+  $('copyNet').before(line('From',vault.address),line('Recipient',a.to),line('Network ID',a.network))
+  $('copyNet').after(line('Next nonce',nonce),line('Public memo',memo||'No memo'))
   $('copyNet').onclick=()=>copy($('copyNet'),a.network)
   $('cancel').onclick=home
   form(async alive=>{

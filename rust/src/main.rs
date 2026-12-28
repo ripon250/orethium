@@ -1,12 +1,17 @@
 use orethium_local::{
-    Client, DEFAULT_PORT, ERA_COUNT, REWARD_SLOTS, Result, SUPPLY, format_oth, parse_oth,
+    Account, Client, DEFAULT_PORT, ERA_COUNT, REWARD_SLOTS, Result, SUPPLY, format_oth, parse_oth,
     valid_address,
 };
-use std::{env, process::ExitCode};
+use std::{
+    env,
+    io::{self, IsTerminal, Write},
+    process::ExitCode,
+};
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth status [GENESIS_HASH]     Read chain status and committee size
-  oth account ADDRESS [GENESIS_HASH]  Read available and staked OTH
+  oth account ADDRESS [GENESIS_HASH]  Check an account without printing details
+  oth account --show ADDRESS [GENESIS_HASH]  Show holdings on a private terminal
   oth verify [GENESIS_HASH]     Check commitments, transaction signatures and votes
   oth address ADDRESS           Check mixed-case OTH formatting and checksum offline
   oth to-units AMOUNT           Convert OTH to integer micro-OTH offline
@@ -24,6 +29,34 @@ fn client() -> Result<Client> {
         return Err("Invalid OTH_PORT".into());
     }
     Ok(Client::new(port))
+}
+
+const HIDDEN: &str = "ACCOUNT RESPONSE VALID - DETAILS HIDDEN";
+
+fn display_holdings(
+    out: &mut impl Write,
+    details: &Account,
+    show: bool,
+    terminal: bool,
+) -> Result<()> {
+    if !show {
+        writeln!(out, "{HIDDEN}")?;
+        return Ok(());
+    }
+    if !terminal {
+        return Err("Account details require an interactive terminal".into());
+    }
+    // The address is already known to the caller. Never echo it in the report.
+    writeln!(out, "AVAILABLE  {} OTH", format_oth(details.balance))?;
+    writeln!(out, "STAKED     {} OTH", format_oth(details.staked))?;
+    writeln!(
+        out,
+        "DELEGATION REWARDS  {} OTH",
+        format_oth(details.rewards)
+    )?;
+    writeln!(out, "MINED      {} OTH", format_oth(details.mined))?;
+    writeln!(out, "NONCE      {}", details.nonce)?;
+    Ok(())
 }
 
 fn run() -> Result<()> {
@@ -66,18 +99,20 @@ fn run() -> Result<()> {
                 );
             }
         }
-        ("account", [address] | [address, _]) => {
-            let node = client()?;
-            let account = match params.get(1) {
-                Some(pin) => node.account_pinned(address, pin)?,
-                None => node.account(address)?,
+        ("account", args) => {
+            let show = args.first().is_some_and(|arg| arg == "--show");
+            let [address, tail @ ..] = &args[usize::from(show)..] else {
+                return Err("Expected an OTH address".into());
             };
-            println!("ACCOUNT    {}", account.address);
-            println!("AVAILABLE  {} OTH", format_oth(account.balance));
-            println!("STAKED     {} OTH", format_oth(account.staked));
-            println!("DELEGATION REWARDS  {} OTH", format_oth(account.rewards));
-            println!("MINED      {} OTH", format_oth(account.mined));
-            println!("NONCE      {}", account.nonce);
+            let node = client()?;
+            let details = match tail {
+                [pin] => node.account_pinned(address, pin)?,
+                [] => node.account(address)?,
+                _ => return Err("Unexpected account arguments".into()),
+            };
+            let mut out = io::stdout().lock();
+            let terminal = out.is_terminal();
+            display_holdings(&mut out, &details, show, terminal)?;
         }
         ("verify", [] | [_]) => {
             let report = client()?.verify(params.first().map(String::as_str))?;
@@ -121,5 +156,36 @@ fn main() -> ExitCode {
             eprintln!("OTH: {e}");
             ExitCode::FAILURE
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_details_require_consent_and_an_interactive_terminal() {
+        let details = Account {
+            address: "private-query".into(),
+            balance: 995_999_999,
+            staked: 3_000_000,
+            rewards: 100_000,
+            mined: 1,
+            nonce: orethium_local::next_transaction_sequence(3).unwrap(),
+        };
+        assert_eq!(format!("{details:?}"), "Account { details hidden }");
+        for terminal in [false, true] {
+            let mut output = Vec::new();
+            display_holdings(&mut output, &details, false, terminal).unwrap();
+            assert_eq!(output, format!("{HIDDEN}\n").as_bytes());
+        }
+        let mut output = Vec::new();
+        assert!(display_holdings(&mut output, &details, true, false).is_err());
+        assert!(output.is_empty());
+        display_holdings(&mut output, &details, true, true).unwrap();
+        assert_eq!(
+            String::from_utf8(output).unwrap(),
+            "AVAILABLE  995.999999 OTH\nSTAKED     3 OTH\nDELEGATION REWARDS  0.1 OTH\nMINED      0.000001 OTH\nNONCE      4\n"
+        );
     }
 }

@@ -17,6 +17,20 @@ use serde_json::{Value, json};
 use sha3::{Digest, Sha3_256};
 use slh_dsa::Sha2_192f;
 
+// The wire field named "nonce" is a consecutive public transaction counter.
+// It is unrelated to the fresh cryptographic randomness required by the signers.
+const MAX_SEQUENCE: u64 = 9_007_199_254_740_991;
+
+/// Return the next representable transaction sequence after the sender's
+/// last confirmed counter. A new, unused account has confirmed zero actions.
+/// Never reuse a stale response for concurrent or retried submissions.
+pub fn next_transaction_sequence(last_confirmed: u64) -> Result<u64> {
+    if last_confirmed >= MAX_SEQUENCE {
+        return Err("Account transaction sequence exhausted".into());
+    }
+    Ok(last_confirmed + 1)
+}
+
 /// A local ML-DSA-65 and SLH-DSA-SHA2-192f signing pair. Deliberately
 /// excludes Debug, serialization and automatic copies of the private keys.
 pub struct HybridSigningKey {
@@ -58,17 +72,17 @@ impl HybridSigningKey {
     }
 
     /// Sign a direct transfer from this address. The caller supplies an
-    /// authenticated installation ID, next nonce and integer micro-OTH.
+    /// authenticated installation ID, next transaction sequence and integer micro-OTH.
     pub fn sign_transfer(
         &self,
         network: &str,
-        nonce: u64,
+        sequence: u64,
         to: &str,
         amount: u64,
         memo: &str,
     ) -> Result<Value> {
         let public = self.public_key();
-        let (tx, message) = transfer_payload(&public, network, nonce, to, amount, memo)?;
+        let (tx, message) = transfer_payload(&public, network, sequence, to, amount, memo)?;
         let ml = self
             .ml
             .expanded_key()
@@ -114,7 +128,7 @@ pub(crate) fn address_from_bytes(public_key: &[u8]) -> Result<String> {
 pub fn sign_transfer(
     key: &SigningKey<MlDsa65>,
     network: &str,
-    nonce: u64,
+    sequence: u64,
     to: &str,
     amount: u64,
     memo: &str,
@@ -123,7 +137,7 @@ pub fn sign_transfer(
         .verifying_key()
         .to_public_key_der()
         .map_err(|_| "Missing key")?;
-    let (tx, message) = transfer_payload(der.as_bytes(), network, nonce, to, amount, memo)?;
+    let (tx, message) = transfer_payload(der.as_bytes(), network, sequence, to, amount, memo)?;
     let signed = key
         .try_sign(&message)
         .map_err(|_| "Transfer signing failed")?;
@@ -152,7 +166,7 @@ pub(crate) fn valid_memo(memo: &str) -> bool {
 fn transfer_payload(
     public: &[u8],
     network: &str,
-    nonce: u64,
+    sequence: u64,
     to: &str,
     amount: u64,
     memo: &str,
@@ -163,12 +177,12 @@ fn transfer_payload(
         || from == to
         || amount == 0
         || amount > SUPPLY
-        || !(1..=9_007_199_254_740_991).contains(&nonce)
+        || !(1..=MAX_SEQUENCE).contains(&sequence)
         || !valid_memo(memo)
     {
         return Err("Invalid transfer".into());
     }
-    let tx = json!({"chainId":CHAIN_ID,"from":from,"nonce":nonce,"publicKey":BASE64.encode(public),"action":{"type":"transfer","to":to,"amount":amount,"memo":memo,"network":network}});
+    let tx = json!({"chainId":CHAIN_ID,"from":from,"nonce":sequence,"publicKey":BASE64.encode(public),"action":{"type":"transfer","to":to,"amount":amount,"memo":memo,"network":network}});
     let mut message = b"OTH/v1/transaction\0".to_vec();
     message.extend(canonical(&tx)?);
     Ok((tx, message))
@@ -189,11 +203,32 @@ fn complete_transfer(mut tx: Value, message: &[u8], signature: &[u8]) -> Result<
 mod tests {
     use super::*;
     #[test]
+    fn transaction_sequence_preserves_wire_limits_and_never_wraps() {
+        let recipient = address_from_bytes(b"recipient").unwrap();
+        let network = "d".repeat(64);
+        let payload = |seq| transfer_payload(b"sender", &network, seq, &recipient, 1, "");
+        for last in [0, 1, 92, MAX_SEQUENCE - 1] {
+            let next = next_transaction_sequence(last).unwrap();
+            assert_eq!(next, last + 1);
+            let (tx, _) = payload(next).unwrap();
+            assert_eq!(tx["nonce"], next);
+            assert!(tx.get("sequence").is_none());
+        }
+        for exhausted in [MAX_SEQUENCE, MAX_SEQUENCE + 1, u64::MAX] {
+            assert!(next_transaction_sequence(exhausted).is_err());
+        }
+        for invalid in [0, MAX_SEQUENCE + 1, u64::MAX] {
+            assert!(payload(invalid).is_err());
+        }
+    }
+
+    #[test]
     fn transfer_payload_matches_the_ledger_unicode_memo_rules() {
         let recipient = address_from_bytes(b"recipient").unwrap();
         let network = "a".repeat(64);
+        let first = next_transaction_sequence(0).unwrap();
         let accepted =
-            |memo: &str| transfer_payload(b"sender", &network, 1, &recipient, 1, memo).is_ok();
+            |memo: &str| transfer_payload(b"sender", &network, first, &recipient, 1, memo).is_ok();
         assert!(accepted(""));
         assert!(accepted("Café π • OTH"));
         assert!(accepted(&"🎁".repeat(60)));
@@ -223,8 +258,9 @@ mod tests {
         assert_ne!(&public[1..1953], &b.public_key()[1..1953]);
         assert_ne!(&public[1953..], &b.public_key()[1953..]);
         let network = "d".repeat(64);
+        let first = next_transaction_sequence(0).unwrap();
         let tx = a
-            .sign_transfer(&network, 1, &recipient, 1_000_003, "Local hybrid • 04")
+            .sign_transfer(&network, first, &recipient, 1_000_003, "Local hybrid • 04")
             .unwrap();
         assert_eq!(crate::authenticated_signer(&tx).unwrap(), sender);
         assert_eq!(tx["from"], sender);
@@ -241,27 +277,31 @@ mod tests {
             altered["signature"] = json!(BASE64.encode(&wrong));
             assert!(verify_transaction(&altered).is_err());
         }
-        assert!(a.sign_transfer(&network, 1, &sender, 1, "").is_err());
+        assert!(a.sign_transfer(&network, first, &sender, 1, "").is_err());
         assert!(a.sign_transfer(&network, 0, &recipient, 1, "").is_err());
         assert!(
             a.sign_transfer(&network, u64::MAX, &recipient, 1, "")
                 .is_err()
         );
         assert!(
-            a.sign_transfer(&network, 1, &recipient, SUPPLY + 1, "")
+            a.sign_transfer(&network, first, &recipient, SUPPLY + 1, "")
                 .is_err()
         );
-        assert!(a.sign_transfer("missing", 1, &recipient, 1, "").is_err());
+        assert!(
+            a.sign_transfer("missing", first, &recipient, 1, "")
+                .is_err()
+        );
     }
     #[test]
     fn offline_transfer_signature_and_fields() {
         let a = SigningKey::try_generate_from_rng(&mut SysRng).unwrap();
         let b = SigningKey::try_generate_from_rng(&mut SysRng).unwrap();
         let recipient = signing_address(&b).unwrap();
+        let first = next_transaction_sequence(0).unwrap();
         let mut t = sign_transfer(
             &a,
             &"b".repeat(64),
-            1,
+            first,
             &recipient,
             1_000_003,
             "Rust fixture",
@@ -271,7 +311,7 @@ mod tests {
         verify_transaction(&t).unwrap();
         t["action"]["amount"] = json!(3);
         assert!(verify_transaction(&t).is_err());
-        assert!(sign_transfer(&a, "", 1, &recipient, 1, "").is_err());
-        assert!(sign_transfer(&a, &"a".repeat(64), 1, &recipient, 0, "").is_err());
+        assert!(sign_transfer(&a, "", first, &recipient, 1, "").is_err());
+        assert!(sign_transfer(&a, &"a".repeat(64), first, &recipient, 0, "").is_err());
     }
 }

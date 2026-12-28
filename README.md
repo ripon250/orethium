@@ -15,7 +15,9 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 14 · Test assets only**
+**Experimental Devnet · 0.11.0, build 15 · Test assets only**
+
+[Build 15 security changes](docs/BUILD-15.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.15)
 
 Orethium is an independent blockchain prototype. A developer can create a network on a laptop, send OTH between two wallets, stop a validator and check the resulting history with a second process. The node, validators, wallet clients, mining software, explorer and integration libraries are all in this repository. No existing chain account or hosted RPC subscription is needed.
 
@@ -26,7 +28,7 @@ The project explores a specific question. **What would it take to require two di
 
 ## Start a four-validator network
 
-Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer. Use a fresh working directory.
+Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
 git clone https://github.com/ripon250/orethium.git
@@ -104,7 +106,7 @@ Mining rewards are issued for eligible proofs. Validators finalize blocks. Runni
 | Test the mining flow | [Device miner](miners/README.md) · [Pool](pool/README.md) · [Emission code](ledger/emission.mjs) |
 | Issue assets or create an application | [Token policies](ledger/token-design.md) · [Asset rules](ledger/ASSET-RULES.md) · [Commerce](ledger/COMMERCE.md) · [Runtime](runtime/) |
 | Investigate network recovery | [Continuity](NETWORK-20.md) · [Committee handoff](network/HANDOFF.md) · [Operator checklist](release/OPERATORS.md) |
-| Review release integrity | [Build 14 checks](docs/BUILD-14.md) · [Security reporting](SECURITY.md) · [Release limits](release/MAINNET.md) |
+| Review release integrity | [Build 15 checks](docs/BUILD-15.md) · [Security reporting](SECURITY.md) · [Release limits](release/MAINNET.md) |
 
 The [Devnet applications](https://github.com/ripon250/orethium/releases) include local Windows clients, Android debug builds, an offline signer, a browser extension and iOS source projects. Windows binaries have no commercial publisher signature. The iOS projects require a local build and signing in Xcode. Check the filenames, hashes and development signing identity before testing.
 
@@ -115,13 +117,14 @@ npm ci --ignore-scripts
 npm run lint:prepare
 npm run lint:verify
 npm run typecheck
+node tools/portfolio-check.mjs
 node --test ledger/envelope.test.mjs ledger/fast.test.mjs
 npm test
 npm run continuity
 npm run release:check
 ```
 
-The continuity exercise uses disposable validators on one computer. It tests founder loss, loss of quorum, recovery, payments and mining receipts. Physical independence and wide-area reliability require separate operator trials. See [Build 14 evidence](docs/BUILD-14.md) and [the local verification workflow](.github/workflows/README.md).
+The continuity exercise uses disposable validators on one computer. It tests founder loss, loss of quorum, recovery, payments and mining receipts. Physical independence and wide-area reliability require separate operator trials. See [Build 15 evidence](docs/BUILD-15.md) and [the local verification workflow](.github/workflows/README.md).
 
 ## Community
 

@@ -24,6 +24,7 @@ $oth = '.\target\release\oth.exe'
 $status = Invoke-RestMethod 'http://127.0.0.1:19748/api/status'
 & $oth address $status.treasury
 & $oth account $status.treasury
+& $oth account --show $status.treasury
 ```
 
 On Linux or macOS the default executable path is `./target/release/oth`. A custom `CARGO_TARGET_DIR` changes the output directory. The node defaults to port 19748. Set `OTH_PORT` in both processes to use a different port. The client disables proxies and redirects and uses a ten-second timeout per request. Account responses can contain an unfinished payment plan, so their limit is 8 MiB. The limit for other responses is 4 MiB.
@@ -33,7 +34,8 @@ On Linux or macOS the default executable path is `./target/release/oth`. A custo
 | Command | Result |
 |---|---|
 | `oth status [GENESIS_HASH]` | Profile, chain ID, tip, height, cap, issued amount, mined amount, era, reward, treasury, committee size and quorum. Readiness is shown when the endpoint supplies validator rows. |
-| `oth account ADDRESS [GENESIS_HASH]` | Spendable balance, stake, delegation rewards, cumulative mining receipts and the current nonce. The reward field excludes validator self-bond rewards. A valid unused account returns zeroes. |
+| `oth account ADDRESS [GENESIS_HASH]` | Check the account response and print a fixed confirmation. The default output contains no address or account data. |
+| `oth account --show ADDRESS [GENESIS_HASH]` | In an interactive terminal, display spendable balance, stake, delegation rewards, cumulative mining receipts and the current nonce. The reward field excludes validator self-bond rewards. A valid unused account returns zeroes. |
 | `oth verify` | Consistency check using the node's own genesis and committee |
 | `oth verify GENESIS_HASH` | The same check with an expected lowercase 64-digit hexadecimal genesis commitment |
 | `oth address ADDRESS` | Offline validation of the uppercase OTH prefix, strict mixed-case Base32 spelling and SHA3 checksum |
@@ -41,6 +43,12 @@ On Linux or macOS the default executable path is `./target/release/oth`. A custo
 | `oth from-units 12000001` | Prints `12.000001` |
 
 One OTH has 1,000,000 atomic units. The hard cap is 1,000,000,000 OTH. Genesis issues 200,000,000 OTH. The other 800,000,000 OTH require mining proofs within the [50-year reward schedule](../ledger/README.md#reward-slots-and-halvings). Amount parsing uses checked bounds and integer arithmetic. The CLI rejects negative values, precision beyond six decimals, exponent notation and inputs above the supply. Failures return a nonzero exit code.
+
+### Account privacy in Build 15
+
+Use `--show` only on a private, unrecorded terminal. The command refuses to send details to a pipe or redirected file. A terminal can retain scrollback. The address passed on the command line can still appear in process listings, shell history and the local node’s request logs. Account data is public on the ledger. This control reduces incidental exposure in logs.
+
+For scripts that used to parse the command output, switch to `Client::account_pinned` and consume the typed fields in memory. Formatting an `Account` with Rust's debug formatter now hides the fields.
 
 ## Pin a testnet gateway
 
@@ -122,13 +130,13 @@ orethium-local = { path = "../orethium/rust" }
 ```
 
 ```rust
-use orethium_local::{Client, Result, format_oth};
+use orethium_local::{Client, Result, next_transaction_sequence};
 
 fn main() -> Result<()> {
     let node = Client::default();
     let status = node.status()?;
     let account = node.account(&status.treasury)?;
-    println!("{} OTH available", format_oth(account.balance));
+    let _next = next_transaction_sequence(account.nonce)?;
     let report = node.verify(None)?;
     println!("{} transaction signatures checked", report.transactions);
     Ok(())
@@ -140,12 +148,13 @@ fn main() -> Result<()> {
 Use [HybridSigningKey](src/transfer.rs) to sign a direct transfer from a `0x04` wallet. The RustCrypto ML-DSA-65 and SLH-DSA-SHA2-192f keys both sign the same transaction using fresh operating-system randomness. The helper verifies both signatures before returning the public envelope. The Rust client never sends either secret to RPC.
 
 ```rust
-use orethium_local::{HybridSigningKey, Result, authenticated_signer};
+use orethium_local::{HybridSigningKey, Result, authenticated_signer, next_transaction_sequence};
 
 fn local_demo(network: &str, recipient: &str) -> Result<()> {
     let key = HybridSigningKey::generate()?;
     let address = key.address()?;
-    let signed = key.sign_transfer(network, 1, recipient, 1_000_004, "Rust test")?;
+    let first = next_transaction_sequence(0)?;
+    let signed = key.sign_transfer(network, first, recipient, 1_000_004, "Rust test")?;
     assert_eq!(authenticated_signer(&signed)?, address);
     println!("{signed}");
     Ok(())
@@ -153,6 +162,8 @@ fn local_demo(network: &str, recipient: &str) -> Result<()> {
 ```
 
 The example signs 1.000004 test OTH using the first nonce of a disposable account. `generate()` makes a fresh pair kept only in memory. It creates no backup. Do not fund a disposable address with assets you need to recover. For an existing account, provision independent keys in your own secure storage and pass the recovered RustCrypto signing keys to `HybridSigningKey::from_keys(ml, slh)`. Check the resulting address, recipient, amount and available balance before signing. Pin the intended genesis before trusting the network ID and use the account’s next nonce. Simulate the signed transaction before submission.
+
+The wire field `nonce` carries the account’s consecutive transaction number. The first transaction after a confirmed count of zero uses sequence one. For an existing account, call `next_transaction_sequence(account.nonce)` after obtaining a current, trusted account response. The helper rejects exhausted counters at the wire format’s maximum safe integer. Serialize submissions by sender and reconcile any pending transaction before retrying. The signature algorithms obtain their own randomness independently.
 
 On a legacy network, the separate `signing_address` and `sign_transfer` functions accept a `ml_dsa::SigningKey<MlDsa65>` and produce SPKI wallet envelopes. The `0x04` committee requires hybrid transactions. Neither helper signs arbitrary actions.
 

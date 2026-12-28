@@ -405,20 +405,34 @@ export function mountMedia(ctx) {
       return;
     }
     const file=asset.files[0], spec=kinds[kind];
-    let content=artwork();
+    // Only the bundled illustration and fixed placeholders are markup.
+    // The filename, preview URL and post copy stay in typed DOM properties.
+    preview.innerHTML=artwork()+
+      '<h3 data-md-title class="md-exact"></h3><p data-md-caption class="md-exact"></p><p id="md-placeholder"></p>';
+    preview.querySelector('#md-placeholder').textContent=kind==='text'?'Start typing to preview your message.':'Choose a file to preview it here.';
     if(kind!=='text'&&file){
       if(file.size>0 && file.size<=spec.limit && spec.type.split(',').includes(file.type)){
-        const url=localURL(file);
-        content=player(ctx,kind,url,'Local '+kind+' preview')+`<small>${exact(ctx,file.name)} · ${byteSize(file.size)}</small>`;
+        const media=kind==='image'?document.createElement('img'):document.createElement('video');
+        media.className='md-picture';
+        if(media instanceof HTMLImageElement)media.alt='Local image preview';
+        else {
+          media.controls=true;
+          media.playsInline=true;
+          media.preload='metadata';
+          media.setAttribute('aria-label','Local video preview');
+        }
+        const info=document.createElement('small'), name=document.createElement('bdi');
+        name.className='md-exact';
+        name.textContent=file.name;
+        info.append(name,' · '+byteSize(file.size));
+        preview.querySelector('.md-illustration').replaceWith(media,info);
+        fallbackPreview(preview);
+        media.src=localURL(file);
       } else {
         issue.textContent='Choose a supported '+kind+' within the size limit.';
       }
     }
-    preview.innerHTML=content+
-      `<h3 data-md-title class="md-exact"></h3><p data-md-caption class="md-exact"></p>
-      <p id="md-placeholder">${kind==='text'?'Start typing to preview your message.':'Choose a file to preview it here.'}</p>`;
     previewCopy();
-    fallbackPreview(preview);
   }
   function changeKind(key) {
     kind=key;

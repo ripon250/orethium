@@ -1,3 +1,4 @@
+import { qrBundle } from '../tools/qr-bundle.mjs'
 // Rebuild the static UI from the checkout's browser wallet primitives.
 import { build } from 'esbuild'
 import { chromium } from 'playwright-core'
@@ -7,7 +8,7 @@ import { dirname } from 'node:path'
 const path = name => fileURLToPath(new URL(name,import.meta.url))
 await mkdir(path('extension/ui'), {recursive:true})
 await build({
-  entryPoints:[path('app.js')],bundle:true,format:'iife',platform:'browser',
+  plugins:[qrBundle],entryPoints:[path('app.js')],bundle:true,format:'iife',platform:'browser',
   loader:{'.svg':'text'},target:['chrome100','safari16'], minify:true,
   outfile:path('extension/ui/wallet.js')
 })

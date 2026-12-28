@@ -348,7 +348,7 @@ The JavaScript SDK returns a WebSocket from `node.events(handler)`. A reader als
 | `POST /api/checkpoint`, `POST /api/validator` | Operator tools that advance the ledger or stop and start local peers. Use only on a disposable installation during tests |
 
 For reproducible local checks, run `node --test test/upgrade07.test.mjs ledger/asset-rules.test.mjs`. See the [identity](evidence/identity.json), [token controls](evidence/assets.json), [explorer](evidence/explorer.json) and [media](evidence/media-ui.json) browser results. These checks use disposable installations on one host. They provide no independent audit or public deployment approval.
-# Build 14 integration notes
+# Build 15 integration notes
 
 The local gateway can combine up to 16 separate single transfers from disjoint accounts. A grouped receipt contains the caller's transaction, zero-based `index` and `blockTransactions` count. The SDK verifies the full signed archive before matching the submitted ID at the reported index. Atomic lists keep their original order and exact size. If a submission is uncertain, reconcile every original ID through the pinned reader before authorizing a new payment.
 

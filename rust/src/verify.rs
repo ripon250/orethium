@@ -1352,15 +1352,33 @@ mod tests {
         }
     }
 
-    fn control_tx(from: &str, nonce: u64, mut action: Value) -> Value {
+    // Fixtures follow the last accepted transaction of this sender. Building a
+    // candidate or rejecting one must never advance the account sequence.
+    fn control_tx(book: &ControlBook, from: &str, mut action: Value) -> Value {
+        let last = book.accounts.get(from).map_or(0, |entry| entry.nonce);
+        let sequence = crate::next_transaction_sequence(last).unwrap();
         action["network"] = json!("1".repeat(64));
-        json!({"from":from,"nonce":nonce,"action":action,"id":format!("test{nonce}")})
+        json!({"from":from,"nonce":sequence,"action":action,"id":format!("test{sequence}")})
     }
 
     fn control(book: &mut ControlBook, account: &str, action: Value, time: u64) -> Result<()> {
-        let nonce = book.accounts.get(account).map_or(1, |a| a.nonce + 1);
         let signer = book.key(account).to_owned();
-        book.apply(&control_tx(account, nonce, action), &signer, 4, time, 4)
+        book.apply(&control_tx(book, account, action), &signer, 4, time, 4)
+    }
+
+    #[test]
+    fn sender_sequence_advances_only_after_acceptance() {
+        let [owner, other] = [41, 42].map(address);
+        let mut book = ControlBook::default();
+        let spend = || json!({"type":"transfer"});
+        let tx = control_tx(&book, &owner, spend());
+        assert_eq!(tx["nonce"], 1);
+        assert!(book.apply(&tx, &other, 4, 1, 4).is_err());
+        assert_eq!(control_tx(&book, &owner, spend()), tx);
+        book.apply(&tx, &owner, 4, 1, 4).unwrap();
+        assert!(book.apply(&tx, &owner, 4, 2, 4).is_err());
+        assert_eq!(control_tx(&book, &owner, spend())["nonce"], 2);
+        assert_eq!(control_tx(&book, &other, spend())["nonce"], 1);
     }
 
     #[test]
@@ -1372,7 +1390,7 @@ mod tests {
         control(&mut book, &owner, approval, 1).unwrap();
         let action = json!({"type":"transferFromToken","owner":owner,"symbol":"OTK",
             "to":recipient,"amount":100,"expected":1});
-        let tx = control_tx(&agent, 1, action);
+        let tx = control_tx(&book, &agent, action);
         assert!(book.clone().apply(&tx, &agent, 3, 2, 4).is_err());
         book.apply(&tx, &agent, 4, 2, 4).unwrap();
     }
@@ -1472,7 +1490,13 @@ mod tests {
         let enroll = action("shieldEnroll");
         assert!(
             book.clone()
-                .apply(&control_tx(&backup, 1, enroll.clone()), &backup, 3, 4, 4)
+                .apply(
+                    &control_tx(&book, &backup, enroll.clone()),
+                    &backup,
+                    3,
+                    4,
+                    4
+                )
                 .is_err()
         );
         control(&mut book, &backup, enroll, 4).unwrap();
@@ -1509,13 +1533,12 @@ mod tests {
         let owner = address(1);
         let replacement = address(2);
         let mut book = ControlBook::default();
-        let rotate = control_tx(&owner, 1, json!({"type":"rotate","newKey":replacement}));
+        let rotate = control_tx(&book, &owner, json!({"type":"rotate","newKey":replacement}));
         let accept = control_tx(
+            &book,
             &replacement,
-            1,
             json!({"type":"acceptRotation","owner":owner}),
         );
-        let spend = control_tx(&owner, 2, json!({"type":"transfer"}));
         assert!(book.clone().apply(&rotate, &owner, 1, 8, 4).is_err());
         assert!(book.clone().apply(&rotate, &replacement, 3, 8, 4).is_err());
         book.apply(&rotate, &owner, 3, 8, 4).unwrap();
@@ -1526,6 +1549,7 @@ mod tests {
                 .is_err()
         );
         book.apply(&accept, &replacement, 4, DAY + 7, 4).unwrap();
+        let spend = control_tx(&book, &owner, json!({"type":"transfer"}));
         assert!(book.clone().apply(&spend, &owner, 3, DAY + 9, 4).is_err());
         assert!(
             book.clone()
@@ -1533,9 +1557,13 @@ mod tests {
                 .is_err()
         );
         book.apply(&spend, &replacement, 4, DAY + 9, 4).unwrap();
-        let back = control_tx(&owner, 3, json!({"type":"rotate","newKey":owner}));
+        let back = control_tx(&book, &owner, json!({"type":"rotate","newKey":owner}));
         book.apply(&back, &replacement, 4, DAY + 10, 4).unwrap();
-        let accept_back = control_tx(&owner, 4, json!({"type":"acceptRotation","owner":owner}));
+        let accept_back = control_tx(
+            &book,
+            &owner,
+            json!({"type":"acceptRotation","owner":owner}),
+        );
         assert!(book.apply(&accept_back, &owner, 3, DAY + 11, 4).is_err());
     }
 
@@ -1545,8 +1573,8 @@ mod tests {
         let mut book = ControlBook::default();
         book.apply(
             &control_tx(
+                &book,
                 &owner,
-                1,
                 json!({"type":"guardians","guardians":[first,second],"threshold":2}),
             ),
             &owner,
@@ -1556,14 +1584,14 @@ mod tests {
         )
         .unwrap();
         let ballot = json!({"type":"recover","owner":owner,"newKey":new_key});
-        let first_vote = control_tx(&first, 1, ballot.clone());
-        let second_vote = control_tx(&second, 1, ballot.clone());
-        let claim = control_tx(&new_key, 1, json!({"type":"claim","owner":owner}));
+        let first_vote = control_tx(&book, &first, ballot.clone());
+        let second_vote = control_tx(&book, &second, ballot.clone());
+        let claim = control_tx(&book, &new_key, json!({"type":"claim","owner":owner}));
         assert!(book.clone().apply(&first_vote, &first, 3, 100, 4).is_err());
         book.apply(&first_vote, &first, 4, 100, 4).unwrap();
         assert!(
             book.clone()
-                .apply(&control_tx(&first, 2, ballot), &first, 4, 101, 4)
+                .apply(&control_tx(&book, &first, ballot), &first, 4, 101, 4)
                 .is_err()
         );
         assert!(
@@ -1584,7 +1612,7 @@ mod tests {
         );
         book.apply(&claim, &new_key, 4, DAY + 200, 4).unwrap();
         book.apply(
-            &control_tx(&owner, 2, json!({"type":"transfer"})),
+            &control_tx(&book, &owner, json!({"type":"transfer"})),
             &new_key,
             4,
             DAY + 201,
@@ -1607,15 +1635,15 @@ mod tests {
             ),
         ] {
             let mut book = ControlBook::default();
-            book.apply(&control_tx(&owner, 1, policy), &owner, 4, 90, 4)
+            book.apply(&control_tx(&book, &owner, policy), &owner, 4, 90, 4)
                 .unwrap();
             let use_permit = json!({"type":usage,"id":"test1","amount":1000});
-            let tx = control_tx(&agent, 1, use_permit.clone());
+            let tx = control_tx(&book, &agent, use_permit.clone());
             assert!(book.clone().apply(&tx, &agent, 3, 100, 4).is_err());
             assert!(book.clone().apply(&tx, &agent, 4, 120, 4).is_err());
             book.apply(&tx, &agent, 4, 100, 4).unwrap();
             assert!(
-                book.apply(&control_tx(&agent, 2, use_permit), &agent, 4, 110, 4)
+                book.apply(&control_tx(&book, &agent, use_permit), &agent, 4, 110, 4)
                     .is_err()
             );
         }

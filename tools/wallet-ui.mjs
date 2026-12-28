@@ -77,6 +77,17 @@ try {
   const from=await address();
   account=(await recoverPhrase(phrase,password)).wallet;
   assert.equal(from,account.address);
+  // A stale wallet picker must not bind an address absent from this vault.
+  const other=generateFastWallet().address;
+  await web.locator('.vault select[name=wallet]').evaluate((select,address)=>{
+    if(!(select instanceof HTMLSelectElement))throw Error('Missing wallet picker');
+    select.add(new Option('Unavailable wallet',address));
+    select.value=address;
+    select.dispatchEvent(new Event('change',{bubbles:true}));
+  },other);
+  assert.equal(await address(),from);
+  assert.equal(await web.locator('.vault select[name=wallet]').inputValue(),from);
+  assert.equal(await web.locator('.wo-native').getAttribute('href'),'/explorer/account/'+from);
   await api.faucet(from);
   await web.locator('.balancecard h2').filter({hasText:'1,000'}).waitFor();
   const action={type:'createToken',name:'Test credits',symbol:'AURA',supply:123456789,network};

@@ -24,7 +24,7 @@
     "test:layout": "node tools/layout-check.mjs",
     "test:wallet": "node tools/wallet-ui.mjs",
     "test:pool": "node --test --test-concurrency=1 pool/pool.test.mjs pool/tls.test.mjs",
-    "build": "esbuild client/browser.js --bundle --format=esm --minify --outfile=web/crypto.js",
+    "build": "node tools/qr-bundle.mjs",
     "test": "node --test --test-concurrency=1",
     "typecheck": "node tools/typecheck.mjs",
     "lint:prepare": "node tools/lint-assets.mjs --apply",

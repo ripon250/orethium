@@ -92,9 +92,20 @@ try {
   assert.match(status, /PROFILE\s+testnet/)
   assert.match(status, /COMMITTEE\s+7\s+•\s+QUORUM 5/)
   assert.match(status, /READY\s+NOT REPORTED/)
-  assert.match(await cmd('account', to, genesis), /AVAILABLE\s+2 OTH/)
-  assert.match(await cmd('account', sender.address, genesis), /NONCE\s+2/)
-  assert.match(await cmd('account', generateFastWallet().address), /AVAILABLE\s+0 OTH/)
+  const unused = generateFastWallet().address
+  const hidden = 'ACCOUNT RESPONSE VALID - DETAILS HIDDEN'
+  assert.equal((await cmd('account', to, genesis)).trim(), hidden)
+  assert.equal((await cmd('account', sender.address, genesis)).trim(), hidden)
+  assert.equal((await cmd('account', unused)).trim(), hidden)
+  await assert.rejects(cmd('account', '--show', to, genesis), /interactive terminal/)
+  const read = async address => {
+    const response = await fetch(gateway.url + '/api/account/' + address)
+    assert.equal(response.status, 200)
+    return response.json()
+  }
+  assert.equal((await read(to)).balance, 2 * UNIT)
+  assert.equal((await read(sender.address)).nonce, 2)
+  assert.equal((await read(unused)).balance, 0)
   const report = await cmd('verify', genesis)
   assert(report.includes(second.hash))
   assert.match(report, /TX SIGS\s+2/)

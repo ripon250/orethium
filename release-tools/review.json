@@ -1,0 +1,9 @@
+[
+  {"op":"open","id":"R-1","by":"fixture-reporter","severity":"critical"},
+  {"op":"triage","id":"R-1","by":"fixture-triage"},
+  {"op":"fix","id":"R-1","by":"fixture-maintainer","patch":"4224b3303e7995dec78c79c270168ba90b524f63cf637231f7395982990a0414"},
+  {"op":"pass","id":"R-1","by":"fixture-retester","test":"91e93f7feda159dafbef9ed0a1e9e68e38347b7f46553c094204fb3cfe2dac11"},
+  {"op":"open","id":"R-2","by":"fixture-reporter","severity":"low"},
+  {"op":"triage","id":"R-2","by":"fixture-triage"},
+  {"op":"fix","id":"R-2","by":"fixture-maintainer","patch":"7a0082699097a39b94e649bc5927ebddc5f4e0cb95a3f3b17f4d09e45fdb4e03"}
+]

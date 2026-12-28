@@ -1,0 +1,19 @@
+{
+  "scope": "Standalone ledger verifying pre-signed transfers. Excludes signing, worker startup, consensus, persistence and networking.",
+  "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor           ",
+  "node": "v24.21.0",
+  "workers": 4,
+  "independentPairs": 32,
+  "transfersPerBlock": 512,
+  "rounds": 5,
+  "identical": true,
+  "mode": "parallel",
+  "serial": {
+    "medianMilliseconds": 83.75,
+    "transfersPerSecond": 6113
+  },
+  "experiment": {
+    "medianMilliseconds": 25.05,
+    "transfersPerSecond": 20438
+  }
+}

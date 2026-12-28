@@ -1,0 +1,102 @@
+{
+  "version": "0.8.0",
+  "scope": "Disposable local node, four hybrid validators on one host, two worker credentials. Test OTH only.",
+  "poolTest": {
+    "scope": "Isolated local dual-signature pool",
+    "workers": 2,
+    "attempts": 10,
+    "solution": 691684,
+    "round": "46e97215769b3e178f2400e84d82809871410adedd07e703607cbd13f213f4ca",
+    "phase": "paid",
+    "epoch": 0,
+    "nonce": 1,
+    "counts": [
+      {
+        "to": "OTHG7xYpA3jKzQgLbZ33j6YgBfTx7HdJsKmAn6WaHxLrOnIdMnCoPhA26S76g",
+        "count": 73
+      },
+      {
+        "to": "OTHMkMqBlSyRn6Jw4McVmGk3S7sKoZ44kWaOoMvGx2MyT4aKbFiRrLaWaD5b7",
+        "count": 1
+      }
+    ],
+    "actualReward": 16777216,
+    "payments": [
+      {
+        "to": "OTHG7xYpA3jKzQgLbZ33j6YgBfTx7HdJsKmAn6WaHxLrOnIdMnCoPhA26S76g",
+        "amount": 16550497
+      },
+      {
+        "to": "OTHMkMqBlSyRn6Jw4McVmGk3S7sKoZ44kWaOoMvGx2MyT4aKbFiRrLaWaD5b7",
+        "amount": 226719
+      }
+    ],
+    "approval": "fe201576e7307dd584c77375c28374d871b7e3baccf0d8c99c31eab6296d445a",
+    "claimId": "70F8A20A98B53760A7C6E68EFFE6B3FD1B8009D34322515C3E2F61CD4A9A26D5",
+    "paymentId": "743EEF94E78B42F7A4163FB33F833C23515EB779E3D769AB3A975177867E89C3",
+    "validatorCount": 4,
+    "heights": 2,
+    "reconciledBothDroppedAcknowledgments": true
+  },
+  "cliTest": {
+    "version": "0.8.0",
+    "actions": [
+      "init",
+      "enroll",
+      "serve",
+      "status",
+      "export",
+      "solve",
+      "submit",
+      "report",
+      "claim",
+      "pay",
+      "revoke"
+    ],
+    "phase": "paid",
+    "actualReward": 16777216,
+    "recipientVerified": true
+  },
+  "checks": [
+    "Bounded range and address validation",
+    "Immutable payout binding",
+    "Revoked access and stale share rejection",
+    "Idempotent replay and conflicting result rejection",
+    "Rejected missing vote certificate",
+    "Full chain replay before settlement",
+    "Acknowledgment loss after both signed commits",
+    "Exact micro-OTH allocation",
+    "Aggregate supply change and final balances"
+  ],
+  "android": {
+    "sha256": "a830b1d14f2aa53c534855f59fef8460d25f9215f4e79ab8330964db8239f797",
+    "embeddedPageMatches": true,
+    "package": "dev.orethium.phoneminer",
+    "signed": "Android debug v3",
+    "permissions": [],
+    "emulator": "Android 15 API 35, x86_64, WebView 124.0.6367.219",
+    "import": "System picker, ticket08.json",
+    "userStartRequired": true,
+    "foregroundResult": {
+      "worker": "handset",
+      "start": 131072,
+      "shares": [
+        135158,
+        137208,
+        140430,
+        142740,
+        153225,
+        173415
+      ],
+      "solution": 173415
+    },
+    "realDevice": false
+  },
+  "ios": {
+    "sha256": "1e83b5e97f47bc4f327d52c9b5c012206d33629ded0de8a22871575af3af51f9",
+    "checked": "Archive byte parity, Xcode resource reference, plist metadata",
+    "compiled": false
+  },
+  "publicPoolTested": false,
+  "asicTested": false
+}

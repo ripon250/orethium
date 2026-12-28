@@ -1,0 +1,39 @@
+{
+  "version": "0.5.0",
+  "capturedAt": "2026-12-28T06:57:00.678Z",
+  "node": "v24.21.0",
+  "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor           ",
+  "scope": "Short single-host hybrid sample. Includes status, nonce, Node signing and HTTP submission through commit. Excludes setup, faucet, simulation and replay.",
+  "walletSuite": 3,
+  "validatorSuite": 3,
+  "validators": 4,
+  "payments": 32,
+  "batches": 4,
+  "batchSize": 8,
+  "votes": 16,
+  "elapsedMs": 5386.8704,
+  "transactionsPerSecond": 5.940369384049039,
+  "times": [
+    {
+      "signAndReadMs": 718.5819000000001,
+      "submitToCommitMs": 639.2588000000001,
+      "totalMs": 1357.8407000000002
+    },
+    {
+      "signAndReadMs": 722.5820999999996,
+      "submitToCommitMs": 619.7404999999999,
+      "totalMs": 1342.3225999999995
+    },
+    {
+      "signAndReadMs": 711.4182000000001,
+      "submitToCommitMs": 618.7182999999995,
+      "totalMs": 1330.1364999999996
+    },
+    {
+      "signAndReadMs": 718.0082999999995,
+      "submitToCommitMs": 638.5623000000005,
+      "totalMs": 1356.5706
+    }
+  ],
+  "verified": true
+}

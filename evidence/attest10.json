@@ -1,0 +1,19 @@
+{
+  "scope": "Disposable local keys and fixture. Simulated observation clock. No actual release signed.",
+  "id": "9cb58ab6e8b8d4a59e2dc7b5a3ba44d9f9809ebab246371b6b98133dfca245bb",
+  "pin": "bf4d3bb984b98fef228a57ea9b0ac33a73c35b21c200c6722d1fd6e27dc2ab99",
+  "sequence": 1,
+  "version": "0.10.0",
+  "approvals": 3,
+  "artifacts": [
+    {
+      "name": "Orethium-Fixture.txt",
+      "bytes": 59,
+      "sha256": "6ca4547d918a2710f9872652eafd9a38beb5222fb3324cff8ee3f141adeefc11"
+    }
+  ],
+  "sourceSHA256": "bfbcd9d9b443565e4c6232238c4447f16b1c03cc8c9d1035231eeed51a3c765f",
+  "expires": 1799062111,
+  "automaticallyInstalled": false,
+  "publicLaunch": false
+}

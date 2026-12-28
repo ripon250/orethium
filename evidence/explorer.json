@@ -1,0 +1,27 @@
+{
+  "verified": true,
+  "scope": "Fresh four-validator Hybrid 04 local network and desktop Chromium",
+  "widths": [
+    320,
+    390,
+    768,
+    1024,
+    1440
+  ],
+  "checks": 80,
+  "tokens": 12,
+  "ranked": 5,
+  "transactions": 31,
+  "votes": 44,
+  "swaps": 4,
+  "holders": 3,
+  "verifiedCases": [
+    "Buy and sell volume, creator fees and reserves against ledger quotes",
+    "Locked balances, burns and delegated token transfer",
+    "Native payout receipt, publication link and node verification",
+    "Market, holder and activity API agreement",
+    "Star persistence, CSV escaping and complete filtered export",
+    "Pagination, search, filtering and responsive views"
+  ],
+  "errors": []
+}

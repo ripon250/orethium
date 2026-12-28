@@ -1,0 +1,64 @@
+{
+  "version": "0.11.0",
+  "scope": "Local suite 04 rehearsal only. Disposable validators, synthetic reviewers and advisory votes.",
+  "capturedAt": "2026-12-28T22:18:06.687Z",
+  "publicLaunch": false,
+  "manifest": {
+    "files": 381,
+    "sha256": "7f3951b88a646c84d443e0538a3e476673524d1dee6dc67ee69d247190b50275",
+    "reproducible": true
+  },
+  "genesis": {
+    "supplyOTH": 1000000000,
+    "premineOTH": 200000000,
+    "mineableOTH": 800000000,
+    "treasuryOTH": 149960000,
+    "reserveOTH": 50000000,
+    "bondsOTH": 40000
+  },
+  "approvals": {
+    "reviewerSuite": 4,
+    "reviewers": 4,
+    "quorum": 3,
+    "upgradeVotes": 4,
+    "grantVotes": 3,
+    "signaturesVerified": 14,
+    "grantOTH": 250,
+    "paidOTH": 0
+  },
+  "recovery": {
+    "restartVerified": true,
+    "quorumLossBlocked": true,
+    "caughtUp": true,
+    "transferPreserved": true,
+    "height": 2,
+    "validatorSuite": 4,
+    "encryptedValidators": 4,
+    "transferSuite": 4,
+    "voteSignaturesVerified": 12,
+    "certificatesVerified": 2,
+    "validators": 4
+  },
+  "review": {
+    "opened": 2,
+    "resolved": 1,
+    "pending": 1,
+    "criticalOpen": 0,
+    "highOpen": 0,
+    "bountyPaidOTH": 0,
+    "backlog": [
+      {
+        "id": "R-2",
+        "severity": "low",
+        "status": "retest"
+      }
+    ]
+  },
+  "blockers": [
+    "Independent protocol and wallet reviews remain unverified.",
+    "Multi-host fault tolerance and operator independence remain unverified.",
+    "Public genesis, funding and upgrade authority remain unapproved.",
+    "This local toolkit cannot authorize a public deployment."
+  ],
+  "localPassed": true
+}

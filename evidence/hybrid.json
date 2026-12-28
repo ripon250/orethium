@@ -1,0 +1,103 @@
+{
+  "verified": true,
+  "browser": "Chrome",
+  "widths": [
+    1440,
+    390
+  ],
+  "layouts": 36,
+  "defaultTag": 4,
+  "suites": [
+    {
+      "tag": 4,
+      "algorithm": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+      "keyBytes": 2001,
+      "signatureBytes": 38974,
+      "encryptedBackupRestored": true,
+      "wrongPasswordRejected": true,
+      "amountMicroOTH": 4230001,
+      "verified": true,
+      "votes": 4,
+      "modifiedComponentsRejected": 2
+    },
+    {
+      "tag": 3,
+      "algorithm": "ML-DSA-65 + SLH-DSA-SHA2-128s",
+      "keyBytes": 1985,
+      "signatureBytes": 11166,
+      "encryptedBackupRestored": true,
+      "wrongPasswordRejected": true,
+      "amountMicroOTH": 4230001,
+      "verified": true,
+      "votes": 4,
+      "modifiedComponentsRejected": 2
+    }
+  ],
+  "validators": 4,
+  "validatorTag": 4,
+  "certificate": {
+    "height": 2,
+    "votes": 4,
+    "validSignatures": 8,
+    "hashMatches": true
+  },
+  "preflightCommitteeChecks": 2,
+  "height": 4,
+  "transactions": 4,
+  "votes": 16,
+  "restartMatches": true,
+  "noPasswordsOrEncryptedBackupsInRequests": true,
+  "rustPinnedHistoryVerified": true,
+  "compatibility": {
+    "defaultTag": 3,
+    "suites": [
+      {
+        "tag": 3,
+        "algorithm": "ML-DSA-65 + SLH-DSA-SHA2-128s",
+        "keyBytes": 1985,
+        "signatureBytes": 11166,
+        "encryptedBackupRestored": true,
+        "wrongPasswordRejected": true,
+        "amountMicroOTH": 4230001,
+        "verified": true,
+        "votes": 4,
+        "modifiedComponentsRejected": 2
+      },
+      {
+        "tag": 1,
+        "algorithm": "ML-DSA-65",
+        "keyBytes": 1953,
+        "signatureBytes": 3310,
+        "encryptedBackupRestored": true,
+        "wrongPasswordRejected": true,
+        "amountMicroOTH": 4230001,
+        "verified": true,
+        "votes": 4,
+        "modifiedComponentsRejected": 1
+      },
+      {
+        "tag": 2,
+        "algorithm": "SLH-DSA-SHA2-128s",
+        "keyBytes": 33,
+        "signatureBytes": 7857,
+        "encryptedBackupRestored": true,
+        "wrongPasswordRejected": true,
+        "amountMicroOTH": 4230001,
+        "verified": true,
+        "votes": 4,
+        "modifiedComponentsRejected": 1
+      }
+    ],
+    "validators": 4,
+    "validatorTag": 3,
+    "preflightCommitteeChecks": 3,
+    "height": 6,
+    "transactions": 6,
+    "votes": 24,
+    "restartMatches": true,
+    "noPasswordsOrEncryptedBackupsInRequests": true,
+    "rustPinnedHistoryVerified": true,
+    "slhOnlySavingsGuard": true
+  },
+  "errors": []
+}

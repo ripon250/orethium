@@ -1,0 +1,26 @@
+{
+  "scope": "Disposable two-wallet desk, position change, checkout and statement",
+  "verified": true,
+  "widths": [
+    320,
+    390,
+    768,
+    1024,
+    1080,
+    1440
+  ],
+  "layouts": 30,
+  "replay": {
+    "verified": true,
+    "network": "fdefc49bc094b4b231092a50969aa63666c671ca5d4231b7b7f8d76dfb884b18",
+    "genesis": "ce127eea6ffad53fd219ab9e4f73c31f115656690ce12cfb202d0237f181e705",
+    "height": 7,
+    "transactions": 12,
+    "votes": 28,
+    "tip": "ee4892fd55cf582f071a21fd89005deefd1e52ce08a4485206bb121fd545c7dd",
+    "supplyOTH": 1000000000
+  },
+  "restored": true,
+  "reader": true,
+  "errors": []
+}

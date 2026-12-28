@@ -1,0 +1,302 @@
+{
+  "version": "0.6.0",
+  "capturedAt": "2026-12-28T07:11:09.183Z",
+  "node": "v24.21.0",
+  "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor",
+  "logicalCores": 12,
+  "signingThreads": "8",
+  "rounds": 3,
+  "physicalHosts": 1,
+  "validators": 4,
+  "suite": 4,
+  "keyBytes": 2001,
+  "signatureBytes": 38974,
+  "verified": true,
+  "scope": "From first status and nonce read through last HTTP commit. Excludes network creation, faucet, recipient key generation and final replay. Each payout is one transaction. Votes excluded.",
+  "baselineTPS": 5.940369384049039,
+  "matched": {
+    "mode": "matched",
+    "batch": 8,
+    "blocks": 4,
+    "recipients": 1,
+    "transactions": 32,
+    "credits": 32,
+    "medianTPS": 42.681,
+    "medianCreditsPerSecond": 42.681,
+    "p95ReceiptIntervalMs": 261.5671999999995,
+    "runs": [
+      {
+        "elapsedMs": 764.0667000000003,
+        "tps": 41.881,
+        "creditsPerSecond": 41.881,
+        "bodyBytes": 2594291,
+        "split": [
+          {
+            "signAndReadMs": 42.9067,
+            "submitToCommitMs": 136.29960000000028,
+            "receiptIntervalMs": 179.20730000000003
+          },
+          {
+            "signAndReadMs": 41.5907000000002,
+            "submitToCommitMs": 140.48949999999968,
+            "receiptIntervalMs": 182.08120000000008
+          },
+          {
+            "signAndReadMs": 38.76479999999992,
+            "submitToCommitMs": 113.74459999999999,
+            "receiptIntervalMs": 152.51060000000007
+          },
+          {
+            "signAndReadMs": 40.67009999999982,
+            "submitToCommitMs": 209.58500000000004,
+            "receiptIntervalMs": 250.25620000000026
+          }
+        ]
+      },
+      {
+        "elapsedMs": 749.7525999999998,
+        "tps": 42.681,
+        "creditsPerSecond": 42.681,
+        "bodyBytes": 2594291,
+        "split": [
+          {
+            "signAndReadMs": 39.2538999999997,
+            "submitToCommitMs": 135.09180000000015,
+            "receiptIntervalMs": 174.34640000000036
+          },
+          {
+            "signAndReadMs": 37.64670000000024,
+            "submitToCommitMs": 125.58989999999994,
+            "receiptIntervalMs": 163.23729999999978
+          },
+          {
+            "signAndReadMs": 40.465000000000146,
+            "submitToCommitMs": 110.12299999999959,
+            "receiptIntervalMs": 150.58899999999994
+          },
+          {
+            "signAndReadMs": 38.23149999999987,
+            "submitToCommitMs": 223.33460000000014,
+            "receiptIntervalMs": 261.5671999999995
+          }
+        ]
+      },
+      {
+        "elapsedMs": 711.2807000000003,
+        "tps": 44.989,
+        "creditsPerSecond": 44.989,
+        "bodyBytes": 2594291,
+        "split": [
+          {
+            "signAndReadMs": 39.40520000000015,
+            "submitToCommitMs": 130.97699999999986,
+            "receiptIntervalMs": 170.3828999999996
+          },
+          {
+            "signAndReadMs": 39.33379999999943,
+            "submitToCommitMs": 125.1848,
+            "receiptIntervalMs": 164.51879999999983
+          },
+          {
+            "signAndReadMs": 41.57960000000003,
+            "submitToCommitMs": 106.57080000000042,
+            "receiptIntervalMs": 148.15070000000014
+          },
+          {
+            "signAndReadMs": 39.9362000000001,
+            "submitToCommitMs": 188.28669999999966,
+            "receiptIntervalMs": 228.22329999999965
+          }
+        ]
+      }
+    ]
+  },
+  "pipeline": {
+    "mode": "pipeline",
+    "batch": 24,
+    "blocks": 6,
+    "recipients": 1,
+    "transactions": 144,
+    "credits": 144,
+    "medianTPS": 79.159,
+    "medianCreditsPerSecond": 79.159,
+    "p95ReceiptIntervalMs": 348.64390000000003,
+    "runs": [
+      {
+        "elapsedMs": 1859.7142000000003,
+        "tps": 77.431,
+        "creditsPerSecond": 77.431,
+        "bodyBytes": 9175326,
+        "split": [
+          {
+            "receiptIntervalMs": 348.64390000000003
+          },
+          {
+            "receiptIntervalMs": 322.1905999999999
+          },
+          {
+            "receiptIntervalMs": 322.34230000000116
+          },
+          {
+            "receiptIntervalMs": 234.46169999999984
+          },
+          {
+            "receiptIntervalMs": 308.1226999999999
+          },
+          {
+            "receiptIntervalMs": 323.9439999999995
+          }
+        ]
+      },
+      {
+        "elapsedMs": 1819.1314000000002,
+        "tps": 79.159,
+        "creditsPerSecond": 79.159,
+        "bodyBytes": 9175326,
+        "split": [
+          {
+            "receiptIntervalMs": 341.702299999999
+          },
+          {
+            "receiptIntervalMs": 304.7897000000012
+          },
+          {
+            "receiptIntervalMs": 319.3796000000002
+          },
+          {
+            "receiptIntervalMs": 213.0007999999998
+          },
+          {
+            "receiptIntervalMs": 309.3084999999992
+          },
+          {
+            "receiptIntervalMs": 330.946100000001
+          }
+        ]
+      },
+      {
+        "elapsedMs": 1782.307499999999,
+        "tps": 80.794,
+        "creditsPerSecond": 80.794,
+        "bodyBytes": 9175326,
+        "split": [
+          {
+            "receiptIntervalMs": 333.6963999999989
+          },
+          {
+            "receiptIntervalMs": 294.96480000000156
+          },
+          {
+            "receiptIntervalMs": 324.5713999999989
+          },
+          {
+            "receiptIntervalMs": 214.4366000000009
+          },
+          {
+            "receiptIntervalMs": 301.0676000000003
+          },
+          {
+            "receiptIntervalMs": 313.5663999999997
+          }
+        ]
+      }
+    ]
+  },
+  "payout": {
+    "mode": "payout",
+    "batch": 1,
+    "blocks": 4,
+    "recipients": 2048,
+    "transactions": 4,
+    "credits": 8192,
+    "medianTPS": 5.434,
+    "medianCreditsPerSecond": 11128.372,
+    "p95ReceiptIntervalMs": 215.48890000000029,
+    "runs": [
+      {
+        "elapsedMs": 707.9932000000008,
+        "tps": 5.65,
+        "creditsPerSecond": 11570.733,
+        "bodyBytes": 1749324,
+        "split": [
+          {
+            "signAndReadMs": 30.879800000000614,
+            "submitToCommitMs": 172.33219999999892,
+            "receiptIntervalMs": 203.21230000000105
+          },
+          {
+            "signAndReadMs": 35.6244999999999,
+            "submitToCommitMs": 136.39489999999932,
+            "receiptIntervalMs": 172.01969999999892
+          },
+          {
+            "signAndReadMs": 35.52629999999954,
+            "submitToCommitMs": 136.57530000000224,
+            "receiptIntervalMs": 172.10190000000148
+          },
+          {
+            "signAndReadMs": 34.017400000000634,
+            "submitToCommitMs": 126.6346999999987,
+            "receiptIntervalMs": 160.65239999999903
+          }
+        ]
+      },
+      {
+        "elapsedMs": 736.1363999999994,
+        "tps": 5.434,
+        "creditsPerSecond": 11128.372,
+        "bodyBytes": 1749324,
+        "split": [
+          {
+            "signAndReadMs": 31.959600000001956,
+            "submitToCommitMs": 161.48739999999816,
+            "receiptIntervalMs": 193.4472999999998
+          },
+          {
+            "signAndReadMs": 36.381499999999505,
+            "submitToCommitMs": 152.21390000000247,
+            "receiptIntervalMs": 188.59579999999914
+          },
+          {
+            "signAndReadMs": 35.56159999999727,
+            "submitToCommitMs": 131.19650000000183,
+            "receiptIntervalMs": 166.7583999999988
+          },
+          {
+            "signAndReadMs": 42.0557000000008,
+            "submitToCommitMs": 145.27270000000135,
+            "receiptIntervalMs": 187.32879999999932
+          }
+        ]
+      },
+      {
+        "elapsedMs": 836.6347999999998,
+        "tps": 4.781,
+        "creditsPerSecond": 9791.608,
+        "bodyBytes": 1749324,
+        "split": [
+          {
+            "signAndReadMs": 30.421400000002905,
+            "submitToCommitMs": 176.55109999999695,
+            "receiptIntervalMs": 206.9728000000032
+          },
+          {
+            "signAndReadMs": 37.373999999999796,
+            "submitToCommitMs": 178.1143000000011,
+            "receiptIntervalMs": 215.48890000000029
+          },
+          {
+            "signAndReadMs": 42.102600000001985,
+            "submitToCommitMs": 160.831299999998,
+            "receiptIntervalMs": 202.9344999999994
+          },
+          {
+            "signAndReadMs": 54.19380000000092,
+            "submitToCommitMs": 157.03989999999976,
+            "receiptIntervalMs": 211.23430000000008
+          }
+        ]
+      }
+    ]
+  }
+}

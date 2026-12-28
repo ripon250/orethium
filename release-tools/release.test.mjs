@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtempDisposableSync,writeFileSync} from 'node:fs';
+import {join} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createHash} from 'node:crypto';
+import {createDevGenesis, generateWallet, generateEnvelopeWallet, keyVersion} from '../ledger/index.mjs';
+import {FAST, HYBRID, signatureSize} from '../ledger/envelope.mjs';
+import {manifest, verifyManifest, verifyArtifacts, allocation, validateGenesis, testGenesis, inspectGenesis, review,
+  makeTrial, verifyTrial, verifyBallot} from './checks.mjs';
+import {fixture, gate, rehearse} from './rehearse.mjs';
+
+test('release checksums reject content drift, duplicate names and path components', async () => {
+  const temp = mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-artifacts-'));
+  try {
+    const name = 'Orethium-Fixture.txt';
+    const file = join(temp.path,name);
+    const list = join(temp.path,'checksums.txt');
+    const hash = createHash('sha256').update('fixture').digest('hex');
+    const line = hash + '  ' + name + '\r\n';
+    writeFileSync(file,'fixture');
+    writeFileSync(list,line);
+    assert.equal((await verifyArtifacts(list)).files,1);
+    writeFileSync(file,'drift');
+    await assert.rejects(verifyArtifacts(list),/mismatch/);
+    writeFileSync(file,'fixture');
+    writeFileSync(list,line+line);
+    await assert.rejects(verifyArtifacts(list),/duplicate/);
+    writeFileSync(list,hash + '  ../' + name);
+    await assert.rejects(verifyArtifacts(list),/Invalid/);
+  } finally { temp.remove(); }
+});
+
+test('source records are ordered, scoped and checked against local files', () => {
+  const m = manifest();
+  assert.deepEqual(m,manifest(true));
+  assert.equal(verifyManifest(m).files,m.records.length);
+  assert.equal(new Set(m.records.map(r => r.path)).size,m.records.length);
+  const paths = m.records.map(r => r.path);
+  for (const path of ['sdk/index.mjs','services/gateway.mjs','web/app.js','web/operations.js',
+    'web/payments.js','network/server-ceremony.mjs','services/performance.mjs','tools/performance.mjs']) {
+    assert.ok(paths.includes(path),path);
+  }
+  assert.ok(!paths.some(path => path.startsWith('evidence/') || path === 'web/results.js'));
+  m.records[0].bytes++;
+  assert.throws(() => verifyManifest(m),/mismatch/);
+  m.records[0].path = '../unlisted';
+  assert.throws(() => verifyManifest(m),/mismatch/);
+});
+
+test('genesis pins total supply, allocations, validator order and network', () => {
+  const state = testGenesis();
+  assert.deepEqual(validateGenesis(state),allocation);
+  const envelope = {keys:state.validatorKeys,genesis:state};
+  const verified = inspectGenesis(envelope);
+  assert.equal(verified.validatorSuite,FAST);
+  const standalone = {...envelope,pin:'a'.repeat(64),validatorSuite:FAST};
+  assert.deepEqual(inspectGenesis(standalone),verified);
+  assert.deepEqual(inspectGenesis({...standalone,generation:0}),verified);
+  for (const generation of [1,-0,'0',null]) {
+    assert.throws(() => inspectGenesis({...standalone,generation}),/generation-zero/);
+  }
+  assert.throws(() => inspectGenesis({...standalone,validatorSuite:HYBRID}),/header/);
+  assert.throws(() => inspectGenesis({...standalone,pin:'bad'}),/header/);
+  const operator = {treasury:state.treasury,publicKeys:state.validatorKeys,network:state.network,hash:verified.genesisHash};
+  assert.deepEqual(inspectGenesis(operator),verified);
+  assert.throws(() => inspectGenesis({...envelope,keys:[...envelope.keys].reverse()}),/mismatch/);
+  assert.throws(() => inspectGenesis({...operator,hash:'0'.repeat(64)}),/mismatch/);
+  const altered = structuredClone(state);
+  altered.accounts[altered.treasury].balance++;
+  altered.economy.reserve--;
+  assert.throws(() => validateGenesis(altered),/differs/);
+  assert.throws(() => validateGenesis({...state,supply:state.supply+1}),/differs/);
+  assert.throws(() => validateGenesis({...state,network:'0'.repeat(64)}),/differs/);
+  assert.throws(() => validateGenesis({...state,validatorKeys:[...state.validatorKeys].reverse()}),/differs/);
+});
+
+test('release checks reject legacy and suite 03 committees and advisory panels', () => {
+  const genesis = testGenesis();
+  const trial = makeTrial(genesis.network,manifest().sha256,2);
+  for (const generate of [generateWallet,() => generateEnvelopeWallet(HYBRID)]) {
+    const roster = Array.from({length:4}, () => generate().publicKey);
+    const state = createDevGenesis(genesis.treasury,roster);
+    assert.throws(() => validateGenesis(state),/suite 04/);
+    assert.throws(() => verifyBallot(trial.grant,{...trial.context,roster}),/suite 04/);
+    const mixed = [...trial.context.roster.slice(0,3),roster[3]];
+    assert.throws(() => verifyBallot(trial.grant,{...trial.context,roster:mixed}),/suite/);
+  }
+});
+
+test('every advisory approval requires a canonical suite 04 envelope and both valid signatures', () => {
+  const {context,grant} = makeTrial(testGenesis().network,manifest().sha256,2);
+  assert.ok(context.roster.every(key => keyVersion(key) === FAST));
+  assert.equal(grant.proposal.suite,FAST);
+  const signature = Buffer.from(grant.votes[0].signature,'base64');
+  assert.equal(signature.length,signatureSize(FAST));
+  const reject = signature => {
+    const votes = [{...grant.votes[0],signature}, ...grant.votes.slice(1)];
+    assert.throws(() => verifyBallot({...grant,votes},context),/signature/);
+  };
+  for (const offset of [0,1,3310]) {
+    const changed = Buffer.from(signature);
+    changed[offset] ^= 1;
+    reject(changed.toString('base64'));
+  }
+  reject(signature.subarray(1,3310).toString('base64'));
+  reject(signature.subarray(3310).toString('base64'));
+  reject(signature.toString('base64').trimEnd() + '\n');
+  reject(signature.toString('base64').replace(/=+$/,''));
+  assert.throws(() => verifyBallot({...grant,proposal:{...grant.proposal,suite:HYBRID}},context),/Wrong/);
+});
+
+test('advisory signatures bind terms, panel, network, source and validity window', () => {
+  const trial = makeTrial(testGenesis().network,manifest().sha256,2);
+  const {context,grant,upgrade} = trial;
+  assert.equal(verifyTrial(trial,context).grantVotes,3);
+  const verify = changes => verifyBallot({...grant, ...changes},context);
+  assert.throws(() => verify({votes:grant.votes.slice(1)}),/quorum/);
+  assert.throws(() => verify({votes:[...grant.votes, grant.votes[0]]}),/duplicate/);
+  assert.throws(() => verify({votes:upgrade.votes}),/signature/);
+  assert.throws(() => verify({proposal:{...grant.proposal,amountOTH:251}}),/signature/);
+  assert.throws(() => verify({proposal:{...grant.proposal,amountOTH:1001}}),/terms/);
+  assert.throws(() => verifyBallot(grant,{...context,height:12}),/Expired/);
+  assert.throws(() => verifyBallot(grant,{...context,network:'0'.repeat(64)}),/Wrong/);
+  assert.throws(() => verifyBallot(grant,{...context,manifestSHA256:'0'.repeat(64)}),/Wrong/);
+  assert.throws(() => verifyBallot(grant,{...context,roster:[...context.roster].reverse()}),/Wrong/);
+  assert.throws(() => verifyTrial({...trial,upgrade:grant},context),/Require/);
+});
+
+test('failed retest requires another patch, distinct roles and evidence', () => {
+  const events = fixture();
+  assert.equal(review(events).pending,1);
+  const fix = events[2];
+  const retest = events[3];
+  assert.throws(() => review([...events.slice(0,3),{...retest,by:fix.by}]),/independent/);
+  assert.throws(() => review([...events.slice(0,2),{...fix,by:events[0].by}]),/conflict/);
+  const failed = [...events.slice(0,3),{...retest,op:'fail'}];
+  assert.equal(review(failed).criticalOpen,1);
+  assert.throws(() => review([...failed,fix]),/patch/);
+  assert.throws(() => review([...failed,retest]),/independent/);
+  assert.throws(() => review([...events,{op:'pay',amount:1}]),/Unknown/);
+  const corrected = [...failed,{...fix,patch:'1'.repeat(64)}];
+  assert.throws(() => review([...corrected,retest]),/independent/);
+  assert.equal(review([...corrected,{...retest,test:'2'.repeat(64)}]).bountyPaidOTH,0);
+});
+
+test('disposable validator recovery, replay, local gates and unconditional public denial', async () => {
+  const result = await rehearse();
+  assert.equal(gate(result).localPassed,true);
+  assert.equal(result.approvals.signaturesVerified,14);
+  assert.equal(result.approvals.reviewerSuite,FAST);
+  assert.equal(result.recovery.voteSignaturesVerified,12);
+  assert.equal(result.recovery.encryptedValidators,4);
+  assert.equal(result.recovery.validatorSuite,FAST);
+  assert.equal(result.recovery.transferSuite,FAST);
+  for (const field of ['reviewerSuite','signaturesVerified']) {
+    assert.deepEqual(gate({...result,approvals:{...result.approvals,[field]:3}}).failures,['Advisory quorum']);
+  }
+  for (const field of ['validatorSuite','transferSuite','encryptedValidators','voteSignaturesVerified']) {
+    assert.deepEqual(gate({...result,recovery:{...result.recovery,[field]:3}}).failures,['Recovery drill']);
+  }
+  assert.equal(gate({...result,localPassed:false}).localPassed,false);
+  assert.equal(gate(result).publicLaunch,false);
+  assert.equal(gate({...result,publicLaunch:true,blockers:[]}).publicLaunch,false);
+  assert.equal(gate({}).localPassed,false);
+  for (const field of ['approvals','recovery','manifest','genesis','review']) {
+    assert.equal(gate({...result,[field]:null}).localPassed,false);
+  }
+  result.recovery.transferPreserved = false;
+  assert.deepEqual(gate(result).failures,['Recovery drill']);
+});

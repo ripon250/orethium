@@ -1,0 +1,22 @@
+{
+  "verified": true,
+  "layouts": 40,
+  "checks": [
+    "Malformed file and HTTP refusal, artwork replacement, draft persistence, signed WebP pair and four social links",
+    "charity market fee credited",
+    "split market fee credited",
+    "creator market fee credited",
+    "Live tier cap, buy and sell, automatic lower-of-two snapshot holder rewards and residuals",
+    "Distinct batch recipients, duplicate refusal, atomic settlement",
+    "Two-wallet timed escrow and claim",
+    "History mismatch stops browser signing",
+    "Four-validator signature replay and state equality after restart"
+  ],
+  "errors": [],
+  "height": 33,
+  "transactions": 20,
+  "votes": 132,
+  "holderFees": 98420,
+  "holderPaid": 98420,
+  "remainingVault": 0
+}

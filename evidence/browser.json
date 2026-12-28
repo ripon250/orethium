@@ -1,0 +1,11 @@
+{
+  "success": true,
+  "servedLocally": true,
+  "screenChecks": 160,
+  "errors": [],
+  "blocks": 22,
+  "transactions": 21,
+  "validatorCount": 4,
+  "supplyOTH": 1000000000,
+  "flows": "vault, current and legacy backup restore, second wallet, case-sensitive copy and explorer search, decoded receive and invoice QR, faucet, transfer, stake/release, token and NFT issue/transfer, swap, WASM deploy/call, vote, agent allowance/spend/revoke, daily limit, guardians, invoice reconciliation, validator stop/catchup"
+}

@@ -1,0 +1,16 @@
+{
+  "version": "0.10.0",
+  "widths": [
+    1440,
+    1024,
+    768,
+    390,
+    320
+  ],
+  "scope": "Desktop Chrome with viewport emulation",
+  "headers": 85,
+  "searchStates": 15,
+  "questions": 40,
+  "links": 890,
+  "errors": []
+}

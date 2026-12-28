@@ -1,0 +1,20 @@
+{
+  "transport": "TLSv1.3",
+  "group": "X25519MLKEM768",
+  "cipher": "TLS_CHACHA20_POLY1305_SHA256",
+  "applicationProtocol": "oth-pq-probe/1",
+  "loopback": "127.0.0.1",
+  "peerSignature": "ML-DSA-65",
+  "channelBinding": "tls-exporter",
+  "senderIdentity": "b51c64474c38aec379e4e7c1188063d6d845238abb36fe1a0eb3447a3b311f3d",
+  "receiverIdentity": "79ffeb79237ba93eb00509812bc3e008a7e4402b6dded8dae0ebd7dd325f1c7b",
+  "separateProcesses": true,
+  "mutualProofVerified": true,
+  "transactionSignatureVerified": true,
+  "receiptVerified": true,
+  "transactionId": "BF8469EE8921C902B5E06286F621F72A0C829487C312CE7768B900DE59FD3935",
+  "ephemeralPaymentOTH": 1,
+  "stateRoot": "9f4cf3c1a64e558b89a9df2b2a18df431bc8c4ae5753b881082a055febb0c3fe",
+  "previewLedgerTouched": false,
+  "scope": "Single-use local test. The active validator mesh is untouched."
+}

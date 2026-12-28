@@ -1,0 +1,411 @@
+import {createHash} from 'node:crypto';
+import {createReadStream, readFileSync, lstatSync} from 'node:fs';
+import {dirname, join} from 'node:path';
+import {canonical, committee, check, genesisBlock, validatorSignature, verifyValidator} from '../network/protocol.mjs';
+import {FAST, generateBundle, envelopeSigner} from '../ledger/envelope.mjs';
+import {checkSupply, createDevGenesis, generateFastWallet, validAddress, UNIT} from '../ledger/index.mjs';
+
+export const version = '0.11.0';
+export const scope = 'Local suite 04 rehearsal only. Disposable validators, synthetic reviewers and advisory votes.';
+export const blockers = Object.freeze([
+  'Independent protocol and wallet reviews remain unverified.',
+  'Multi-host fault tolerance and operator independence remain unverified.',
+  'Public genesis, funding and upgrade authority remain unapproved.',
+  'This local toolkit cannot authorize a public deployment.'
+]);
+const digest = data => createHash('sha256').update(data).digest('hex');
+const pin = value => digest(canonical(value));
+const exact = (item, fields) => check(item && Object.getPrototypeOf(item) === Object.prototype &&
+  canonical(Object.keys(item).sort()) === canonical(fields.split(' ').sort()), 'Unexpected or missing fields');
+const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const positive = n => Number.isSafeInteger(n) && n > 0;
+// Generated reports (including web/results.js) consume the manifest and must stay outside it.
+const files = [
+  '.gitattributes',
+  '.github/workflows/local.yml',
+  'release-tools/build.ps1',
+  'network/history.mjs',
+  'network/server-drill.mjs',
+  'services/dispatch.mjs',
+  'services/mirror.mjs',
+  'services/mirror-store.mjs',
+  'services/mirror-source.mjs',
+  'test/committee-handoff.test.mjs',
+  'test/committee.test.mjs',
+  'test/continuity.test.mjs',
+  'test/history.test.mjs',
+  'test/mirror.test.mjs',
+  'tools/committee-pilot.mjs',
+  'tools/continuity-ui.mjs',
+  'tools/continuity.mjs',
+  'tools/gateway.mjs',
+  'tools/mirror-ui.mjs',
+  'tools/mirror.mjs',
+  'tools/source-bundle.mjs',
+  'tools/testnet-preview.mjs',
+  'web/pilot.js',
+  'web/landing-network.css',
+  'web/landing-network.js',
+  'services/testnet-bridge.mjs',
+  'test/testnet-bridge.test.mjs',
+  'web/continuity.css',
+  'web/continuity.html',
+  'web/continuity.js',
+  'ledger/atomic.mjs',
+  'ledger/atomic.test.mjs',
+  'ledger/invoices.mjs',
+  'ledger/invoices.test.mjs',
+  'services/settlements.mjs',
+  'test/settlements.test.mjs',
+  'test/app-audit.test.mjs',
+  'tools/flows-regression.mjs',
+  'ledger/council11.mjs',
+  'ledger/markets11.mjs',
+  'ledger/markets11.test.mjs',
+  'network/candidate11.mjs',
+  'network/operator-handoff.mjs',
+  'network/tests/handoff.test.mjs',
+  'network/tests/throughput11.test.mjs',
+  'services/build-pin.mjs',
+  'services/downloads.mjs',
+  'test/builds11.test.mjs',
+  'tools/verify-downloads.mjs',
+  'tools/desk-ui.mjs',
+  'web/desk11.js',
+  'web/dom.js', 'web/downloads.js',
+  'web/release11.css',
+  'web/statements11.js',
+
+  'exchange/notify.mjs',
+  'exchange/notify.test.mjs',
+  'ledger/commerce.mjs',
+  'ledger/commerce.test.mjs',
+  'ledger/registry.mjs',
+  'ledger/registry.test.mjs',
+  'ledger/shield.mjs',
+  'ledger/shield.test.mjs',
+  'pool/receipt.mjs',
+  'pool/split.mjs',
+  'pool/work10.mjs',
+  'pool/work10.test.mjs',
+  'sdk/connect.mjs',
+  'sdk/light10.mjs',
+  'sdk/light10.test.mjs',
+  'sdk/orethium.php',
+  'sdk/orethium.py',
+  'services/compact10.mjs',
+  'test/portable.test.mjs',
+  'tools/commerce-ui.mjs',
+  'tools/light10.mjs',
+  'tools/release10.mjs',
+  'tools/release10.test.mjs',
+  'tools/shield-ui.mjs',
+  'tools/suite-ui.mjs',
+  'web/commerce.js',
+  'web/commerce.css',
+  'web/portable.js',
+  'web/suite.js',
+  'web/suite.css',
+  'web/shield.js',
+  'web/shield.css',
+  'Start-Orethium.cmd', 'Start-Preview.cmd', 'client/agility.js',
+  'client/browser.js', 'client/pow.js', 'client/safe-crypto.js',
+  'companion/app/build.gradle', 'companion/app/src/main/AndroidManifest.xml', 'companion/app/src/main/java/dev/orethium/portfolio/MainActivity.java',
+  'companion/app/src/main/res/xml/network_security_config.xml', 'companion/build.gradle', 'companion/settings.gradle',
+  'desktop/Orethium.cs', 'desktop/build.ps1', 'exchange/cli.mjs',
+  'exchange/index.mjs', 'exchange/index.test.mjs', 'ledger/addresses.test.mjs',
+  'ledger/asset-rules.mjs', 'ledger/asset-rules.test.mjs', 'ledger/batch.test.mjs',
+  'ledger/economy.mjs', 'ledger/economy.test.mjs', 'ledger/emission.mjs',
+  'ledger/envelope.mjs', 'ledger/envelope.test.mjs', 'ledger/escrow.mjs',
+  'ledger/escrow.test.mjs', 'ledger/fast.test.mjs', 'ledger/fee-policy.mjs',
+  'ledger/fee-policy.test.mjs', 'ledger/index.mjs', 'ledger/ledger.test.mjs',
+  'ledger/mining.mjs', 'ledger/mining.test.mjs', 'ledger/parallel-benchmark.mjs',
+  'ledger/parallel.mjs', 'ledger/parallel.test.mjs', 'ledger/protected.mjs',
+  'ledger/protected.test.mjs', 'ledger/publication.mjs', 'ledger/signatures.mjs',
+  'ledger/token-profile.mjs', 'ledger/token-profile.test.mjs', 'ledger/transfer-worker.mjs',
+  'miners/Start-Miner.cmd', 'miners/android/app/build.gradle', 'miners/android/app/src/main/AndroidManifest.xml',
+  'miners/android/app/src/main/java/dev/orethium/phoneminer/MinerActivity.java', 'miners/android/app/src/main/res/drawable/orethium.xml', 'miners/android/build.gradle',
+  'miners/android/app/src/main/res/xml/network_security_config.xml',
+  'miners/android/settings.gradle', 'miners/build.mjs', 'miners/check.mjs',
+  'miners/ios/Assets.xcassets/AppIcon.appiconset/Contents.json', 'miners/ios/Assets.xcassets/Contents.json', 'miners/ios/Info.plist',
+  'miners/ios/Miner.swift', 'miners/ios/OrethiumMiner.xcodeproj/project.pbxproj', 'miners/phone.css',
+  'miners/phone.html', 'miners/phone.js', 'miners/proof.js',
+  'miners/proof.test.mjs', 'miners/template.html', 'network/index.mjs',
+  'network/journal.mjs', 'network/mesh-check.mjs', 'network/mesh-validator.mjs',
+  'network/mesh.mjs', 'network/operator-check.mjs', 'network/operator-reader.mjs',
+  'network/operator.mjs', 'network/private-endpoints.mjs', 'network/protocol.mjs',
+  'network/server-ceremony.mjs', 'network/server-check.mjs', 'network/server.mjs',
+  'network/tests/disagreement.mjs', 'network/tests/mesh-lifecycle.test.mjs', 'network/tests/mesh-transport.test.mjs',
+  'network/tests/mesh.test.mjs', 'network/tests/network.test.mjs', 'network/tests/operator-reader.test.mjs',
+  'network/tests/owner.mjs', 'network/tests/parallel-vote.test.mjs', 'network/tests/private-hosts.test.mjs',
+  'network/tests/servers.test.mjs', 'network/tests/transition.mjs', 'network/worker.mjs',
+  'package-lock.json', 'package.json', 'pool/coordinator.mjs',
+  'pool/dashboard-ui.mjs', 'pool/dashboard.css', 'pool/dashboard.html',
+  'pool/dashboard.js', 'pool/dashboard.mjs', 'pool/dashboard.test.mjs',
+  'pool/http.mjs', 'pool/operator.mjs', 'pool/pool.test.mjs',
+  'pool/tls.mjs', 'pool/tls.test.mjs', 'pool/worker.mjs',
+  'release-tools/checks.mjs', 'release-tools/cli.mjs', 'release-tools/rehearse.mjs',
+  'release-tools/release.test.mjs', 'release-tools/review.json', 'runtime/cli.mjs',
+  'runtime/confidential.mjs', 'runtime/examples/high-score.wat', 'runtime/examples/running-total.wat',
+  'runtime/examples/stock-remaining.wat', 'runtime/index.mjs', 'runtime/runtime.test.mjs',
+  'rust/Cargo.lock', 'rust/Cargo.toml', 'rust/envelope-check.mjs',
+  'rust/examples/interop.rs', 'rust/examples/wallet_verify.rs', 'rust/interop.mjs',
+  'rust/src/lib.rs', 'rust/src/main.rs', 'rust/src/protected.rs',
+  'rust/src/transfer.rs', 'rust/src/verify.rs', 'sdk/exchange.d.mts',
+  'sdk/exchange.mjs', 'sdk/index.d.mts', 'sdk/index.mjs',
+  'sdk/proofs.mjs', 'server.mjs', 'services/blind-jobs.mjs',
+  'services/catalog.mjs', 'services/community.mjs', 'services/connect.mjs',
+  'services/drill.mjs', 'services/gateway.mjs', 'services/http.mjs',
+  'services/identity.mjs', 'services/mining-relay.mjs', 'services/openapi.mjs', 'services/performance.mjs',
+  'services/preview-child.mjs', 'services/reader.mjs', 'services/rpc.mjs',
+  'services/snapshot.mjs', 'services/stream.mjs', 'services/vault.mjs',
+  'services/websocket.cjs', 'staking/cli.mjs', 'staking/example-results.json',
+  'staking/index.mjs', 'staking/scenario.mjs', 'staking/staking.test.mjs',
+  'test/agility.test.mjs', 'test/app.test.mjs', 'test/blind-jobs.test.mjs',
+  'test/community.test.mjs', 'test/integration08.test.mjs', 'test/preview.test.mjs',
+  'test/mining-relay.test.mjs', 'test/services.test.mjs', 'test/upgrade07.test.mjs', 'test/vault.test.mjs',
+  'test/wallet-recovery.test.mjs', 'tools/agility-ui.mjs', 'tools/agility.mjs',
+  'tools/assets-ui.mjs', 'tools/benchmark.mjs', 'tools/browser-smoke.mjs',
+  'tools/demo.mjs', 'tools/economic-simulation.mjs', 'tools/emission-simulation.mjs',
+  'tools/explorer-ui.mjs', 'tools/field-check.mjs', 'tools/gpu-check.mjs',
+  'tools/guides-check.mjs', 'tools/hybrid-benchmark.mjs', 'tools/hybrid-ui.mjs',
+  'tools/icons.mjs', 'tools/identity-ui.mjs', 'tools/layout-check.mjs',
+  'tools/media-ui.mjs', 'tools/monitor.mjs', 'tools/motion-check.mjs',
+  'tools/payouts-ui.mjs', 'tools/performance.mjs', 'tools/polish-ui.mjs',
+  'tools/preview.mjs', 'tools/report.mjs', 'tools/review.mjs',
+  'tools/snapshot.mjs', 'tools/studio-check.mjs', 'tools/sustained.mjs',
+  'tools/throughput.mjs', 'tools/upgrade-check.mjs', 'tools/typecheck.mjs', 'tools/lint-assets.mjs', 'tools/verify.mjs',
+  'tools/wallet-ui.mjs', 'transport/demo.mjs', 'transport/mesh.mjs',
+  'transport/qkd-test-certs.ps1', 'transport/qkd.mjs', 'transport/qkd.test.mjs',
+  'transport/receiver.mjs', 'transport/session.mjs', 'transport/transport.test.mjs',
+  'wallets/android/app/build.gradle', 'wallets/android/app/src/main/AndroidManifest.xml', 'wallets/android/app/src/main/java/dev/orethium/localwallet/MainActivity.java',
+  'wallets/android/app/src/main/res/xml/data_rules.xml', 'wallets/android/build.gradle', 'wallets/android/settings.gradle',
+  'wallets/platform.d.ts', 'wallets/app.js', 'wallets/build.mjs', 'wallets/extension/manifest.json',
+  'wallets/extension/ui/index.html', 'wallets/extension/ui/wallet.css', 'wallets/extension/ui/wallet.js',
+  'wallets/ios/Assets.xcassets/AppIcon.appiconset/Contents.json', 'wallets/ios/Assets.xcassets/Contents.json', 'wallets/ios/Info.plist',
+  'wallets/ios/Orethium.swift', 'wallets/ios/Orethium.xcodeproj/project.pbxproj', 'wallets/smoke.mjs',
+  'web/advanced-guides.js', 'web/agility-crypto.js', 'web/agility-worker.js',
+  'web/agility.css', 'web/agility.js', 'web/app.js',
+  'web/asset-controls.css', 'web/asset-controls.js', 'web/aurora.css',
+  'web/community.css', 'web/community.js', 'web/crypto.js',
+  'web/dashboard.css', 'web/design.css', 'web/education.js',
+  'web/emissions.css', 'web/envelope.js', 'web/explorer.css',
+  'web/explorer.js', 'web/field-guides.js', 'web/flow.css',
+  'web/gpu.js', 'web/guides.js', 'web/help.css',
+  'web/icons.js', 'web/identity.js', 'web/index.html',
+  'web/insights.css', 'web/insights.js', 'web/lab-guides.js',
+  'web/markets.js', 'web/media.css', 'web/media.js',
+  'web/mesh.css', 'web/mining.js', 'web/motion.css',
+  'web/motion.js', 'web/operations.css', 'web/operations.js',
+  'web/payments.js', 'web/phases.js', 'web/polish.css',
+  'web/pow-worker.js', 'web/proof-format.js', 'web/proof-worker.js',
+  'web/protocol-guides.js', 'web/publication.js', 'web/refine.css',
+  'web/routing.js', 'web/safe-crypto.js', 'web/safe-intent.js',
+  'web/safe-worker.js', 'web/safe.css', 'web/safe.js',
+  'web/sign-worker.js', 'web/speed.css', 'web/studio.css',
+  'web/studio.js', 'web/style.css', 'web/tiers.js',
+  'web/upgrade-guides.js', 'web/wallet.css', 'web/wallet.js'
+];
+export function manifest(reverse = false) {
+  const entries = [...files];
+  if (reverse) entries.reverse();
+  const records = entries.map(path => {
+    const file = new URL('../' + path, import.meta.url);
+    check(lstatSync(file).isFile() && lstatSync(new URL('.',file)).isDirectory(), 'Require regular files in local directories');
+    const bytes = readFileSync(file);
+    return {path, bytes:bytes.length, sha256:digest(bytes)};
+  }).sort((a,b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
+  const bundle = {version, algorithm:'SHA-256', records};
+  return {...bundle, sha256:pin(bundle)};
+}
+
+export function verifyManifest(candidate) {
+  const current = manifest(true);
+  check(canonical(candidate) === canonical(current), 'Source manifest mismatch');
+  return {files:current.records.length, sha256:current.sha256, reproducible:true};
+}
+
+// Accept only named, colocated public release artifacts. Never evaluate paths
+// from a listing as requests to fetch, execute or unpack the referenced files.
+export async function verifyArtifacts(file) {
+  const info = lstatSync(file);
+  check(info.isFile() && info.size <= 65536, 'Expected a small release checksum list');
+  const lines = readFileSync(file,'utf8').replace(/^\uFEFF/,'').trimEnd().split(/\r?\n/);
+  check(lines.length <= 256, 'Too many release artifacts');
+  const seen = new Set();
+  const verified = [];
+  for (const line of lines) {
+    const match = /^([a-f0-9]{64}) [ *](Orethium-[a-z0-9._-]{1,128}\.(?:zip|apk|html|mp4|png|webm|pdf|txt|json|exe))$/i.exec(line);
+    check(match && !seen.has(match[2].toLowerCase()), 'Invalid or duplicate artifact entry');
+    const [,expected,name] = match;
+    seen.add(name.toLowerCase());
+    const artifact = join(dirname(file),name);
+    check(lstatSync(artifact).isFile(), 'Expected a regular artifact file');
+    const hash = createHash('sha256');
+    let bytes = 0;
+    for await (const chunk of createReadStream(artifact)) {
+      hash.update(chunk);
+      bytes += chunk.length;
+    }
+    check(hash.digest('hex') === expected.toLowerCase(), 'SHA-256 mismatch for ' + name);
+    verified.push({name,bytes});
+  }
+  return {files:verified.length, verified};
+}
+
+export function testGenesis() {
+  return createDevGenesis(generateFastWallet().address, Array.from({length:4}, () => generateBundle(FAST).publicKey));
+}
+
+function requireFastRoster(roster) {
+  const keys = committee(roster);
+  check(keys.every(k => k.tag === FAST), 'Release check requires suite 04 for every member');
+  return keys;
+}
+
+export const allocation = Object.freeze({supplyOTH:1_000_000_000, premineOTH:200_000_000, mineableOTH:800_000_000,
+  treasuryOTH:149_960_000, reserveOTH:50_000_000, bondsOTH:40_000});
+export function validateGenesis(genesis) {
+  requireFastRoster(genesis.validatorKeys);
+  const expected = createDevGenesis(genesis.treasury, genesis.validatorKeys);
+  check(canonical(genesis) === canonical(expected), 'Genesis differs from canonical local state');
+  checkSupply(genesis);
+  const summary = {
+    supplyOTH:genesis.supply / UNIT,
+    premineOTH:genesis.issued / UNIT,
+    mineableOTH:(genesis.supply - genesis.issued) / UNIT,
+    treasuryOTH:genesis.accounts[genesis.treasury].balance / UNIT,
+    reserveOTH:genesis.economy.reserve / UNIT,
+    bondsOTH:genesis.economy.validators.reduce((n,v) => n + v.selfStake, 0) / UNIT
+  };
+  check(canonical(summary) === canonical(allocation) && genesis.economy.validators.every(v => v.selfStake === 10_000 * UNIT),
+    'Unexpected allocation for this release');
+  return summary;
+}
+
+export function inspectGenesis(input) {
+  let state = input;
+  if (input && Object.hasOwn(input,'genesis')) {
+    if (Object.hasOwn(input,'pin')) {
+      const hasGeneration = Object.hasOwn(input,'generation');
+      exact(input,'keys genesis pin validatorSuite' + (hasGeneration ? ' generation' : ''));
+      check(!hasGeneration || Object.is(input.generation,0),
+        'Supply a generation-zero committee for genesis inspection. Verify successor history with the operator archive.');
+      // The standalone configuration also includes endpoint and enrollment data
+      // absent from /committee. Only the full ceremony can authenticate its pin.
+      check(hex(input.pin) && input.validatorSuite === FAST, 'Invalid standalone committee header');
+    } else exact(input,'keys genesis');
+    state = input.genesis;
+    check(canonical(input.keys) === canonical(state.validatorKeys), 'Committee envelope key mismatch');
+  } else if (input && Object.hasOwn(input,'publicKeys')) {
+    exact(input,'publicKeys treasury network hash');
+    state = createDevGenesis(input.treasury,input.publicKeys);
+    check(input.network === state.network && input.hash === genesisBlock(state,input.publicKeys).hash,
+      'Operator manifest pin mismatch');
+  }
+  return {...validateGenesis(state), validatorSuite:FAST, network:state.network, genesisHash:genesisBlock(state,state.validatorKeys).hash};
+}
+
+// Advisory votes use a separate message format and fresh keys. They can never
+// advance the local chain, sign a transaction or authorize a withdrawal.
+const voteBytes = (id, proposal) => Buffer.from('OTH/LOCAL-RELEASE-REHEARSAL/2\0' + canonical([id, proposal]));
+function validateProposal(p, context) {
+  const common = 'kind version suite network manifestSHA256 rosterSHA256 height expires';
+  exact(p, common + (p.kind === 'upgrade' ? ' activate' : ' amountOTH recipient milestone'));
+  check(p.suite === FAST && p.version === version && hex(p.network) && p.network === context.network &&
+    hex(p.manifestSHA256) && p.manifestSHA256 === context.manifestSHA256 &&
+    p.rosterSHA256 === pin(context.roster), 'Wrong release, network, manifest or roster');
+  check(positive(p.height) && positive(context.height) && positive(p.expires) &&
+    p.height <= context.height && context.height < p.expires && p.expires - p.height <= 100, 'Expired or premature proposal');
+  if (p.kind === 'upgrade') {
+    check(positive(p.activate) && p.activate > p.expires && p.activate - p.expires <= 100, 'Invalid activation window');
+  } else {
+    check(p.kind === 'grant' && validAddress(p.recipient) && positive(p.amountOTH) && p.amountOTH <= 1000 &&
+      typeof p.milestone === 'string' && /^[a-z][a-z0-9-]{2,48}$/.test(p.milestone), 'Invalid grant terms');
+  }
+}
+
+export function verifyBallot(packet, context) {
+  exact(packet, 'proposal votes');
+  const {proposal, votes} = packet;
+  const keys = requireFastRoster(context.roster);
+  validateProposal(proposal, context);
+  check(Array.isArray(votes) && votes.length >= 3 && votes.length <= 4, 'Need a three-of-four quorum');
+  const seen = new Set();
+  for (const vote of votes) {
+    exact(vote, 'id signature');
+    const {id, signature} = vote;
+    check(positive(id) && id <= 4 && !seen.has(id), 'Unknown or duplicate reviewer');
+    seen.add(id);
+    check(verifyValidator(keys[id-1], voteBytes(id, proposal), signature), 'Invalid advisory signature');
+  }
+  return {id:pin(proposal), kind:proposal.kind, votes:seen.size};
+}
+
+export function makeTrial(network, manifestSHA256, height) {
+  const panel = Array.from({length:4}, () => generateBundle(FAST));
+  const signers = panel.map(k => envelopeSigner(FAST,k.publicKey,k.privateKey));
+  const roster = panel.map(k => k.publicKey);
+  const context = {network, manifestSHA256, height, roster};
+  function collect(terms, ids) {
+    const proposal = {version, suite:FAST, network, manifestSHA256, rosterSHA256:pin(roster), height, expires:height+10, ...terms};
+    validateProposal(proposal, context);
+    return {proposal, votes:ids.map(id => ({id,signature:validatorSignature(signers[id-1],voteBytes(id,proposal))}))};
+  }
+  const upgrade = collect({kind:'upgrade',activate:height+20}, [1,2,3,4]);
+  const grant = collect({kind:'grant',recipient:generateFastWallet().address,amountOTH:250,milestone:'sample-wallet-tests'}, [1,3,4]);
+  return {context,upgrade,grant};
+}
+
+export function verifyTrial({upgrade,grant}, context) {
+  const a = verifyBallot(upgrade,context);
+  const b = verifyBallot(grant,context);
+  check(a.kind === 'upgrade' && b.kind === 'grant', 'Require one grant and one upgrade');
+  return {reviewerSuite:FAST, reviewers:context.roster.length, quorum:3, upgradeVotes:a.votes, grantVotes:b.votes,
+    signaturesVerified:2*(a.votes+b.votes),
+    grantOTH:grant.proposal.amountOTH, paidOTH:0};
+}
+
+export function review(events) {
+  check(Array.isArray(events) && events.length > 0 && events.length <= 4096, 'Expected a bounded review event list');
+  const queue = new Map();
+  const kinds = {open:'severity',triage:'',fix:'patch',pass:'test',fail:'test'};
+  for (const event of events) {
+    const {id, by, op} = event;
+    check(typeof op === 'string' && Object.hasOwn(kinds,op), 'Unknown review event');
+    exact(event, ('id by op ' + kinds[op]).trim());
+    check(typeof id === 'string' && /^R-[1-9][0-9]{0,5}$/.test(id) && typeof by === 'string' &&
+      /^[a-z][a-z0-9-]{1,39}$/.test(by), 'Invalid ticket ID or actor');
+    const item = queue.get(id);
+    if (op === 'open') {
+      check(!item && ['critical','high','medium','low'].includes(event.severity), 'Duplicate or invalid finding');
+      queue.set(id,{id, severity:event.severity, status:'reported', reporter:by,
+        editors:new Set(), testers:new Set(), patches:new Set(), tests:new Set()});
+    } else {
+      check(item && item.reporter !== by, 'Unknown ticket or reporter conflict');
+      if (op === 'triage') {
+        check(item.status === 'reported', 'Expected a new ticket');
+        item.triager = by;
+        item.status = 'accepted';
+      } else if (op === 'fix') {
+        check(item.status === 'accepted' && by !== item.triager && !item.testers.has(by) &&
+          hex(event.patch) && !item.patches.has(event.patch), 'Expected a distinct patch from a separate contributor');
+        item.patches.add(event.patch);
+        item.editors.add(by);
+        item.status = 'retest';
+      } else {
+        check(item.status === 'retest' && by !== item.triager && !item.editors.has(by) &&
+          hex(event.test) && !item.tests.has(event.test),
+          'Require evidence and an independent retester');
+        item.tests.add(event.test);
+        item.testers.add(by);
+        item.status = op === 'pass' ? 'resolved' : 'accepted';
+      }
+    }
+  }
+  const pending = [...queue.values()].filter(t => t.status !== 'resolved');
+  return {opened:queue.size,resolved:queue.size-pending.length,pending:pending.length,
+    criticalOpen:pending.filter(t => t.severity === 'critical').length,
+    highOpen:pending.filter(t => t.severity === 'high').length,bountyPaidOTH:0,
+    backlog:pending.map(({id,severity,status}) => ({id,severity,status}))};
+}

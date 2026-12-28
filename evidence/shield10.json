@@ -1,0 +1,19 @@
+{
+  "isolated": true,
+  "hybridWallets": 2,
+  "validators": 4,
+  "checked": 9,
+  "cancelAndRefund": true,
+  "contactAddedAndRemoved": true,
+  "standbyAcceptedAndRetired": true,
+  "replay": true,
+  "widths": [
+    1440,
+    1024,
+    768,
+    390,
+    320
+  ],
+  "layouts": 10,
+  "errorLog": []
+}

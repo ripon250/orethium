@@ -1,0 +1,20 @@
+{
+  "version": "0.6.0",
+  "capturedAt": "2026-12-28T07:23:45.330Z",
+  "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor",
+  "node": "v24.21.0",
+  "signingThreads": "8",
+  "scope": "One sender, 256 rotating recipients, 8 blocks per stream, four local validators. Includes signing, HTTP and commit. Excludes setup, faucet and final replay.",
+  "suite": 4,
+  "physicalHosts": 1,
+  "validators": 4,
+  "batchSize": 40,
+  "blocks": 168,
+  "payments": 6720,
+  "votes": 672,
+  "elapsedMs": 62995.405699999996,
+  "tps": 106.67444594296819,
+  "p95ReceiptIntervalMs": 576.2177999999985,
+  "blockJsonBytes": 404868203,
+  "verified": true
+}

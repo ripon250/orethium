@@ -1,0 +1,183 @@
+{
+  "at": "2026-12-28T11:29:17.237Z",
+  "reference": "Orethium-0.7.0-local.zip / orethium/web + work/headers07/{width}-108-home.png",
+  "current": "outputs/orethium/web",
+  "mode": "Fresh isolated Chrome contexts. Same in-memory local state without authorization token, version matched to each client for its compatibility check. No live socket or server writes. Reduced motion, 1x DPR. Pixel comparisons cover only the hero rectangle.",
+  "versionLabel": "Local devnet · v0.7",
+  "templateIdentical": true,
+  "liveStatusFunctionIdentical": true,
+  "filesIdentical": {
+    "/motion.js": true,
+    "/assets/horizon.png": true
+  },
+  "widths": [
+    {
+      "width": 390,
+      "box": {
+        "x": 14.4375,
+        "y": 75,
+        "width": 361.125,
+        "height": 381.53125
+      },
+      "markupEqual": true,
+      "boundsEqual": true,
+      "stylesEqual": true,
+      "pixels": 138284,
+      "archiveVsCurrentPx": {
+        "changedPixels": 0,
+        "maxChannelDelta": 0,
+        "above4": 0,
+        "meanMaxChannelDelta": 0,
+        "bounds": null
+      },
+      "headers07VsCurrentPx": {
+        "changedPixels": 0,
+        "maxChannelDelta": 0,
+        "above4": 0,
+        "meanMaxChannelDelta": 0,
+        "bounds": null
+      }
+    },
+    {
+      "width": 1440,
+      "box": {
+        "x": 64.078125,
+        "y": 102,
+        "width": 1311.828125,
+        "height": 388.796875
+      },
+      "markupEqual": true,
+      "boundsEqual": true,
+      "stylesEqual": true,
+      "pixels": 510368,
+      "archiveVsCurrentPx": {
+        "changedPixels": 0,
+        "maxChannelDelta": 0,
+        "above4": 0,
+        "meanMaxChannelDelta": 0,
+        "bounds": null
+      },
+      "headers07VsCurrentPx": {
+        "changedPixels": 3,
+        "maxChannelDelta": 1,
+        "above4": 0,
+        "meanMaxChannelDelta": 0.00001,
+        "bounds": [
+          838,
+          384,
+          1295,
+          387
+        ]
+      }
+    },
+    {
+      "width": 320,
+      "box": {
+        "x": 11.84375,
+        "y": 75,
+        "width": 296.3125,
+        "height": 386.46875
+      },
+      "markupEqual": true,
+      "boundsEqual": true,
+      "stylesEqual": true,
+      "pixels": 115326,
+      "archiveVsCurrentPx": {
+        "changedPixels": 4,
+        "maxChannelDelta": 1,
+        "above4": 0,
+        "meanMaxChannelDelta": 0.00003,
+        "bounds": [
+          0,
+          1,
+          152,
+          386
+        ]
+      },
+      "headers07VsCurrentPx": {
+        "changedPixels": 4,
+        "maxChannelDelta": 1,
+        "above4": 0,
+        "meanMaxChannelDelta": 0.00003,
+        "bounds": [
+          0,
+          1,
+          152,
+          386
+        ]
+      }
+    },
+    {
+      "width": 768,
+      "box": {
+        "x": 21.5,
+        "y": 96,
+        "width": 724.984375,
+        "height": 306
+      },
+      "markupEqual": true,
+      "boundsEqual": true,
+      "stylesEqual": true,
+      "pixels": 222156,
+      "archiveVsCurrentPx": {
+        "changedPixels": 13,
+        "maxChannelDelta": 1,
+        "above4": 0,
+        "meanMaxChannelDelta": 0.00006,
+        "bounds": [
+          0,
+          2,
+          725,
+          305
+        ]
+      },
+      "headers07VsCurrentPx": {
+        "changedPixels": 13,
+        "maxChannelDelta": 1,
+        "above4": 0,
+        "meanMaxChannelDelta": 0.00006,
+        "bounds": [
+          0,
+          2,
+          725,
+          305
+        ]
+      }
+    },
+    {
+      "width": 1024,
+      "box": {
+        "x": 45.5625,
+        "y": 102,
+        "width": 932.859375,
+        "height": 330
+      },
+      "markupEqual": true,
+      "boundsEqual": true,
+      "stylesEqual": true,
+      "pixels": 308220,
+      "archiveVsCurrentPx": {
+        "changedPixels": 0,
+        "maxChannelDelta": 0,
+        "above4": 0,
+        "meanMaxChannelDelta": 0,
+        "bounds": null
+      },
+      "headers07VsCurrentPx": {
+        "changedPixels": 112698,
+        "maxChannelDelta": 29,
+        "above4": 10181,
+        "meanMaxChannelDelta": 0.71947,
+        "bounds": [
+          2,
+          1,
+          931,
+          328
+        ]
+      }
+    }
+  ],
+  "browser": "159.0.8154.113",
+  "structureMatches": true,
+  "exactPixels": false
+}

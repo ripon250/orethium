@@ -1,0 +1,36 @@
+    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.34s
+     Running unittests src\lib.rs (target/debug/build/orethium-local/e1ff52ae0681dc9d\out\orethium_local-e1ff52ae0681dc9d.exe)
+
+running 17 tests
+test tests::final_mining_unit_and_cutoff ... ok
+test tests::exact_amounts ... ok
+test tests::refuses_rounded_negative_or_excess_amounts ... ok
+test tests::digits_do_not_toggle_and_checksum_restarts_in_uppercase ... ok
+test verify::tests::malformed_envelopes_fail_closed ... ok
+test verify::tests::nested_keys_are_canonical ... ok
+test tests::accepts_node_address_and_rejects_typos ... ok
+test verify::tests::grants_and_fee_sponsors_retain_the_owners_signature_floor ... ok
+test verify::tests::key_rotation_requires_both_signers_and_preserves_policy ... ok
+test verify::tests::guardian_recovery_observes_distinct_ballots_delay_and_fast_floor ... ok
+test verify::tests::partial_or_unknown_envelopes_fail_before_signature_verification ... ok
+test verify::tests::tagged_ml_key_and_signature_bind_the_exact_encoding ... ok
+test transfer::tests::offline_transfer_signature_and_fields ... ok
+test verify::tests::batch_payments_have_a_unique_positive_bounded_recipient_list ... ok
+test verify::tests::three_distinct_votes_are_required_and_bound_to_the_block ... ok
+test verify::tests::validator_enrollment_requires_one_consistent_suite ... ok
+test transfer::tests::hybrid_192f_transfer_binds_both_signatures_and_the_sender ... ok
+
+test result: ok. 17 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 1.28s
+
+     Running unittests src\main.rs (target/debug/build/orethium-local/89a7f5a03bfd42e5\out\oth-89a7f5a03bfd42e5.exe)
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+   Doc-tests orethium_local
+
+running 0 tests
+
+test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+

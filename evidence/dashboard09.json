@@ -1,0 +1,16 @@
+{
+  "scope": "Disposable four-validator devnet, read-only Chrome dashboard and transaction receipts",
+  "renders": 20,
+  "widths": [
+    1440,
+    1024,
+    768,
+    390,
+    320
+  ],
+  "errors": [],
+  "shares": 13,
+  "settlement": "paid",
+  "confirmedLinks": 2,
+  "polling": true
+}

@@ -1,0 +1,33 @@
+{
+  "at": "2026-12-28T16:22:52.456Z",
+  "scope": "Isolated local development network. Four suite 04 validator votes per block, one suite 04 sender, 64 matching recipient credits of 1000 micro-OTH in each scenario. Serialized certified block JSON, excludes the faucet, database overhead and network traffic. All recipient balances and sender debits checked.",
+  "samples": [
+    {
+      "method": "one per block",
+      "blocks": 64,
+      "txs": 64,
+      "credits": 64,
+      "bytes": 16850927,
+      "verifiedBalances": 64,
+      "certificateChecks": 64
+    },
+    {
+      "method": "16 per block",
+      "blocks": 4,
+      "txs": 64,
+      "credits": 64,
+      "bytes": 4355613,
+      "verifiedBalances": 64,
+      "certificateChecks": 4
+    },
+    {
+      "method": "multiTransfer",
+      "blocks": 1,
+      "txs": 1,
+      "credits": 64,
+      "bytes": 268682,
+      "verifiedBalances": 64,
+      "certificateChecks": 1
+    }
+  ]
+}

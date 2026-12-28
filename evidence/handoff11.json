@@ -1,0 +1,187 @@
+{
+  "version": "0.11.0",
+  "capturedAt": "2026-12-28T11:46:10.071Z",
+  "scope": "Signed private endpoint rehearsal, four independent processes on IPv4 loopback on one machine",
+  "environment": {
+    "node": "v24.21.0",
+    "openssl": "3.5.8",
+    "system": "win32 10.0.26300",
+    "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor           ",
+    "logicalCores": 12,
+    "memoryGiB": 15.104
+  },
+  "servers": 4,
+  "physicalHosts": 1,
+  "links": 6,
+  "quorum": 3,
+  "ceremony": {
+    "validatorSuite": 4,
+    "identity": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "signedApprovals": 4,
+    "encryptedKeys": 4,
+    "encryptedKemKeys": 4,
+    "passwordKdf": "scrypt",
+    "cipher": "AES-256-GCM",
+    "noSharedRuntimeDirectory": true,
+    "publicExchangeRemoved": true,
+    "staticLoopbackEndpoints": 8,
+    "configurationPin": "f051ec992af48f936c7e3a689dd0a27f1c85167e58791df1cd33290dcc8c91a9"
+  },
+  "endpointPolicy": {
+    "scope": "rehearsal",
+    "apiHost": "127.0.0.1",
+    "peerHost": "127.0.0.1",
+    "wrongModeRejected": true,
+    "signedPeerAddresses": true,
+    "explicitPrivatePinTested": true,
+    "physicalNetworkTested": false
+  },
+  "operatorReader": {
+    "recoveredSource": 2,
+    "replayed": 10,
+    "matchingTip": true,
+    "portfolio": true,
+    "writesRejected": true
+  },
+  "handoff": {
+    "height": 10,
+    "originalPin": "f051ec992af48f936c7e3a689dd0a27f1c85167e58791df1cd33290dcc8c91a9",
+    "successorPin": "7fd289d66522d2786e8495a3d1762d0823e1b578a0a8ecc8d3f7e0ed8e02606f",
+    "originalGenesisPreserved": true,
+    "originalNetworkPreserved": true,
+    "outgoingRetired": 4,
+    "retiredRestartBlocked": true,
+    "admitted": 4,
+    "approvals": 4,
+    "retirementVotesRequired": 3,
+    "distinctIdentityAndKEM": true,
+    "quorum": 3,
+    "identities": [
+      "0bf55a385b3ba9cf7d7bdac04cd858b0547f6bfb8be5d21584e5d192fea43fe4",
+      "2ad2ecf71b1a0886dbb9153ee2c2eee00ce3d94fd19f3f7e9574c7e9b73df390",
+      "d89cf6f8882039e098b4c34bbbe8531c465215980600fb4da90fdde4fe6daf8b",
+      "278f2426ae8f5915ddfd2d26349009426e6bc3895b171ce377ad21b69ec2fd85"
+    ],
+    "hybridSignaturesRequired": true,
+    "duplicateVoteRejected": true,
+    "eachRetirementComponentRequired": true,
+    "unapprovedPinRejected": true,
+    "replayAndSupply": true,
+    "balancesAndNonces": true,
+    "bondBeneficiariesPreserved": true,
+    "staleSignaturesRejected": true,
+    "readerRecheckedPreAndPostRotationReceipts": true,
+    "afterActivation": {
+      "elapsedSeconds": 122.082,
+      "rounds": 35,
+      "doubleFailuresBlocked": 35,
+      "blocksRecovered": 70,
+      "payments": 105,
+      "finalHeight": 115,
+      "tip": "66b502cc36ec0b255213663931d0c81867e9a8a76be9e5760b4ad906d3d72d78"
+    }
+  },
+  "transport": {
+    "protocol": "TLSv1.3",
+    "group": "X25519MLKEM768",
+    "cipher": "TLS_CHACHA20_POLY1305_SHA256",
+    "authentication": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "linkBootstrap": "ML-KEM-768",
+    "perConnectionPsk": "HKDF-SHA256",
+    "qkd": false
+  },
+  "recovery": {
+    "stoppedLeader": 2,
+    "fallbackLeader": 3,
+    "abruptLoss": true,
+    "missingBlocksPulled": 1,
+    "votesDuringOutage": 3,
+    "matchingTips": 4
+  },
+  "workload": {
+    "description": "Four payer/merchant pairs, both signatures per transfer and per vote, sequential HTTP batches with rotating ingress",
+    "paymentSuite": 4,
+    "voteSuite": 4,
+    "signatures": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "signatureBytes": 38974,
+    "maximumRequestBytes": 880697,
+    "excludes": "Startup, enrollment, warm-up, failure drill, post-run verification, UI and wide-area transport",
+    "warmupBatches": 2,
+    "measuredBlocksByProposer": [
+      2,
+      2,
+      1,
+      1
+    ]
+  },
+  "measurements": {
+    "batches": 6,
+    "paymentsPerBatch": 16,
+    "finalizedDistinctPayments": 96,
+    "elapsedMs": 1641.689,
+    "endToEndTps": 58.476,
+    "commitOnlyTps": 115.882,
+    "p95BatchMs": 284.683,
+    "p95SigningMs": 146.061,
+    "p95CommitMs": 151.379,
+    "timedBatches": [
+      {
+        "batch": 1,
+        "signingMs": 132.182,
+        "commitMs": 144.995,
+        "totalMs": 277.177
+      },
+      {
+        "batch": 2,
+        "signingMs": 146.061,
+        "commitMs": 136.088,
+        "totalMs": 282.149
+      },
+      {
+        "batch": 3,
+        "signingMs": 133.304,
+        "commitMs": 151.379,
+        "totalMs": 284.683
+      },
+      {
+        "batch": 4,
+        "signingMs": 132.067,
+        "commitMs": 131.038,
+        "totalMs": 263.104
+      },
+      {
+        "batch": 5,
+        "signingMs": 136.874,
+        "commitMs": 130.835,
+        "totalMs": 267.708
+      },
+      {
+        "batch": 6,
+        "signingMs": 132.745,
+        "commitMs": 134.098,
+        "totalMs": 266.843
+      }
+    ]
+  },
+  "verified": {
+    "certificateReplay": true,
+    "supplyOth": 1000000000,
+    "issuedOth": 200000000,
+    "independentKeys": true,
+    "wrongPasswordRejected": true,
+    "tamperedConfigRejected": true,
+    "tamperedApprovalRejected": true,
+    "scopedNodeFilesystemAccess": true,
+    "legacyTransactionRejected": true,
+    "eachSignatureRequired": true,
+    "dualSignedPayments": 133,
+    "dualSignedVotes": 39,
+    "crossOriginRejected": true,
+    "wrongNetworkRejected": true,
+    "alteredPaymentRejected": true,
+    "balancesAndNonces": true,
+    "distinctPayments": true,
+    "height": 10,
+    "tip": "18799ee9d76694d4e2f295ae01473acb59c2fc03b511e0c8cc2a0b9da99ded11"
+  }
+}

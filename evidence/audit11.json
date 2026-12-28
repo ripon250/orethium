@@ -1,0 +1,222 @@
+{
+  "version": "0.11.0",
+  "scope": "Local suite 04 payment and guardian update",
+  "nodeTests": 255,
+  "rustTests": 20,
+  "rust": [
+    "test tests::final_mining_unit_and_cutoff ... ok",
+    "test tests::exact_amounts ... ok",
+    "test tests::refuses_rounded_negative_or_excess_amounts ... ok",
+    "test verify::tests::nested_keys_are_canonical ... ok",
+    "test tests::digits_do_not_toggle_and_checksum_restarts_in_uppercase ... ok",
+    "test verify::tests::malformed_envelopes_fail_closed ... ok",
+    "test tests::accepts_node_address_and_rejects_typos ... ok",
+    "test verify::tests::key_rotation_requires_both_signers_and_preserves_policy ... ok",
+    "test verify::tests::grants_and_fee_sponsors_retain_the_owners_signature_floor ... ok",
+    "test verify::tests::guardian_recovery_observes_distinct_ballots_delay_and_fast_floor ... ok",
+    "test verify::tests::registered_keys_prevent_overlapping_recovery_and_standby_roles ... ok",
+    "test verify::tests::rotations_retire_guardian_votes_without_reducing_the_required_quorum ... ok",
+    "test verify::tests::standby_recovery_observes_veto_and_retires_external_guardian_roles ... ok",
+    "test verify::tests::partial_or_unknown_envelopes_fail_before_signature_verification ... ok",
+    "test verify::tests::tagged_ml_key_and_signature_bind_the_exact_encoding ... ok",
+    "test transfer::tests::offline_transfer_signature_and_fields ... ok",
+    "test verify::tests::batch_payments_have_a_unique_positive_bounded_recipient_list ... ok",
+    "test verify::tests::three_distinct_votes_are_required_and_bound_to_the_block ... ok",
+    "test verify::tests::validator_enrollment_requires_one_consistent_suite ... ok",
+    "test transfer::tests::hybrid_192f_transfer_binds_both_signatures_and_the_sender ... ok"
+  ],
+  "guardianChain": [
+    "{",
+    "  verified: true,",
+    "  network: '2b79bc043f4206a36c9ef31af1b32ada9c9a9933212c5a59da99f1117f679af0',",
+    "  genesis: '27fdec5c255c95698189cadf37356778c72b82a258765c8ec2b63fa7613d598d',",
+    "  height: 13,",
+    "  transactions: 13,",
+    "  votes: 52,",
+    "  tip: 'f81b5f8bbb288177916f29bbb89126a48057a57aed260a4fd564de8f6b785519',",
+    "  supplyOTH: 1000000000",
+    "}",
+    "GENESIS   27fdec5c255c95698189cadf37356778c72b82a258765c8ec2b63fa7613d598d",
+    "TRUST     PINNED GENESIS",
+    "TIP       f81b5f8bbb288177916f29bbb89126a48057a57aed260a4fd564de8f6b785519",
+    "HEIGHT    13",
+    "TX SIGS   13",
+    "VOTES     52",
+    "COMMITMENTS AND SIGNATURES VERIFIED • LEDGER EXECUTION EXCLUDED"
+  ],
+  "combined": {
+    "scope": "Single-host disposable suite 04 chain with concurrent recovery roles, invoice replay prevention, individual stream settlement and payout through a restart",
+    "node": {
+      "verified": true,
+      "network": "83c47901486fb026e6e4986d0865f94767ec8f320cc16deb33ac00fc2b0b9638",
+      "genesis": "2536f449615c69a1f1e6a67db11717872942f96bac99ab4930ac32ee7ee35836",
+      "height": 11,
+      "transactions": 11,
+      "votes": 44,
+      "tip": "afa43ed90e618875fc05fbaf785640557145031c552d3bd9cd82d5b1bc317b28",
+      "supplyOTH": 1000000000
+    },
+    "rust": [
+      "GENESIS   2536f449615c69a1f1e6a67db11717872942f96bac99ab4930ac32ee7ee35836",
+      "TRUST     PINNED GENESIS",
+      "TIP       afa43ed90e618875fc05fbaf785640557145031c552d3bd9cd82d5b1bc317b28",
+      "HEIGHT    11",
+      "TX SIGS   11",
+      "VOTES     44",
+      "COMMITMENTS AND SIGNATURES VERIFIED • LEDGER EXECUTION EXCLUDED"
+    ],
+    "hybrid": true,
+    "matched": true
+  },
+  "preview": {
+    "before": "0c8c42026f9ae94235a25ab8cf50d591592c6b928e0c32341b35397972a422c9",
+    "after": "0c8c42026f9ae94235a25ab8cf50d591592c6b928e0c32341b35397972a422c9",
+    "full": {
+      "verified": true,
+      "height": 12,
+      "transactions": 36,
+      "votes": 48,
+      "tip": "0c8c42026f9ae94235a25ab8cf50d591592c6b928e0c32341b35397972a422c9",
+      "supplyOTH": 1000000000
+    },
+    "replica": {
+      "verified": true,
+      "height": 12,
+      "transactions": 36,
+      "votes": 48,
+      "tip": "0c8c42026f9ae94235a25ab8cf50d591592c6b928e0c32341b35397972a422c9",
+      "supplyOTH": 1000000000
+    }
+  },
+  "regression": {
+    "passed": 12,
+    "checks": [
+      "invoice identity across tabs",
+      "live invoice and duplicate prevention",
+      "live order book with in-progress draft",
+      "trade counterparties and fully escrowed token balances",
+      "liquidity refresh and execution",
+      "merchant settlement during checkout and portable payment reconciliation",
+      "statement key preserved during refresh",
+      "new grants while editing",
+      "finalized receipt survives interrupted refresh",
+      "shared guardian controller rejected before signing",
+      "guardian departure and re-enrollment warning",
+      "staged transaction changes to a linked settlement receipt"
+    ]
+  },
+  "suite": {
+    "version": "0.11.0",
+    "isolated": true,
+    "hybridWallets": 2,
+    "validators": 4,
+    "transactions": 12,
+    "registeredName": true,
+    "paidByName": true,
+    "fileMatched": true,
+    "revoked": true,
+    "requestPaid": true,
+    "notesDecrypted": true,
+    "noKeyOrTextInRequests": true,
+    "stakeSnapshot": true,
+    "signedVote": true,
+    "replay": true,
+    "widths": [
+      1440,
+      1024,
+      768,
+      390,
+      320
+    ],
+    "layouts": 30,
+    "errorLog": []
+  },
+  "explorer": {
+    "verified": true,
+    "scope": "Fresh four-validator Hybrid 04 local network and desktop Chromium",
+    "widths": [
+      320,
+      390,
+      768,
+      1024,
+      1440
+    ],
+    "checks": 80,
+    "tokens": 12,
+    "ranked": 5,
+    "transactions": 31,
+    "votes": 44,
+    "swaps": 4,
+    "holders": 3,
+    "verifiedCases": [
+      "Buy and sell volume, creator fees and reserves against ledger quotes",
+      "Locked balances, burns and delegated token transfer",
+      "Native payout receipt, publication link and node verification",
+      "Market, holder and activity API agreement",
+      "Star persistence, CSV escaping and complete filtered export",
+      "Pagination, search, filtering and responsive views"
+    ],
+    "errors": []
+  },
+  "wallet": {
+    "webAndOffline": true,
+    "phraseRecovery": true,
+    "privateSeedRecovery": true,
+    "availableTokenSnapshot": true,
+    "liveNativeAndTokenUpdates": true,
+    "tokenTransfer": true,
+    "secretAbsentFromRequestsAndStorage": true,
+    "widths": [
+      1440,
+      1024,
+      768,
+      390,
+      320
+    ],
+    "errors": []
+  },
+  "shield": {
+    "isolated": true,
+    "hybridWallets": 2,
+    "validators": 4,
+    "checked": 9,
+    "cancelAndRefund": true,
+    "contactAddedAndRemoved": true,
+    "standbyAcceptedAndRetired": true,
+    "replay": true,
+    "widths": [
+      1440,
+      1024,
+      768,
+      390,
+      320
+    ],
+    "layouts": 10,
+    "errorLog": []
+  },
+  "payouts": {
+    "version": "0.11.0",
+    "capturedAt": "2026-12-28T12:38:53.815Z",
+    "widths": [
+      320,
+      390,
+      768,
+      1024,
+      1440
+    ],
+    "errors": [],
+    "transactions": 4,
+    "credits": 67,
+    "faucetCredits": 1,
+    "votes": 12,
+    "validatedBalances": 65,
+    "duplicateRejected": true,
+    "csvRows": 64,
+    "explorerRows": 64,
+    "isolatedBenchmark": true,
+    "extraArgumentsRejected": true,
+    "parallelRunRejected": true,
+    "downloadedReportVerified": true,
+    "benchmarkCapturedAt": "2026-12-28T12:38:52.703Z"
+  }
+}

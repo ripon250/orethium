@@ -1,0 +1,27 @@
+{
+  "version": "0.8.0",
+  "browser": "Chromium",
+  "validators": 4,
+  "physicalHosts": 1,
+  "walletSuite": 4,
+  "scope": "identity:read",
+  "widths": [
+    1440,
+    390,
+    320,
+    768,
+    1024
+  ],
+  "layouts": 20,
+  "challengeLifetimeSeconds": 120,
+  "cancelWithoutSigning": true,
+  "distinctChallenges": true,
+  "signaturesVerified": true,
+  "sessionChecks": 2,
+  "logoutRevoked": true,
+  "walletLockRevoked": true,
+  "handleAbsentFromBrowserStorage": true,
+  "noLedgerChanges": true,
+  "onlyIdentityPosts": true,
+  "errors": []
+}

@@ -1,0 +1,47 @@
+{
+  "release": "0.11.0",
+  "build": 14,
+  "checkedUTC": "2026-12-28T22:17:23.132046+00:00",
+  "scope": "Public developer packages. Original Windows self-tests, Android debug signatures, alignment and public archive hashes. No physical device runtime assertion.",
+  "windows": {
+    "Wallet": {
+      "file": "Orethium-Wallet-0.11.0-Windows-x64.zip",
+      "archiveHashesVerified": 101,
+      "selfTestPassed": true,
+      "publisherSigned": false
+    },
+    "Miner": {
+      "file": "Orethium-Miner-0.11.0-Windows-x64.zip",
+      "archiveHashesVerified": 101,
+      "selfTestPassed": true,
+      "publisherSigned": false
+    }
+  },
+  "android": [
+    {
+      "package": "dev.orethium.localwallet",
+      "versionCode": 14,
+      "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
+    },
+    {
+      "package": "dev.orethium.phoneminer",
+      "versionCode": 14,
+      "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
+    },
+    {
+      "package": "dev.orethium.portfolio",
+      "versionCode": 14,
+      "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
+    }
+  ],
+  "archives": {
+    "Orethium-Miner-0.11.0-ios-source.zip": "9c68eeb5e7f0aa46f927e7d59f17fdf7918fcbc3fa5e1740cfde4d12ec553f98",
+    "Orethium-Miner-0.11.0-Offline.html": "1f16e89ce91f9fbbf59cfa96a79e18613f445091827233df6089de1572cef845",
+    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "3a5f64897fb45b89574223ed6befe943919d654e0a6eda56a307684b663162f3",
+    "Orethium-Portfolio-0.11.0-android-debug.apk": "8acd86adbe0f8d17adb009d6e59082f3117365bca9a096ddf0aa58651a183f70",
+    "Orethium-Wallet-0.11.0-android-debug.apk": "08f5443beda2ae1ede3ab37553607818e40596a3f3c7f6f8e0ca2469f7d08d55",
+    "Orethium-Wallet-0.11.0-extension.zip": "75c31fb520b7232e900a41e0a703d66f32b52bea4f6474c5a0e1238e6118bfcc",
+    "Orethium-Wallet-0.11.0-ios-source.zip": "2d99be9cd7be77418ffa3ad104310e6f301746b58d2d0060cb4c290d11acc446",
+    "Orethium-Wallet-0.11.0-offline.zip": "b9ae984d45c0935d3a0cb18cc79316ef0c4a81a19ff24c6eb83727fffa41f84b"
+  }
+}

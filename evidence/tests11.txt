@@ -1,0 +1,468 @@
+✔ deposit CLI uses verified read-only history, counts each leg, excludes internal transfers and persists on restart (3465.8331ms)
+✔ deposit policy pins membership, network, recipients, assets and depth while rejecting unavailable readers (553.9613ms)
+✔ deposit checkpoint and credit legs roll back together on an interrupted block, resume and verify local data (1232.2897ms)
+✔ merchant delivery pins both hybrid identities, verifies certified credits and deduplicates after lost receipts (2717.6468ms)
+✔ merchant identity and destination configuration rejects single keys, shared keys and nonlocal forms (7.5052ms)
+✔ mixed Base32 addresses alternate letters, skip digits and restart case at the checksum (19.8789ms)
+✔ browser restores both vault labels to the same mixed address and signs for the new ledger (471.2916ms)
+✔ each token spender has a signed independent revision, cap and owner, with explicit revocation (594.763ms)
+✔ allowance compares the signed revision on execution and never reserves owner funds (396.5816ms)
+✔ allowance and lock times use the block clock with a positive 365-day maximum (697.5098ms)
+✔ an owner lock excludes all debits until a single full release to its original account (451.9812ms)
+✔ delegated token transfers respect the signing policy of an owner without a Shield profile (1689.8643ms)
+✔ controller rotation and guardian recovery cancel outstanding grants and retain owner locks (367.1188ms)
+✔ burn retires only the signer’s liquid units, preserves OTH and cannot free a ticker (235.0866ms)
+✔ tiered reserves and holder fees account for a smaller supply after a burn and open locks (241.0389ms)
+✔ native coin, malformed fields, legacy signatures and cross-network transactions fail closed (1047.4634ms)
+✔ invariant checks detect malformed allowance, lock, burn and balance records (137.7516ms)
+✔ one debit and all credits at the final authenticated part, with no mutation of earlier states (41.2692ms)
+✔ expiry, substitution, changed link, missing prefix and either damaged signature fail closed (283.9943ms)
+✔ another owner transaction or controller handoff abandons the prefix without releasing funds (188.7323ms)
+✔ daily limits and cross-group duplicate destinations are checked at final settlement (165.4885ms)
+✔ native batch signing preserves v1 bytes, IDs, exact key ownership and request order (28.9208ms)
+✔ concurrent checks preserve single-lane debits, rollback and signature verification on cache hits (154.6664ms)
+✔ large signing and verification batches isolate caller edits across native job groups (106.5529ms)
+✔ independent worker lanes reject a late signature failure and recover on retry (97.4099ms)
+✔ an earlier rotation changes authority for later actions even in the same batch (8.2483ms)
+✔ commerce stays absent on old blocks and requires hybrid signatures, authorization and a valid network (677.7065ms)
+✔ linear OTH streams lock once, honor cliff, and pay every last atom without early withdrawal (439.03ms)
+✔ funded token vesting is beneficiary locked, reconciles after burns and projects individual claims (186.0817ms)
+✔ funding enforces caps, bounded schedules, reference limits and whole-block rollback (1130.1744ms)
+✔ stage approval fixes the amount and recipient, restricts ordering, refunds the remainder on expiry (442.2644ms)
+✔ two-market route matches both sequential swap legs and attributes both fees in Explorer (324.4989ms)
+✔ both creator caps, price floors, OTH debit policy and expiry are enforced before any settlement (637.3282ms)
+✔ route HTTP and RPC quotes bind network, symbols, both rounded minimums and both fee caps (238.9191ms)
+✔ installation digest separates devnets, genesis allocation is fixed and no unsigned binding is accepted (16.9803ms)
+✔ delegation matures at a boundary, earns after a full epoch and changes proposer frequency (16.815ms)
+✔ withdraw and re-enter cannot earn the interrupted epoch, and exhausted reserve stops payouts (7.5576ms)
+✔ signed double-vote evidence is height-bound, key-bound, single use and penalizes only the own bond (19.357ms)
+✔ multisig vault needs two distinct member signatures for an immutable payment and cannot double spend (25.3309ms)
+✔ normal rotation requires the replacement key, expires, supports cancellation and preserves ownership (13.1643ms)
+✔ one controller cannot approve as two vault members after a key rotation (13.1684ms)
+✔ a controller handoff retires pending vault authorizations by the departing signer only (19.9258ms)
+✔ fee payer authorizes, pays and revokes relay separately from the sender, with atomic failed fees (21.2607ms)
+✔ parallel transfer workers match serial across reward accrual and activation boundaries (137.2806ms)
+✔ 0x01/02/03 exact widths, SHA3 commitments, no raw or legacy aliases (389.472ms)
+✔ hybrid requires both components on the same signed intent in serial and parallel paths (693.8326ms)
+✔ browser keys interoperate with OpenSSL and encrypted backup cannot switch suites (5386.2465ms)
+✔ receive reveals only commitment, first spend is bound to the address and upgrade is sticky (2291.8998ms)
+✔ hybrid authority is required through recovery, grants, and fee sponsorship (1999.4241ms)
+✔ hybrid committee, faucet and payment survive restart. Modified vote halves and downgrades fail (5260.3934ms)
+✔ escrow lock debits sender and cannot be spent, redirected or canceled early (23.2502ms)
+✔ escrow releases only in the signed window and refunds from the exact expiry boundary (16.5626ms)
+✔ escrow checks signatures, network binding, spending policy, dates and atomic rollback (40.4799ms)
+✔ four validator journals replay a signed escrow after restart with unchanged funds and tip (442.0966ms)
+✔ suite 04 signs both components and strictly checks wire tags, widths and Base64 (55.233ms)
+✔ suite 04 committees require four homogeneous, independent validator identities (5.4664ms)
+✔ suite 04 accepts a suite 03 account but rejects single signatures and controller downgrades (1502.0468ms)
+✔ suite 04 account policy also applies to guardians, recovery, agents and sponsored relays (1373.2753ms)
+✔ multiTransfer uses one nonce and cumulative daily debit and rolls back a failing batch (423.3391ms)
+✔ multiTransfer accepts 2048 recipients and caps aggregate payouts and signed block bytes (3348.0595ms)
+✔ suite 04 HTTP streams, payouts and recent performance count transactions separately from votes (2182.872ms)
+✔ fee destinations, exact split total and custom or tiered choices are checked before issue (48.2835ms)
+✔ charity receives exact buy and sell fees while direct transfers stay free (11.2047ms)
+✔ all split fees route deterministically including single micro-OTH ties and signed replay (26.5485ms)
+✔ holder snapshots exclude pools and treasury, cap weights, carry dust and reconcile issued OTH (16.5049ms)
+✔ first holder window retains all fees and parallel native transfers settle rewards only once (85.1626ms)
+✔ all 25 pre-trade FDV tiers, fine-grained rates and large integer reserves quote exactly (0.5405ms)
+✔ a signed tier cap protects both directions, including rate changes within an atomic batch (23.4414ms)
+✔ four validators replay tiered split receipts and reject a missing price guard before commitment (473.6934ms)
+✔ Invoice claims span payment rails and only count exact amounts and destinations (698.7948ms)
+✔ Wallet and portable requests settle once across payers while ordinary memos stay reusable (283.2079ms)
+✔ Duplicate settlement rolls back a full proposal in serial, async and parallel validation (222.9868ms)
+✔ Two simulated payments race through raw submit, one settles and the other stays rejected after restart (1588.5984ms)
+✔ Settlement of a staged invoice is all-or-nothing if another payer wins during staging (1378.5118ms)
+✔ checksummed OTH addresses and native signing over a canonical payload (9.9554ms)
+✔ one billion OTH cap, 20% premine, serial debits, atomic rollback and replay prevention (14.3768ms)
+✔ stake locks liquid OTH until unstaked, with no supply changes (9.5033ms)
+✔ daily debit caps count owner and authorized spending together with delayed relaxation (11.9743ms)
+✔ signed recurring grant enforces destination, issuer, period boundaries, expiry and revocation (19.3126ms)
+✔ fixed token supply and identifier restrictions, including grant and pool accounting (16.7222ms)
+✔ collectibles have unique IDs and transferable ownership without fetching their metadata (9.0084ms)
+✔ funded account signaling polls reject duplicates, late votes and zero-balance votes (12.6509ms)
+✔ two independent guardian approvals, cancellation and delayed key change preserve funds (29.9952ms)
+✔ a signed contract deployment can be called by another wallet via the ledger (3.8273ms)
+✔ one dissenting guardian cannot prevent two others from starting recovery (12.9797ms)
+✔ market amounts round-trip up to the last safe micro-unit, including grouped fees (11.0348ms)
+✔ explorer CSV protects formulas after whitespace and C0 controls without altering other fields (50.7467ms)
+✔ explorer identifies delegated recipients and orders payments by actual settlement (3.6272ms)
+✔ buy limit order escrows exact units, enforces signed bounds and creator payout (436.4254ms)
+✔ sell limit order escrows exact units, enforces signed bounds and creator payout (412.2872ms)
+✔ liquidity preserves original reserve, checks limits and prevents over-withdrawal (301.2758ms)
+✔ prefunded grant releases once after review (329.2466ms)
+✔ prefunded grant refunds once after review (319.5154ms)
+✔ approved target activation is epoch-bound, bounded and checked deterministically (256.0511ms)
+✔ mining challenge and big-endian work hash match the fixed 18-bit test vector (1.4954ms)
+✔ a fresh account mints spendable OTH without spending staking reserves or paying fees (16.5839ms)
+✔ signed work is bound to the installation, account, nonce and epoch (14.9245ms)
+✔ the boundary block accepts its parent epoch and settles staking first (9.6718ms)
+✔ 25 two-year eras span exactly 50 UTC years with 105,192 slots each (1.426ms)
+✔ a partial slot clamps its final claim and the next release uses the exact calendar boundary (6.0753ms)
+✔ unclaimed slot budget carries over but two valid proofs cannot settle in the same block (2.8573ms)
+✔ replay at each halving boundary pays the current rate and never creates unattended rewards (21.599ms)
+✔ the last atomic unit is claimable before the hard stop, with every account reconciled (4.1226ms)
+✔ exhausting premine staking rewards cannot prevent eligible proof payouts (2.1588ms)
+✔ suite 04 checks the full proposal byte budget before splitting disjoint transfers (616.2537ms)
+✔ parallel worker partitions preserve nonce dependencies, account creation order and timer effects (75.4678ms)
+✔ any invalid partition rejects the entire block and workers remain reusable (80.5233ms)
+✔ single merchant, shared source and mixed blocks use the serial reference (13.9259ms)
+✔ browser SLH proofs match native verification and both balances conserve supply (1343.0099ms)
+✔ strict receipt encoding, registration proof, account ownership and exact withdrawal intent (36.9917ms)
+✔ the same proof cannot cross networks, nonces or vault IDs (2622.2568ms)
+✔ daily controls charge each deposit and release and preserve atomic failure (1400.7374ms)
+✔ guardian recovery replaces only the ML-DSA controller and cannot authorize a safe (3032.2678ms)
+✔ a native SLH-DSA-SHA2-128s registration also verifies on the ledger (416.421ms)
+✔ names bind payments to owner and revision, require acceptance and expire exactly (705.8243ms)
+✔ certificate issuer alone controls version ancestry and revocation (221.997ms)
+✔ a certificate revoked at timestamp zero cannot be revoked or versioned again (134.9869ms)
+✔ OIP snapshots active delegations, resists duplicate votes and closes on time (218.2672ms)
+✔ registry rejects single credentials and malformed note encodings (107.5991ms)
+✔ guardian enrollment and replacements require independent active keys across all recovery roles (541.5921ms)
+✔ guardian rotation revokes only the changed seat and vote, resets a lost quorum and preserves the 24 hour delay (428.6223ms)
+✔ a handed-off seat never revives after rotation back, and losing a seat never reduces the quorum (410.2608ms)
+✔ guardian and standby claims retire affected guardian seats and pending ballots in other accounts (301.3999ms)
+✔ standby key handoff cancels nomination and vetoes an active claim without ending its freeze (340.7068ms)
+✔ Shield keeps legacy state unchanged and requires both signatures and a network binding (205.3263ms)
+✔ reservation debits once, cancellation returns principal only before maturity and preserves the daily budget (249.1468ms)
+✔ release at maturity is bound to the original target, reconciles supply and cannot repeat (228.3777ms)
+✔ trusted mode honors exact activation and exit boundaries and forbids indirect untrusted payouts (829.5161ms)
+✔ an older committee cannot authorize a single-signature delegated token debit from a Shield account (97.8372ms)
+✔ standby enrollment and freeze require independent approval, active nomination and cooling period (450.8094ms)
+✔ emergency freeze blocks third-party debits, takeover requires the second day and retires old permissions (455.9976ms)
+✔ rotating controllers preserves contact-only restrictions and invalidates all existing standby requests (147.4417ms)
+✔ completed guardian and standby recovery retire old multisig proposals before the other member can approve (337.3342ms)
+✔ browser suite 03 reservations verify against an independently pinned native suite 04 committee (2525.6693ms)
+✔ profile, fee and first pool are signed together and replay without mutable input references (25.2363ms)
+✔ consensus validates signed profile, UTF-16 length, HTTPS domain and social path restrictions (56.4717ms)
+✔ only bounded static WebP containers may be signed as profile images (11.5759ms)
+✔ buy and sell pay exact OTH cuts, honor net slippage and conserve both reserves (11.2416ms)
+✔ zero and maximum rate, direct sends, rounding, self-swaps and daily limits (24.1116ms)
+✔ local pairing rejects extra fields and requires a solo job bound to the reviewed address and network (3.5867ms)
+✔ offline challenge and proof match the native verifier (2.184ms)
+✔ offline import accepts only a bounded work request (0.2465ms)
+✔ phone and desktop agree on weighted shares and adaptive network targets (963.8768ms)
+✔ committee change retains stake, checks historical votes and rejects rollback, reused keys or malformed handoffs (29161.0912ms)
+✔ mesh • abrupt loss of the next leader leaves three directly connected voters (784.3405ms)
+✔ mesh • loss of the disposable supervisor shuts all listening validators and releases the data lock (880.1987ms)
+✔ mesh TLS • both validator identities verify and simultaneous large records survive TLS fragmentation (46.9643ms)
+✔ mesh TLS • a mismatched signing identity cannot authenticate with the correct pair PSK (10.0346ms)
+✔ mesh • four independently signed voters, direct proposal forwarding, replay and leader rotation (645.5017ms)
+✔ mesh • TLS split prevents a 2+2 commit, majority makes progress and heals the isolated peer (432.9902ms)
+✔ mesh • failover and boot from the highest peer after a validator misses multiple blocks (1235.9778ms)
+✔ mesh • real delegation changes proposer order at the epoch boundary while quorum stays three (581.9449ms)
+✔ mesh • disjoint transactions run on validator threads with identical serial state (568.145ms)
+✔ mesh • an enrolled follower supplies the locked proposal after restart (520.5586ms)
+✔ mesh • stale single locks and future proposals cannot choose the mining calendar (672.3064ms)
+✔ mesh • a certified majority catches up a lone offline lock without signing a conflicting vote (592.8267ms)
+✔ mesh • different pending commitments at the same height prevent a silent replacement on restart (547.5406ms)
+✔ mesh • committee identity changes and tampered certificates fail closed (827.9096ms)
+✔ four processes, deterministic validation, certified transfer, partition, catch-up and restart (984.6159ms)
+✔ concurrent close callers both wait for queued work and the journal lock (449.0195ms)
+✔ in-flight proposal survives restart and locked validators refuse conflicting proposal (336.0094ms)
+✔ changed genesis, altered commit and modified certificate are refused on replay (849.9921ms)
+✔ all four workers exit on coordinator death and the durable journal can reopen (686.3797ms)
+✔ operator reader accepts only local ports, trusted pins and explicit read methods (1.6511ms)
+✔ operator reader keeps the last trusted snapshot and signals disconnects until a healthy quorum returns (1910.7484ms)
+✔ live vote uses disjoint transfer workers, serial fallback, catch-up and serial replay (1463.6755ms)
+✔ custom transition stays serial and a dissenting commitment stops a three-vote majority (269.7156ms)
+✔ private validators require four ordered private IPv4 addresses or an entirely loopback rehearsal (2.1295ms)
+✔ private enrollment binds every endpoint to both signatures, four approvals and the local identity (6300.2595ms)
+✔ a loopback private profile checks the port and refuses non-hybrid keys before startup (8.9042ms)
+✔ servers • reject invalid port or short password before enrollment (22.4406ms)
+✔ servers • require both suite 04 signatures, encrypted identity custody and all six ML-KEM pairs (8764.9485ms)
+✔ OCP1 restores the exact proposal, keeps every signature and rejects block frames and oversized lists (108.4053ms)
+✔ large payloads survive restart in a single durable list, reject damaged data and still replay inline history (203.0753ms)
+✔ payout streams pin the installation, reject bad lists before any submit, verify and stop at a block boundary (12527.9771ms)
+✔ dashboard reads an initialized pool without its signer and requires an optional network pin (306.5811ms)
+✔ pool snapshots paginate real coordinator jobs and never publish worker identities or signed intents (323.9067ms)
+✔ dashboard recognizes the original 18 bit layout and a live difficulty table upgrade (250.2809ms)
+✔ a read-only reader cannot initialize or issue pool work (218.0539ms)
+✔ credential files are exclusive and failed rotation keeps the previous worker active (237.6632ms)
+✔ proportional split conserves micro-OTH and resolves equal remainders by address (1.5437ms)
+✔ worker status accepts finalized ledger IDs and preserves the lowercase round format (66.1805ms)
+✔ worker status rechecks a credential rotated during request processing (9.6207ms)
+✔ desktop, native verifier and phone agree on the public ticket and solution (817.5824ms)
+✔ continuous worker crosses rounds and waits for settlement, but never resends uncertain shares (4278.0099ms)
+✔ foreground consent, roster pin and wait signals protect pool sessions (665.1536ms)
+✔ worker revocation, loopback isolation, round expiry and stale tickets (217.1888ms)
+{"scope":"Isolated local dual-signature pool","workers":2,"attempts":4,"solution":279878,"round":"c8258aa824195ef30060bf09468cf9754dd7680aaabc94d26df1fadb7e335bf2","phase":"paid","epoch":0,"nonce":1,"counts":[{"to":"OTHQdDpDlNzV6yHgGz4JgI4fRtZgFrM2vWcY5zU4eN4p6Od5LrR4bAqFwA5eX","count":1},{"to":"OTHSuHl44EjFaTsUq2YtO3kRjF5qPm66Ry6QvGzVj72RkFnRtEkKj6AZaYiYl","count":20}],"actualReward":3802570652,"payments":[{"to":"OTHQdDpDlNzV6yHgGz4JgI4fRtZgFrM2vWcY5zU4eN4p6Od5LrR4bAqFwA5eX","amount":181074793},{"to":"OTHSuHl44EjFaTsUq2YtO3kRjF5qPm66Ry6QvGzVj72RkFnRtEkKj6AZaYiYl","amount":3621495859}],"approval":"4470546b5f6e7824f0bd6cffd1cce0c5cf189eb431ef3b2c0449196fa3ff8aa1","claimId":"23D241C2777C0E0A80A7B951818FB5A533FB39C5E8E6D93865808A025769CB35","paymentId":"401B854278C1585DED39DA0CFE139830A3F718E902DF461BC75405340275452B","validatorCount":4,"heights":2,"reconciledBothDroppedAcknowledgments":true}
+✔ four local validators confirm a pool claim and a single recoverable hybrid payout (5756.2859ms)
+✔ separate foreground worker and signer settle a hybrid reward and wait for the next slot (6534.7194ms)
+✔ pool mutual TLS requires the worker-specific leaf, pin, CA and enrollment token (1447.9384ms)
+✔ pool work targets retain previous assignments across upgrade, policy changes and restart (289.8356ms)
+{"mixedTargets":[13,15],"shares":13,"weightedUnits":49,"certifiedInclusion":true,"amount":3802570652,"participants":2}
+✔ mixed targets settle by work units and a dual-signed paid statement verifies offline and against certified blocks (10524.4827ms)
+✔ release checksums reject content drift, duplicate names and path components (13.1493ms)
+✔ source records are ordered, scoped and checked against local files (352.4962ms)
+✔ genesis pins total supply, allocations, validator order and network (25.7192ms)
+✔ release checks reject legacy and suite 03 committees and advisory panels (520.1807ms)
+✔ every advisory approval requires a canonical suite 04 envelope and both valid signatures (276.2756ms)
+✔ advisory signatures bind terms, panel, network, source and validity window (311.7981ms)
+✔ failed retest requires another patch, distinct roles and evidence (1.2725ms)
+✔ disposable validator recovery, replay, local gates and unconditional public denial (3644.0218ms)
+✔ Running total replays after JSON restore (2.6112ms)
+✔ High score replays after JSON restore (0.2505ms)
+✔ Stock remaining replays after JSON restore (0.2ms)
+✔ bounded signed arithmetic uses WebAssembly i32 wrapping (0.4191ms)
+✔ canonical signed LEB constants include the full i32 range (0.8479ms)
+✔ invalid submissions and duplicate deployments leave state unchanged (0.9478ms)
+✔ only the canonical layout and straight-line subset pass validation (0.6564ms)
+✔ static metering enforces stack and instruction limits independently (0.4107ms)
+✔ offline CLI evaluates several inputs in order (85.747ms)
+✔ compact historical verification checks both signature components even on an independently certified body (292.9469ms)
+{"jsonBytes":373366,"wireBytes":276436,"transactions":3,"votes":4}
+✔ compact replay and historical reads switch to a pinned backup on invalid votes and disconnected sources (1317.4119ms)
+✔ published output reproduces with fresh identities and preserves every unit (17.9882ms)
+✔ invalid inputs and duplicate registrations fail at creation (0.8191ms)
+✔ election applies self-bond floor, next-boundary activation and a stable tie break (0.9157ms)
+✔ a partial exit preserves votes this epoch and unlocks after two complete waiting epochs (1.8543ms)
+✔ invalid balances, an early exit and duplicate exit cannot change state (0.9547ms)
+✔ weighted supermajority uses exact integer math up to the safe unit limit (5.2207ms)
+✔ only current, unique elected signers can support one proposal (14.5215ms)
+✔ same-target repeat, different round, different signer and wrong signature are not evidence (7.6579ms)
+✔ evidence stops new votes, freezes the denominator, refunds pending stake and charges only self (8.8607ms)
+✔ evidence has a bounded window and applies to historical lots during exit (4.7125ms)
+✔ dual-family checkpoint confirms the recorded pin and threshold (56.3476ms)
+✔ fresh rotating proofs are independently checked using Node raw public keys (4176.9828ms)
+✔ rotation receipt requires both old approvals and both new attestations (161.9616ms)
+✔ network, genesis, height, tip and external pin are mandatory (11.7549ms)
+✔ fixed policy rejects unknown fields, duplicate keys, unrotated keys and downgrades (13.4796ms)
+✔ signing and exchange scans keep the original wallet, nested draft, filters and checkpoint (1130.4955ms)
+✔ duplicate invoices cannot consume a stream prefix nonce, regular references stay reusable (1182.9849ms)
+✔ SDK rejects malformed or unaffordable transfer plans before committing the first group (1023.375ms)
+✔ SDK amount parser and JSON-RPC notifications have unambiguous results (771.8786ms)
+✔ transfer planning checks the last recipient against the current contact policy (18.1126ms)
+✔ read APIs respect expiry while the chain tip is idle (10.2331ms)
+✔ portable payment references reconcile with exact merchant invoices, with scoped lookup (1129.8978ms)
+✔ reader advertises only supported routes and continues to serve certified trade history (1508.2753ms)
+✔ Browser vault interop, capped supply, atomic batches, RPC and restart (2188.6215ms)
+✔ strict envelope checks, deterministic public statement and fail-closed interfaces (4.6082ms)
+✔ loopback RPC exposes asynchronous status without claiming encryption or accepting raw fields (670.8743ms)
+✔ test-only provider produces a result only after separate public verification, then goes stale (649.4347ms)
+✔ malformed ciphertext transitions, adapter errors and unverified proofs never produce results (521.8287ms)
+✔ queue enforces capacity, cancellation, timeouts, expiration and shutdown (750.1753ms)
+✔ signed distribution refuses an unpinned key, either invalid component, paths and changed bytes (126.5586ms)
+✔ standalone private statement binds the network and account and rejects altered exports (10.3024ms)
+✔ seven-seat operator rotation needs five outgoing signatures and preserves the original seven-seat history (19533.7449ms)
+✔ roster size and suite determine the network profile, enrollment and bonds (111.0237ms)
+✔ a two-thirds stake vote lifts the 512-recipient testnet limit in the block after execution (3976.6714ms)
+✔ seat seven earns its bond share, accepts delegations, rotates and can be penalized (103.8095ms)
+✔ independent testnet servers keep finalizing after founder loss and stop below five (11207.4939ms)
+✔ fresh board, durable restart, network isolation and stale writer rejection (12.2315ms)
+✔ local identities and findings validate structure, lengths and enumerations (1.8093ms)
+✔ triage, failed retest, resolution and reopening preserve a review trail (1.3175ms)
+✔ advisory grants and upgrades retain previous drafts and cannot execute (2.8664ms)
+✔ profile rejects a mainnet override, unpinned or ambiguous endpoints (1.558ms)
+✔ two pinned suite 04 reviewer statements bind distinct reports to the exact source (85.998ms)
+✔ service grant pays after review with fixed supply (280.8861ms)
+✔ service grant refunds the sponsor with fixed supply (271.7003ms)
+✔ bounded block windows, cold receipts and incremental recovery across checkpoints and archive outages (1902.7771ms)
+✔ archive changes abort pruning even if every cached head still matches (297.0917ms)
+✔ corrupt checkpoints, missing anchors and altered cold certificates fail closed (855.8747ms)
+✔ seven suite-04 validators retain full hybrid proofs in compact records and reject four-seat progress (2416.4853ms)
+✔ a previously settled invoice in a later group cannot consume prefix nonces (1606.2208ms)
+✔ interrupted submission exposes the exact signed transaction IDs for reconciliation without retry (1068.3302ms)
+✔ exchange scans reconcile the advertised tip and require an explicit writable descriptor for withdrawal (715.0285ms)
+✔ native wallet integration, independently replayed RPC, deposit cursor and swap settlement (1686.7575ms)
+✔ worker and wallet capabilities are separate, rechecked and scoped to one pairing (5.7223ms)
+✔ a claimed slot pauses work and a clock-only release resumes with the new nonce (1.9853ms)
+✔ session capacity recovers after expiry and worker activity cannot keep a wallet alive (0.9306ms)
+✔ disposable four-validator node confines credential-free CORS to the worker POST and keeps the ledger unchanged (615.5664ms)
+✔ community import authenticates genesis, votes, both signature components, roots and state, with no partial update (1033.54ms)
+✔ pruning evicts old blocks and address rows, verifies a certified restart and refuses a corrupt boundary (739.6617ms)
+✔ archive follows a real suite 04 node, indexes a signed transfer and serves read-only RPC and independent replicas (1202.3597ms)
+✔ seven-seat operator sync pins generation zero, fails over after forged data and only requests new heights (1407.8602ms)
+✔ mirror command verifies, imports and exports files without replacing an existing export (1509.9548ms)
+✔ SDK actions keep the reviewed installation through signing, including asynchronous note sealing (48.4936ms)
+✔ resolved payments require a real network, canonical name, revision and bounded native amount (0.5026ms)
+✔ note operations keep the original participants and exact UTF-8 text across async reads (39.0204ms)
+✔ portable note authenticates network, participants and encrypted data, and stores no recovery secret (38.5359ms)
+✔ application payments require nonce, valid time window, network, strict fields and unique reference (112.008ms)
+✔ ballots respect snapshot quorum and review delay (0.2271ms)
+pool preview could not start Check the pinned network and local configuration.
+✔ local preview starts three services, reports verified changes, and restarts with the saved pin (5917.4646ms)
+✔ supervised preview refuses ambiguous ports or mismatched pin before creating a ledger (0.9763ms)
+✔ the SDK retains its original loopback endpoint for the entire client lifetime (1.3982ms)
+✔ SDK closes an invalid event stream before delivering the notification (633.7538ms)
+✔ preview rejects the same Windows directory under different casing before creating a ledger (1.3035ms)
+✔ monitor requires both hybrid transport and hybrid votes (1340.1419ms)
+✔ CLI replay checks the advertised height and network against the supplied genesis (1397.4524ms)
+✔ RPC batch, session policy, encrypted peers, WebSocket finality and installation binding (722.2164ms)
+✔ Gateway persists, reference is idempotent, matches only exact payments and rejects duplicates (1251.9928ms)
+✔ Pinned snapshot replay rejects changed history and state, contract identity + sandbox call do not mutate the ledger (701.202ms)
+✔ standalone miner downloads check installed bytes even without a sibling catalog (100.5131ms)
+✔ concurrent HTTP shutdown drains once and releases the original mesh and port (1233.2974ms)
+✔ writer and reader count token and name deliveries, exclude activity outside the time window and close cleanly (1721.5084ms)
+✔ staged payments settle once across invoice, replica and exchange pages after restart (3185.4718ms)
+✔ payout credit projections keep per-part ids and indexes and reject inconsistent links or plans (1117.8196ms)
+✔ Canonical hybrid statement interoperability, file checking, domain and both signature components (604.7123ms)
+✔ One-use authentication, expiry, wrong origin, proof substitution, replay and logout (146.8271ms)
+✔ Publication character rules exclude controls, directional formatting and unpaired surrogates (57.7664ms)
+✔ Publication verification uses the digest supplied when hashing starts (1.7637ms)
+✔ Publications check malformed text, metadata, size, canonical bytes and sender quotas (2093.6097ms)
+✔ Explorer index, full-size payload, RPC, identity, verified receipts, state redaction and restart (5671.5665ms)
+✔ Node keystore • authenticated storage, wrong password, altered ciphertext, role separation (506.1532ms)
+✔ Node keystore • restart from private files preserves all quorum identities and balances, fail closed if a validator box changes (2107.4286ms)
+✔ Node keystore • refuses to overwrite an earlier development treasury (5.1835ms)
+✔ BIP-39 and OTH HKDF derive identical seeded hybrid accounts in native and bundled clients (833.1626ms)
+✔ New word counts, BIP-39 checksum, policy and password validation (280.5525ms)
+✔ Private seed migration preserves each hybrid suite, requires fresh authentication and rejects altered encodings (3074.038ms)
+✔ software approval needs the pinned panel, three distinct hybrid signers, the original artifacts, sequence and validity window (4046.1699ms)
+✔ ETSI QKD 014 mTLS client validates identity, rejects invalid records and remembers consumed keys (1180.3082ms)
+✔ seven-seat SAE roster rejects a four-seat configuration and authenticates test client 7 (721.1472ms)
+✔ four suite 04 QKD servers rekey on restart, refuse fallback, and commit dual-signed payments (18869.6995ms)
+✔ two processes negotiate a hybrid TLS connection and confirm one ephemeral payment (465.5452ms)
+✔ proofs are specific to a channel, peer pair, role, stage and payload (6.6167ms)
+✔ length framing handles split reads and rejects oversized envelopes (3.6543ms)
+ℹ tests 312
+ℹ suites 0
+ℹ pass 312
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 173602.3039
+ℹ start of coverage report
+ℹ ------------------------------------------------------------------------------------------------------------------------------------------------------------
+ℹ file                    | line % | branch % | funcs % | uncovered lines
+ℹ ------------------------------------------------------------------------------------------------------------------------------------------------------------
+ℹ client                  |        |          |         | 
+ℹ  browser.js             |  94.29 |    88.24 |   94.64 | 64-65 120-122 163-169 171-182
+ℹ exchange                |        |          |         | 
+ℹ  cli.mjs                |  67.16 |    38.46 |   80.00 | 18-38 67
+ℹ  index.mjs              | 100.00 |    98.80 |  100.00 | 
+ℹ  notify.mjs             |  99.26 |    89.01 |   97.22 | 199-200
+ℹ ledger                  |        |          |         | 
+ℹ  asset-rules.mjs        | 100.00 |    98.55 |  100.00 | 
+ℹ  atomic.mjs             | 100.00 |   100.00 |  100.00 | 
+ℹ  commerce.mjs           | 100.00 |    97.85 |  100.00 | 
+ℹ  council11.mjs          | 100.00 |   100.00 |  100.00 | 
+ℹ  economy.mjs            | 100.00 |    96.04 |  100.00 | 
+ℹ  emission.mjs           | 100.00 |    98.33 |  100.00 | 
+ℹ  envelope.mjs           | 100.00 |    84.85 |  100.00 | 
+ℹ  escrow.mjs             | 100.00 |    96.30 |  100.00 | 
+ℹ  fee-policy.mjs         | 100.00 |   100.00 |  100.00 | 
+ℹ  index.mjs              |  99.89 |    99.71 |  100.00 | 346
+ℹ  invoices.mjs           | 100.00 |   100.00 |  100.00 | 
+ℹ  markets11.mjs          | 100.00 |   100.00 |  100.00 | 
+ℹ  mining.mjs             | 100.00 |   100.00 |  100.00 | 
+ℹ  parallel.mjs           |  98.43 |    86.36 |  100.00 | 62-63
+ℹ  protected.mjs          | 100.00 |    95.65 |  100.00 | 
+ℹ  publication.mjs        | 100.00 |   100.00 |  100.00 | 
+ℹ  registry.mjs           | 100.00 |    98.57 |  100.00 | 
+ℹ  shield.mjs             | 100.00 |    99.21 |  100.00 | 
+ℹ  signatures.mjs         |  98.37 |    95.31 |  100.00 | 76-77 189-190 226-227
+ℹ  token-profile.mjs      |  95.97 |    95.38 |  100.00 | 80-84
+ℹ  transfer-worker.mjs    | 100.00 |   100.00 |  100.00 | 
+ℹ miners                  |        |          |         | 
+ℹ  proof.js               | 100.00 |    95.69 |  100.00 | 
+ℹ network                 |        |          |         | 
+ℹ  candidate11.mjs        | 100.00 |   100.00 |  100.00 | 
+ℹ  history.mjs            |  98.88 |    94.74 |  100.00 | 82
+ℹ  index.mjs              |  99.13 |    91.75 |   94.34 | 58-59
+ℹ  journal.mjs            | 100.00 |    96.25 |  100.00 | 
+ℹ  mesh-validator.mjs     |  91.92 |    86.76 |   90.70 | 265-267 306 308-315 352 457-461 463 514 529-554
+ℹ  mesh.mjs               |  98.67 |    93.60 |   95.70 | 78-79 207-209
+ℹ  operator-handoff.mjs   |  99.70 |    92.23 |  100.00 | 315
+ℹ  operator-reader.mjs    |  88.60 |    85.25 |   94.12 | 102-114
+ℹ  private-endpoints.mjs  | 100.00 |   100.00 |  100.00 | 
+ℹ  protocol.mjs           |  99.48 |    97.06 |  100.00 | 45
+ℹ  server-ceremony.mjs    | 100.00 |    98.97 |  100.00 | 
+ℹ  server-drill.mjs       |  95.22 |    81.58 |   88.24 | 97 110-112 116 193-194 202-204
+ℹ  server.mjs             |  35.85 |    29.17 |   60.00 | 35-165 178-182
+ℹ  tests                  |        |          |         | 
+ℹ   disagreement.mjs      | 100.00 |   100.00 |  100.00 | 
+ℹ   transition.mjs        | 100.00 |    83.33 |  100.00 | 
+ℹ  worker.mjs             |  99.05 |    91.89 |  100.00 | 78
+ℹ pool                    |        |          |         | 
+ℹ  coordinator.mjs        |  99.14 |    96.93 |   98.53 | 372-374 441
+ℹ  dashboard.mjs          |  90.40 |    84.52 |   95.00 | 103-105 183-198
+ℹ  http.mjs               | 100.00 |    87.04 |  100.00 | 
+ℹ  operator.mjs           |  44.71 |    17.65 |   50.00 | 10-36 52-55 57-59 61-64 72-80
+ℹ  receipt.mjs            |  89.47 |    88.00 |  100.00 | 86-95
+ℹ  split.mjs              | 100.00 |   100.00 |  100.00 | 
+ℹ  tls.mjs                |  98.68 |    87.88 |  100.00 | 145-146
+ℹ  work10.mjs             | 100.00 |    90.63 |  100.00 | 
+ℹ  worker.mjs             |  85.39 |    80.77 |   94.44 | 149-153 155-175
+ℹ release-tools           |        |          |         | 
+ℹ  checks.mjs             | 100.00 |    98.91 |  100.00 | 
+ℹ  rehearse.mjs           | 100.00 |    95.92 |  100.00 | 
+ℹ runtime                 |        |          |         | 
+ℹ  cli.mjs                |  63.83 |    22.22 |   75.00 | 7 9 15-21 23-24 30-32 45-47
+ℹ  confidential.mjs       |  78.63 |    94.74 |   82.61 | 98-107 109-112 116-129
+ℹ  index.mjs              |  99.41 |    96.77 |  100.00 | 64
+ℹ sdk                     |        |          |         | 
+ℹ  connect.mjs            | 100.00 |    95.12 |  100.00 | 
+ℹ  exchange.mjs           | 100.00 |   100.00 |  100.00 | 
+ℹ  index.mjs              |  98.83 |    84.55 |   98.18 | 284-287
+ℹ  light10.mjs            | 100.00 |   100.00 |  100.00 | 
+ℹ  proofs.mjs             | 100.00 |    94.12 |  100.00 | 
+ℹ server.mjs              |  87.11 |    84.42 |   95.24 | 84-88 146-149 151-154 156-163 202 239-241 303-310 344-351 373-380
+ℹ services                |        |          |         | 
+ℹ  blind-jobs.mjs         | 100.00 |    93.51 |   95.65 | 
+ℹ  build-pin.mjs          | 100.00 |   100.00 |  100.00 | 
+ℹ  catalog.mjs            |  99.37 |    94.51 |   92.00 | 135
+ℹ  community.mjs          |  98.20 |    96.15 |  100.00 | 164-166
+ℹ  compact10.mjs          | 100.00 |   100.00 |  100.00 | 
+ℹ  connect.mjs            |  96.14 |    90.98 |   89.29 | 109-112 114-117
+ℹ  dispatch.mjs           |  13.82 |    90.91 |   50.00 | 20-37 40-152
+ℹ  downloads.mjs          |  89.57 |    85.29 |   80.00 | 83-85 89-92 101-105
+ℹ  drill.mjs              |  43.75 |   100.00 |   50.00 | 10-27
+ℹ  gateway.mjs            |  98.80 |    81.48 |   88.89 | 15
+ℹ  http.mjs               |  95.59 |    84.21 |  100.00 | 19-21
+ℹ  identity.mjs           |  97.78 |    83.87 |  100.00 | 43
+ℹ  mining-relay.mjs       |  98.68 |    97.09 |  100.00 | 150-151
+ℹ  mirror-source.mjs      | 100.00 |    94.29 |  100.00 | 
+ℹ  mirror-store.mjs       |  96.67 |    92.00 |   91.43 | 81-83 223-228
+ℹ  mirror.mjs             |  93.96 |    83.33 |   89.66 | 86-90 93-96
+ℹ  openapi.mjs            | 100.00 |   100.00 |  100.00 | 
+ℹ  performance.mjs        |  30.00 |   100.00 |   50.00 | 11-38
+ℹ  preview-child.mjs      | 100.00 |    55.00 |  100.00 | 
+ℹ  reader.mjs             |  89.76 |    87.50 |   83.33 | 47-62 201-205
+ℹ  rpc.mjs                | 100.00 |    88.89 |   83.33 | 
+ℹ  settlements.mjs        | 100.00 |    98.67 |  100.00 | 
+ℹ  snapshot.mjs           | 100.00 |   100.00 |  100.00 | 
+ℹ  stream.mjs             |  80.00 |    82.35 |   60.00 | 12-14 19 26-32
+ℹ  vault.mjs              | 100.00 |   100.00 |  100.00 | 
+ℹ  websocket.cjs          |  57.14 |    40.69 |   36.90 | 4-6
+ℹ staking                 |        |          |         | 
+ℹ  index.mjs              | 100.00 |    97.20 |  100.00 | 
+ℹ  scenario.mjs           | 100.00 |   100.00 |  100.00 | 
+ℹ tools                   |        |          |         | 
+ℹ  agility.mjs            |  25.64 |    60.00 |   20.00 | 22-26 32-66 68-84 87-111 113-117
+ℹ  committee-pilot.mjs    |  97.69 |    94.87 |  100.00 | 72 171-173
+ℹ  mirror.mjs             |  73.97 |    36.84 |   85.71 | 14-15 19-29 50-54 65
+ℹ  monitor.mjs            |  78.98 |    66.67 |   92.31 | 18-20 22-24 29-31 34 48-50 113-114 125-128 130-141 155-156
+ℹ  preview.mjs            |  88.71 |    77.78 |   91.30 | 110-123
+ℹ  release10.mjs          |  81.40 |    93.85 |   86.11 | 230-247 249-282 285
+ℹ  source-bundle.mjs      |  77.78 |    90.91 |  100.00 | 36-45
+ℹ  verify.mjs             |  70.83 |    50.00 |  100.00 | 16-22
+ℹ transport               |        |          |         | 
+ℹ  demo.mjs               |  91.67 |    55.56 |   80.00 | 64-67 71-72
+ℹ  mesh.mjs               |  83.44 |    73.11 |   77.08 | 150-151 156-162 164-166 168-177 224-231 237-242 244 262-263 277-287 307-310
+ℹ  qkd.mjs                | 100.00 |    96.43 |  100.00 | 
+ℹ  receiver.mjs           |  96.72 |    42.86 |   50.00 | 55-56
+ℹ  session.mjs            | 100.00 |   100.00 |  100.00 | 
+ℹ web                     |        |          |         | 
+ℹ  agility-crypto.js      | 100.00 |    81.86 |   90.39 | 
+ℹ  crypto.js              |  99.90 |    76.97 |   62.71 | 5-6
+ℹ  desk11.js              |  12.12 |    91.30 |   22.22 | 14-15 29-96 98-101 103-231
+ℹ  dom.js                 |  50.00 |   100.00 |    0.00 | 11-15 24-28 32-34 38-46 50-54
+ℹ  envelope.js            | 100.00 |    93.55 |  100.00 | 
+ℹ  explorer.js            |  42.86 |    64.52 |   53.25 | 18-21 47-60 113-128 130-131 133-156 158-213 215-224 226-235 266-277 279-295 316-323 325-327 343-390
+ℹ  icons.js               | 100.00 |    66.67 |  100.00 | 
+ℹ  markets.js             |  99.44 |    84.54 |   94.74 | 22
+ℹ  payments.js            |  10.77 |    75.00 |   11.11 | 5 7-12 14-36 43-53 55-101 103-130
+ℹ  portable.js            | 100.00 |    88.57 |  100.00 | 
+ℹ  proof-format.js        | 100.00 |   100.00 |  100.00 | 
+ℹ  publication.js         |  94.44 |    95.45 |   93.33 | 31-34
+ℹ  routing.js             |  28.87 |    95.00 |   25.00 | 26-43 45-57 59-77 79-97
+ℹ  safe-crypto.js         | 100.00 |    74.39 |   87.94 | 
+ℹ  safe-intent.js         | 100.00 |    86.67 |  100.00 | 
+ℹ  statements11.js        | 100.00 |    78.95 |  100.00 | 
+ℹ  studio.js              |  16.08 |   100.00 |    0.00 | 18-31 34-46 48-52 55-58 63-113 115-127 130-184 187-196 198-199
+ℹ  tiers.js               | 100.00 |   100.00 |  100.00 | 
+ℹ ------------------------------------------------------------------------------------------------------------------------------------------------------------
+ℹ all files               |  90.37 |    87.16 |   82.86 | 
+ℹ ------------------------------------------------------------------------------------------------------------------------------------------------------------
+ℹ end of coverage report

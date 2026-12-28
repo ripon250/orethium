@@ -1,0 +1,149 @@
+{
+  "version": "0.9.0",
+  "capturedAt": "2026-12-28T10:50:11.156Z",
+  "scope": "Signed private endpoint rehearsal, four independent processes on IPv4 loopback on one machine",
+  "environment": {
+    "node": "v24.21.0",
+    "openssl": "3.5.8",
+    "system": "win32 10.0.26300",
+    "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor           ",
+    "logicalCores": 12,
+    "memoryGiB": 15.104
+  },
+  "servers": 4,
+  "physicalHosts": 1,
+  "links": 6,
+  "quorum": 3,
+  "ceremony": {
+    "validatorSuite": 4,
+    "identity": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "signedApprovals": 4,
+    "encryptedKeys": 4,
+    "encryptedKemKeys": 4,
+    "passwordKdf": "scrypt",
+    "cipher": "AES-256-GCM",
+    "noSharedRuntimeDirectory": true,
+    "publicExchangeRemoved": true,
+    "staticLoopbackEndpoints": 8,
+    "configurationPin": "65c242360ead68b2b5f1aa8dbec731db8d9672d845e312819cf10d61585c2e21"
+  },
+  "endpointPolicy": {
+    "scope": "rehearsal",
+    "apiHost": "127.0.0.1",
+    "peerHost": "127.0.0.1",
+    "wrongModeRejected": true,
+    "signedPeerAddresses": true,
+    "explicitPrivatePinTested": true,
+    "physicalNetworkTested": false
+  },
+  "operatorReader": {
+    "recoveredSource": 2,
+    "replayed": 10,
+    "matchingTip": true,
+    "portfolio": true,
+    "writesRejected": true
+  },
+  "transport": {
+    "protocol": "TLSv1.3",
+    "group": "X25519MLKEM768",
+    "cipher": "TLS_CHACHA20_POLY1305_SHA256",
+    "authentication": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "linkBootstrap": "ML-KEM-768",
+    "perConnectionPsk": "HKDF-SHA256",
+    "qkd": false
+  },
+  "recovery": {
+    "stoppedLeader": 2,
+    "fallbackLeader": 3,
+    "abruptLoss": true,
+    "missingBlocksPulled": 1,
+    "votesDuringOutage": 3,
+    "matchingTips": 4
+  },
+  "workload": {
+    "description": "Four payer/merchant pairs, both signatures per transfer and per vote, sequential HTTP batches with rotating ingress",
+    "paymentSuite": 4,
+    "voteSuite": 4,
+    "signatures": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "signatureBytes": 38974,
+    "maximumRequestBytes": 880697,
+    "excludes": "Startup, enrollment, warm-up, failure drill, post-run verification, UI and wide-area transport",
+    "warmupBatches": 2,
+    "measuredBlocksByProposer": [
+      2,
+      2,
+      1,
+      1
+    ]
+  },
+  "measurements": {
+    "batches": 6,
+    "paymentsPerBatch": 16,
+    "finalizedDistinctPayments": 96,
+    "elapsedMs": 1648.182,
+    "endToEndTps": 58.246,
+    "commitOnlyTps": 115.965,
+    "p95BatchMs": 310.579,
+    "p95SigningMs": 144.748,
+    "p95CommitMs": 166.117,
+    "timedBatches": [
+      {
+        "batch": 1,
+        "signingMs": 130.199,
+        "commitMs": 124.878,
+        "totalMs": 255.077
+      },
+      {
+        "batch": 2,
+        "signingMs": 136.851,
+        "commitMs": 125.96,
+        "totalMs": 262.811
+      },
+      {
+        "batch": 3,
+        "signingMs": 132.036,
+        "commitMs": 166.117,
+        "totalMs": 298.153
+      },
+      {
+        "batch": 4,
+        "signingMs": 142.971,
+        "commitMs": 137.614,
+        "totalMs": 280.585
+      },
+      {
+        "batch": 5,
+        "signingMs": 144.748,
+        "commitMs": 165.831,
+        "totalMs": 310.579
+      },
+      {
+        "batch": 6,
+        "signingMs": 133.514,
+        "commitMs": 107.435,
+        "totalMs": 240.949
+      }
+    ]
+  },
+  "verified": {
+    "certificateReplay": true,
+    "supplyOth": 1000000000,
+    "issuedOth": 200000000,
+    "independentKeys": true,
+    "wrongPasswordRejected": true,
+    "tamperedConfigRejected": true,
+    "tamperedApprovalRejected": true,
+    "scopedNodeFilesystemAccess": true,
+    "legacyTransactionRejected": true,
+    "eachSignatureRequired": true,
+    "dualSignedPayments": 133,
+    "dualSignedVotes": 39,
+    "crossOriginRejected": true,
+    "wrongNetworkRejected": true,
+    "alteredPaymentRejected": true,
+    "balancesAndNonces": true,
+    "distinctPayments": true,
+    "height": 10,
+    "tip": "3665b8d44827ee2e025712bd1fae6c2490131eb6ae1ee96f666547a8a1213c94"
+  }
+}

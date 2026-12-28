@@ -1,0 +1,250 @@
+{
+  "scope": "Synthetic laboratory units only. No live OTH, issuance, rewards, or network changes.",
+  "inputs": {
+    "operators": {
+      "A": "Alice",
+      "B": "Bob",
+      "C": "Cara",
+      "D": "Dara"
+    },
+    "balances": {
+      "Alice": 1000,
+      "Bob": 1000,
+      "Cara": 1000,
+      "Dara": 1000,
+      "Guest": 1000
+    },
+    "rules": {
+      "seats": 3,
+      "minimumSelfBond": 100,
+      "unbondEpochs": 2,
+      "penaltyBps": 1000
+    },
+    "openingBonds": [
+      [
+        "Alice",
+        "A",
+        300
+      ],
+      [
+        "Bob",
+        "B",
+        200
+      ],
+      [
+        "Cara",
+        "C",
+        200
+      ],
+      [
+        "Dara",
+        "D",
+        100
+      ],
+      [
+        "Guest",
+        "B",
+        100
+      ],
+      [
+        "Guest",
+        "C",
+        100
+      ]
+    ]
+  },
+  "epoch1": {
+    "exactTwoThirds": {
+      "totalWeight": 900,
+      "signedWeight": 600,
+      "requiredWeight": 601,
+      "passes": false
+    },
+    "unanimous": {
+      "totalWeight": 900,
+      "signedWeight": 900,
+      "requiredWeight": 601,
+      "passes": true
+    },
+    "operatorExit": {
+      "operator": "Bob",
+      "units": 200,
+      "exitAt": 2,
+      "unlockAt": 4
+    }
+  },
+  "epoch2": {
+    "evidence": {
+      "validator": "B",
+      "offenseEpoch": 1,
+      "reportedEpoch": 2,
+      "operatorPenalty": 20
+    },
+    "newDelegation": [
+      "Guest",
+      "D",
+      250
+    ]
+  },
+  "epoch3": {
+    "votesAC": {
+      "totalWeight": 950,
+      "signedWeight": 600,
+      "requiredWeight": 634,
+      "passes": false
+    },
+    "votesAD": {
+      "totalWeight": 950,
+      "signedWeight": 650,
+      "requiredWeight": 634,
+      "passes": true
+    }
+  },
+  "epochs": [
+    {
+      "epoch": 0,
+      "committee": [],
+      "totals": {
+        "available": 4000,
+        "pending": 1000,
+        "bonded": 0,
+        "unbonding": 0,
+        "withheld": 0
+      }
+    },
+    {
+      "epoch": 1,
+      "committee": [
+        {
+          "id": "A",
+          "weight": 300
+        },
+        {
+          "id": "B",
+          "weight": 300
+        },
+        {
+          "id": "C",
+          "weight": 300
+        }
+      ],
+      "totals": {
+        "available": 4000,
+        "pending": 0,
+        "bonded": 1000,
+        "unbonding": 0,
+        "withheld": 0
+      }
+    },
+    {
+      "epoch": 2,
+      "committee": [
+        {
+          "id": "A",
+          "weight": 300
+        },
+        {
+          "id": "C",
+          "weight": 300
+        },
+        {
+          "id": "D",
+          "weight": 100
+        }
+      ],
+      "totals": {
+        "available": 4000,
+        "pending": 0,
+        "bonded": 800,
+        "unbonding": 200,
+        "withheld": 0
+      }
+    },
+    {
+      "epoch": 3,
+      "committee": [
+        {
+          "id": "D",
+          "weight": 350
+        },
+        {
+          "id": "A",
+          "weight": 300
+        },
+        {
+          "id": "C",
+          "weight": 300
+        }
+      ],
+      "totals": {
+        "available": 3750,
+        "pending": 0,
+        "bonded": 950,
+        "unbonding": 280,
+        "withheld": 20
+      }
+    },
+    {
+      "epoch": 4,
+      "committee": [
+        {
+          "id": "D",
+          "weight": 350
+        },
+        {
+          "id": "A",
+          "weight": 300
+        },
+        {
+          "id": "C",
+          "weight": 300
+        }
+      ],
+      "totals": {
+        "available": 3930,
+        "pending": 0,
+        "bonded": 950,
+        "unbonding": 100,
+        "withheld": 20
+      }
+    },
+    {
+      "epoch": 5,
+      "committee": [
+        {
+          "id": "D",
+          "weight": 350
+        },
+        {
+          "id": "A",
+          "weight": 300
+        },
+        {
+          "id": "C",
+          "weight": 300
+        }
+      ],
+      "totals": {
+        "available": 4030,
+        "pending": 0,
+        "bonded": 950,
+        "unbonding": 0,
+        "withheld": 20
+      }
+    }
+  ],
+  "final": {
+    "availableByAccount": {
+      "Alice": 700,
+      "Bob": 980,
+      "Cara": 800,
+      "Dara": 900,
+      "Guest": 650
+    },
+    "disqualified": [
+      "B"
+    ],
+    "openingUnits": 5000,
+    "accountedUnits": 5000
+  }
+}

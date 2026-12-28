@@ -1,0 +1,26 @@
+{
+  "scope": "Isolated Chrome, hybrid wallet and four local validators",
+  "verified": true,
+  "widths": [
+    320,
+    390,
+    768,
+    1024,
+    1080,
+    1440
+  ],
+  "layouts": 24,
+  "replay": {
+    "verified": true,
+    "network": "02a4a5061189040c7188ba0e6b17a086ead17a59718ee489038754a22d051746",
+    "genesis": "2cc710c3069d1397e90ea1d050f507dd20d5deafffa753f2c53919d155fce5e2",
+    "height": 8,
+    "transactions": 13,
+    "votes": 32,
+    "tip": "1aa108fb8341dc71fbe9a2c3bfc2b4cbab86d904d7cf995d3d1c482085282b51",
+    "supplyOTH": 1000000000
+  },
+  "restored": true,
+  "readerQuoteMatched": true,
+  "errors": []
+}

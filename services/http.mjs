@@ -1,0 +1,68 @@
+import {join,extname} from 'node:path';
+import {existsSync,readFileSync} from 'node:fs';
+const mime = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'text/javascript; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.css': 'text/css; charset=utf-8',
+  '.woff2': 'font/woff2',
+  '.txt': 'text/plain',
+};
+const sanitize = ({from,id,nonce,action}) => {
+  if(action.type==='publish'){
+    const {data,...record}=action;
+    return {from,id,nonce,action:record};
+  }
+  // Images already live on state.tokens. Avoid sending two copies in every refresh.
+  if (action.type === 'createToken' && action.profile) {
+    const {logo,banner,...profile}=action.profile;
+    return {from,id,nonce,action:{...action,profile}};
+  }
+  return {from,id,nonce,action};
+};
+const slimBlock = (b) => ({ ...b, txs: b.txs.map(sanitize), votes: b.votes.map((v) => v.id) });
+function assert(ok, message) {
+  if (!ok) throw Error(message);
+}
+async function body(req, batch = false, limit=1048576) {
+  assert(req.headers['content-type']?.split(';')[0] === 'application/json', 'Expected JSON');
+  const chunks = [];
+  let bytes = 0;
+  for await (const c of req) {
+    bytes += c.length;
+    assert(bytes <= limit, 'Request too large');
+    chunks.push(c);
+  }
+  const obj = JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
+  assert(batch || (obj && Object.getPrototypeOf(obj) === Object.prototype), 'Expected a JSON object');
+  return obj;
+}
+function securityHeaders(res){
+  res.setHeader('Permissions-Policy','camera=(), microphone=(), geolocation=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy','same-origin');
+    res.setHeader(
+      'Content-Security-Policy',
+      "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'",
+    );
+    res.setHeader('Referrer-Policy', 'no-referrer');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
+    res.setHeader('X-Frame-Options', 'DENY');
+}
+function serveWeb(root,path,res,send){
+  let file = path.slice(1);
+  if (!file || !file.includes('.')) file = 'index.html';
+  if (!/^(?:(?:assets|fonts)\/)?[\w.-]+$/.test(file) || !Object.hasOwn(mime, extname(file)))
+    return send(404, { error: 'Missing file' });
+  const location = join(root, 'web', file);
+  if (!existsSync(location)) return send(404, { error: 'Missing file' });
+  const bytes = readFileSync(location);
+  res.writeHead(200, {
+    'Content-Type': mime[extname(file)],
+    'Cache-Control': /^(assets|fonts)\//.test(file) ? 'private,max-age=3600' : 'no-cache',
+    'Content-Length': bytes.length,
+  });
+  return res.end(bytes);
+}
+export {assert,slimBlock,body,securityHeaders,serveWeb};

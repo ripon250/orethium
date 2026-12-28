@@ -1,0 +1,47 @@
+{
+  "cpu": {
+    "proofVerified": true,
+    "rewardAtomic": 16777216,
+    "votes": 4
+  },
+  "gpu": {
+    "proofVerified": true,
+    "rewardAtomic": 16777216,
+    "votes": 4
+  },
+  "errors": [],
+  "scope": "Disposable localhost wallet only. User-initiated, bounded proof searches via headless Chrome. No public funds.",
+  "schedule": {
+    "eras": 25,
+    "checkedYears": [
+      1,
+      5,
+      93,
+      100
+    ],
+    "export": true
+  },
+  "jobQr": "Decoded and matched account, network, nonce and epoch",
+  "badReturnRejected": true,
+  "phone": {
+    "client": "Standalone HTML in a 390px Chromium viewport",
+    "qrImageImported": true,
+    "verified": true,
+    "rewardAtomic": 16777216,
+    "physicalDevice": false
+  },
+  "spentFromMinedAtomic": 125000,
+  "communityIntake": true,
+  "drillIsolation": true,
+  "responsiveLayouts": 50,
+  "replay": {
+    "verified": true,
+    "network": "97f728b34aca96b6d4166603c7f4f5ae6e74f92afbd99d58dec92e264fb14b6f",
+    "genesis": "e725d76e3d33d6740ae120748190a39a9ca9b8f298eef56493adc14a659c322b",
+    "height": 4,
+    "transactions": 4,
+    "votes": 16,
+    "tip": "5b1743bab9fc16aefc277983538c906c1ef0b0bc183ea825e8343bcffb50e6df",
+    "supplyOTH": 1000000000
+  }
+}

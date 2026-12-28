@@ -1,0 +1,193 @@
+{
+  "capturedAt": "2026-12-28T16:18:35.730Z",
+  "scope": "Disposable loopback testnet on one host",
+  "physicalHosts": 1,
+  "validatorProcesses": 7,
+  "quorum": 5,
+  "validatorSuite": 4,
+  "network": "d2cb589401878e114bb812979b5ce90abc20f8ad5f7c5fadb614b3e587a178c8",
+  "genesisHash": "635a1b995db9af84315f36a0a0945a82d69dd870715e12430f093c1c0eaa2e19",
+  "planPin": "def79e69bc439d367b2298e94745491014c89018bdf01e6ac54c888d4e6aa7c3",
+  "enrollment": {
+    "identities": [
+      "95531cd40d8855d193e8c8494b4dedb4e623df9f03cee67c51936fd2e53555f2",
+      "a505376c1307948e41990ab0c42334bc7d1f8d2f5015ac4903f11603178cfb1c",
+      "6149aa989ee8f8143ec510f13d01c25e008fb5bdfcdf46d323069ed0d2531919",
+      "1daafb2bcf9796bb5a135a0ff5474476c58b09423c83ac44a1c58345f7388140",
+      "500e97ffa0a0b6c975a5ad4b7ad90a6a635b543e3fc62980c58ef484a89f55fb",
+      "f869fda5a9c04803ff60c13b224ea23cbf2665a57173ddab51250850c8cce571",
+      "e07b8b8c5ae660481dbc5596956e79030fb00cbe58f39b1aa16ea32465e14abb"
+    ],
+    "signedApprovals": 7,
+    "distinctPorts": 14,
+    "scopedHomes": 7,
+    "authenticatedLinks": 21,
+    "wrongPasswordRejected": true,
+    "profileDowngradeRejected": true,
+    "missingApprovalsRejected": true
+  },
+  "outage": {
+    "founder": 1,
+    "second": 2,
+    "blocksWithoutFounder": 8,
+    "founderRecovered": 8,
+    "fourCannotSubmit": true,
+    "fiveResume": true,
+    "readerRejectedMinority": true
+  },
+  "verification": {
+    "networkMismatchRejected": true,
+    "alteredPaymentRejected": true,
+    "duplicateOrUnknownVoteRejected": true,
+    "bothSignatureComponentsChecked": true,
+    "shortCertificateRejected": true,
+    "verifiedVotes": 60,
+    "supplyChecked": true,
+    "replayedArchive": true,
+    "matchingTips": 7,
+    "height": 10,
+    "tip": "d0a3d177b34a8726585fa873992cbca6f9a294448c029c4b8049f94145d1bc43"
+  },
+  "votes": [
+    {
+      "height": 1,
+      "proposer": 1,
+      "signers": [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 2,
+      "proposer": 2,
+      "signers": [
+        2,
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 3,
+      "proposer": 3,
+      "signers": [
+        3,
+        2,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 4,
+      "proposer": 4,
+      "signers": [
+        4,
+        2,
+        3,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 5,
+      "proposer": 5,
+      "signers": [
+        5,
+        2,
+        3,
+        4,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 6,
+      "proposer": 6,
+      "signers": [
+        6,
+        2,
+        3,
+        4,
+        5,
+        7
+      ]
+    },
+    {
+      "height": 7,
+      "proposer": 7,
+      "signers": [
+        7,
+        2,
+        3,
+        4,
+        5,
+        6
+      ]
+    },
+    {
+      "height": 8,
+      "proposer": 3,
+      "signers": [
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 9,
+      "proposer": 3,
+      "signers": [
+        3,
+        4,
+        5,
+        6,
+        7
+      ]
+    },
+    {
+      "height": 10,
+      "proposer": 3,
+      "signers": [
+        3,
+        1,
+        2,
+        4,
+        5,
+        6,
+        7
+      ]
+    }
+  ],
+  "application": {
+    "providers": 7,
+    "founderOffline": true,
+    "activeReadSource": 2,
+    "activeWriteSource": 2,
+    "wrongNetworkRejected": true,
+    "duplicateRejected": true,
+    "independentTransfers": 8,
+    "transferBlocks": 1,
+    "batchRecipients": 64,
+    "walletHybridChecks": 12,
+    "pool": {
+      "attempts": 10,
+      "rewardMicroOTH": 3802570652,
+      "verified": true
+    },
+    "mirrorReplayed": true,
+    "snapshotRestored": true,
+    "restartedWithoutFounder": true
+  }
+}

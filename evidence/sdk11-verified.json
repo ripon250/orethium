@@ -1,0 +1,27 @@
+{
+  "version": "0.11.0",
+  "filename": "Orethium-0.11.0-SDK.zip",
+  "sha256": "dcaa5dbf36df4fdc65e65ae710f9f011e52431d86fa2d6a0eef1bd75f7bb2871",
+  "bytes": 206333,
+  "entries": 69,
+  "schemaPaths": 54,
+  "node": "v24.21.0",
+  "python": "Python 3.14.8",
+  "php": "8.4.27",
+  "checks": [
+    "allowlist",
+    "dependency graph",
+    "all extracted bytes",
+    "documentation links",
+    "offline test",
+    "strict types",
+    "OpenAPI parity",
+    "hybrid payout",
+    "full replay",
+    "pinned reader",
+    "wrong pins rejected",
+    "Python and PHP five commands each",
+    "deposit CLI restart and reconciliation",
+    "signed notifications and duplicate retry"
+  ]
+}

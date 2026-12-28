@@ -1,0 +1,142 @@
+{
+  "version": "0.9.0",
+  "capturedAt": "2026-12-28T10:47:29.629Z",
+  "scope": "Permissioned loopback, four separately initialized servers on one machine",
+  "environment": {
+    "node": "v24.21.0",
+    "openssl": "3.5.8",
+    "system": "win32 10.0.26300",
+    "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor           ",
+    "logicalCores": 12,
+    "memoryGiB": 15.104
+  },
+  "servers": 4,
+  "physicalHosts": 1,
+  "links": 6,
+  "quorum": 3,
+  "ceremony": {
+    "validatorSuite": 4,
+    "identity": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "signedApprovals": 4,
+    "encryptedKeys": 4,
+    "encryptedKemKeys": 4,
+    "passwordKdf": "scrypt",
+    "cipher": "AES-256-GCM",
+    "noSharedRuntimeDirectory": true,
+    "publicExchangeRemoved": true,
+    "staticLoopbackEndpoints": 8,
+    "configurationPin": "a5e906dadc433e4bb5c3efe75311d41958b34dc7052c56562ac72f723986e029"
+  },
+  "endpointPolicy": {
+    "scope": "loopback",
+    "apiHost": "127.0.0.1",
+    "peerHost": "127.0.0.1",
+    "wrongModeRejected": true,
+    "signedPeerAddresses": false,
+    "explicitPrivatePinTested": false,
+    "physicalNetworkTested": false
+  },
+  "transport": {
+    "protocol": "TLSv1.3",
+    "group": "X25519MLKEM768",
+    "cipher": "TLS_CHACHA20_POLY1305_SHA256",
+    "authentication": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "linkBootstrap": "ML-KEM-768",
+    "perConnectionPsk": "HKDF-SHA256",
+    "qkd": false
+  },
+  "recovery": {
+    "stoppedLeader": 2,
+    "fallbackLeader": 3,
+    "abruptLoss": true,
+    "missingBlocksPulled": 1,
+    "votesDuringOutage": 3,
+    "matchingTips": 4
+  },
+  "workload": {
+    "description": "Four payer/merchant pairs, both signatures per transfer and per vote, sequential HTTP batches with rotating ingress",
+    "paymentSuite": 4,
+    "voteSuite": 4,
+    "signatures": "ML-DSA-65 + SLH-DSA-SHA2-192f",
+    "signatureBytes": 38974,
+    "maximumRequestBytes": 880697,
+    "excludes": "Startup, enrollment, warm-up, failure drill, post-run verification, UI and wide-area transport",
+    "warmupBatches": 2,
+    "measuredBlocksByProposer": [
+      2,
+      2,
+      1,
+      1
+    ]
+  },
+  "measurements": {
+    "batches": 6,
+    "paymentsPerBatch": 16,
+    "finalizedDistinctPayments": 96,
+    "elapsedMs": 1531.172,
+    "endToEndTps": 62.697,
+    "commitOnlyTps": 131.616,
+    "p95BatchMs": 279.94,
+    "p95SigningMs": 138.202,
+    "p95CommitMs": 142.57,
+    "timedBatches": [
+      {
+        "batch": 1,
+        "signingMs": 135.359,
+        "commitMs": 114.895,
+        "totalMs": 250.254
+      },
+      {
+        "batch": 2,
+        "signingMs": 130.678,
+        "commitMs": 106.243,
+        "totalMs": 236.922
+      },
+      {
+        "batch": 3,
+        "signingMs": 126.691,
+        "commitMs": 137.347,
+        "totalMs": 264.038
+      },
+      {
+        "batch": 4,
+        "signingMs": 138.202,
+        "commitMs": 124.051,
+        "totalMs": 262.253
+      },
+      {
+        "batch": 5,
+        "signingMs": 137.37,
+        "commitMs": 142.57,
+        "totalMs": 279.94
+      },
+      {
+        "batch": 6,
+        "signingMs": 133.448,
+        "commitMs": 104.286,
+        "totalMs": 237.734
+      }
+    ]
+  },
+  "verified": {
+    "certificateReplay": true,
+    "supplyOth": 1000000000,
+    "issuedOth": 200000000,
+    "independentKeys": true,
+    "wrongPasswordRejected": true,
+    "tamperedConfigRejected": true,
+    "tamperedApprovalRejected": true,
+    "scopedNodeFilesystemAccess": true,
+    "legacyTransactionRejected": true,
+    "eachSignatureRequired": true,
+    "dualSignedPayments": 133,
+    "dualSignedVotes": 39,
+    "crossOriginRejected": true,
+    "wrongNetworkRejected": true,
+    "alteredPaymentRejected": true,
+    "balancesAndNonces": true,
+    "distinctPayments": true,
+    "height": 10,
+    "tip": "763e5b261d5c4663ba653e8927858ac631f6efc7be16c2aa8a5165cfd863f91d"
+  }
+}

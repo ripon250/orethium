@@ -1,0 +1,103 @@
+{
+  "version": "0.5.0",
+  "baseline": {
+    "sha256": "12c33ff93ab6c77413b400c8e64ba8907cd941f6beda68a7ed145718ae2a3ce3",
+    "capturedAt": "2026-12-28T05:28:21.150Z",
+    "tps": 295.956
+  },
+  "workload": "One machine. Each fresh run uses four validator processes, 24 blocks and four sender wallets. The measured clock spans the first signature through the final certified block. Pipelining overlaps signing of the next batch with current consensus. All votes, nonces, unique transaction IDs and balances checked after timing.",
+  "excludes": "Startup, warmup, HTTP routing, wide-area links, post-run checks and web UI",
+  "featured": {
+    "size": 256,
+    "pipeline": true,
+    "rounds": 24,
+    "count": 6144,
+    "tps": 1743.246,
+    "p95": 342.008,
+    "ms": 3524.459,
+    "trials": [
+      1105.082,
+      1769.112,
+      1743.246
+    ],
+    "capturedAt": "2026-12-28T06:25:12.428Z"
+  },
+  "results": [
+    {
+      "size": 32,
+      "pipeline": false,
+      "rounds": 24,
+      "count": 768,
+      "tps": 989.682,
+      "p95": 40.604,
+      "ms": 776.007,
+      "trials": [
+        989.682,
+        990.932,
+        808.984
+      ],
+      "capturedAt": "2026-12-28T06:24:36.277Z"
+    },
+    {
+      "size": 32,
+      "pipeline": true,
+      "rounds": 24,
+      "count": 768,
+      "tps": 1152.858,
+      "p95": 69.498,
+      "ms": 666.171,
+      "trials": [
+        1152.858,
+        1171.906,
+        1059.817
+      ],
+      "capturedAt": "2026-12-28T06:24:39.660Z"
+    },
+    {
+      "size": 64,
+      "pipeline": true,
+      "rounds": 24,
+      "count": 1536,
+      "tps": 1459.954,
+      "p95": 100.916,
+      "ms": 1052.088,
+      "trials": [
+        1459.954,
+        1273.998,
+        1507.923
+      ],
+      "capturedAt": "2026-12-28T06:24:43.086Z"
+    },
+    {
+      "size": 128,
+      "pipeline": true,
+      "rounds": 24,
+      "count": 3072,
+      "tps": 864.986,
+      "p95": 346.743,
+      "ms": 3551.504,
+      "trials": [
+        905.762,
+        864.986,
+        827.516
+      ],
+      "capturedAt": "2026-12-28T06:24:53.947Z"
+    },
+    {
+      "size": 256,
+      "pipeline": true,
+      "rounds": 24,
+      "count": 6144,
+      "tps": 1743.246,
+      "p95": 342.008,
+      "ms": 3524.459,
+      "trials": [
+        1105.082,
+        1769.112,
+        1743.246
+      ],
+      "capturedAt": "2026-12-28T06:25:12.428Z"
+    }
+  ],
+  "transactions": 36864
+}

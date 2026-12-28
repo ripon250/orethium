@@ -1,0 +1,31 @@
+{
+  "success": true,
+  "checks": [
+    "peer topology",
+    "on-chain bond and activation",
+    "earned rewards claimed",
+    "atomic launch and pool",
+    "two-key payment",
+    "sponsored fee",
+    "merchant checkout and exact reconciliation",
+    "read-only WASM verification",
+    "key rotation and controlled spend",
+    "roadmap links",
+    "full signed replay"
+  ],
+  "layouts": 65,
+  "roadmapItems": 80,
+  "distinctRoutes": 43,
+  "earnedAtomic": 155279,
+  "proof": {
+    "verified": true,
+    "network": "7031803880fedfd2b748897e16552c7abf70b2002a9419f5725b7b760bddcc6f",
+    "genesis": "03fa1d958eade856d8a8f8f7c25831dce8dd78f1f9e7f5550cec465e9562370c",
+    "height": 32,
+    "transactions": 16,
+    "votes": 128,
+    "tip": "8c999874893f053234369385c25db3e8b7f054f8941ba9eb7ac700bf44be7284",
+    "supplyOTH": 1000000000
+  },
+  "errors": []
+}

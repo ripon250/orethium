@@ -1,0 +1,944 @@
+{
+  "version": "0.5.0",
+  "scope": "Synthetic local ledger execution with signed actions and scheduled proposers. No live votes, operator downtime, prices or returns are modeled.",
+  "units": "OTH unless a field specifies counts, heights or percent. Validator arrays are ordered 1 through 4.",
+  "parameters": {
+    "premineOth": 200000000,
+    "mineableOth": 800000000,
+    "supplyOth": 1000000000,
+    "rewardReserveOth": 50000000,
+    "epochRewardOth": 25,
+    "epochLength": 10,
+    "validatorIds": [
+      1,
+      2,
+      3,
+      4
+    ],
+    "selfBondEachOth": 10000,
+    "fundedWallets": 4,
+    "initialFundingEachOth": 20000,
+    "fundingHeight": 1,
+    "delegationHeight": 2,
+    "activeWindowInclusive": [
+      11,
+      90
+    ],
+    "claimHeights": [
+      40,
+      110
+    ],
+    "releaseHeight": 90,
+    "endHeight": 110
+  },
+  "scenarios": [
+    {
+      "id": "inactive",
+      "delegatedByValidatorOth": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "proposalsDuringActiveWindow": [
+        20,
+        20,
+        20,
+        20
+      ],
+      "proposerSharePct": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "proposalsAllBlocks": [
+        28,
+        28,
+        27,
+        27
+      ],
+      "delegatorClaimsOth": 0,
+      "validatorClaimsOth": 275,
+      "finalReserveOth": 49999725,
+      "principalReleasedOth": 0,
+      "signedActions": 12,
+      "supplyChecksIncludingGenesis": 111,
+      "epochs": [
+        {
+          "height": 0,
+          "epoch": 0,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "reserveOth": 50000000,
+          "distributedOth": 0,
+          "claimedOth": 0,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 10,
+          "epoch": 1,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            3,
+            3,
+            2,
+            2
+          ],
+          "reserveOth": 49999975,
+          "distributedOth": 25,
+          "claimedOth": 0,
+          "unclaimedOth": 25,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 20,
+          "epoch": 2,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "reserveOth": 49999950,
+          "distributedOth": 50,
+          "claimedOth": 0,
+          "unclaimedOth": 50,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 30,
+          "epoch": 3,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            8,
+            8,
+            7,
+            7
+          ],
+          "reserveOth": 49999925,
+          "distributedOth": 75,
+          "claimedOth": 0,
+          "unclaimedOth": 75,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 40,
+          "epoch": 4,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            10,
+            10,
+            10,
+            10
+          ],
+          "reserveOth": 49999900,
+          "distributedOth": 100,
+          "claimedOth": 100,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 50,
+          "epoch": 5,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            13,
+            13,
+            12,
+            12
+          ],
+          "reserveOth": 49999875,
+          "distributedOth": 125,
+          "claimedOth": 100,
+          "unclaimedOth": 25,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 60,
+          "epoch": 6,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            15,
+            15,
+            15,
+            15
+          ],
+          "reserveOth": 49999850,
+          "distributedOth": 150,
+          "claimedOth": 100,
+          "unclaimedOth": 50,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 70,
+          "epoch": 7,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            18,
+            18,
+            17,
+            17
+          ],
+          "reserveOth": 49999825,
+          "distributedOth": 175,
+          "claimedOth": 100,
+          "unclaimedOth": 75,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 80,
+          "epoch": 8,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            20,
+            20,
+            20,
+            20
+          ],
+          "reserveOth": 49999800,
+          "distributedOth": 200,
+          "claimedOth": 100,
+          "unclaimedOth": 100,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 90,
+          "epoch": 9,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            23,
+            23,
+            22,
+            22
+          ],
+          "reserveOth": 49999775,
+          "distributedOth": 225,
+          "claimedOth": 100,
+          "unclaimedOth": 125,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 100,
+          "epoch": 10,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            25,
+            25,
+            25,
+            25
+          ],
+          "reserveOth": 49999750,
+          "distributedOth": 250,
+          "claimedOth": 100,
+          "unclaimedOth": 150,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 100
+        },
+        {
+          "height": 110,
+          "epoch": 11,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            28,
+            28,
+            27,
+            27
+          ],
+          "reserveOth": 49999725,
+          "distributedOth": 275,
+          "claimedOth": 275,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 275
+        }
+      ]
+    },
+    {
+      "id": "spread",
+      "delegatedByValidatorOth": [
+        10000,
+        10000,
+        10000,
+        10000
+      ],
+      "proposalsDuringActiveWindow": [
+        20,
+        20,
+        20,
+        20
+      ],
+      "proposerSharePct": [
+        25,
+        25,
+        25,
+        25
+      ],
+      "proposalsAllBlocks": [
+        28,
+        28,
+        27,
+        27
+      ],
+      "delegatorClaimsOth": 100,
+      "validatorClaimsOth": 175,
+      "finalReserveOth": 49999725,
+      "principalReleasedOth": 40000,
+      "signedActions": 28,
+      "supplyChecksIncludingGenesis": 111,
+      "epochs": [
+        {
+          "height": 0,
+          "epoch": 0,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "reserveOth": 50000000,
+          "distributedOth": 0,
+          "claimedOth": 0,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 10,
+          "epoch": 1,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            3,
+            3,
+            2,
+            2
+          ],
+          "reserveOth": 49999975,
+          "distributedOth": 25,
+          "claimedOth": 0,
+          "unclaimedOth": 25,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 20,
+          "epoch": 2,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            5,
+            5,
+            5,
+            5
+          ],
+          "reserveOth": 49999950,
+          "distributedOth": 50,
+          "claimedOth": 0,
+          "unclaimedOth": 50,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 30,
+          "epoch": 3,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            8,
+            8,
+            7,
+            7
+          ],
+          "reserveOth": 49999925,
+          "distributedOth": 75,
+          "claimedOth": 0,
+          "unclaimedOth": 75,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 40,
+          "epoch": 4,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            10,
+            10,
+            10,
+            10
+          ],
+          "reserveOth": 49999900,
+          "distributedOth": 100,
+          "claimedOth": 100,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 50,
+          "epoch": 5,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            13,
+            13,
+            12,
+            12
+          ],
+          "reserveOth": 49999875,
+          "distributedOth": 125,
+          "claimedOth": 100,
+          "unclaimedOth": 25,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 60,
+          "epoch": 6,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            15,
+            15,
+            15,
+            15
+          ],
+          "reserveOth": 49999850,
+          "distributedOth": 150,
+          "claimedOth": 100,
+          "unclaimedOth": 50,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 70,
+          "epoch": 7,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            18,
+            18,
+            17,
+            17
+          ],
+          "reserveOth": 49999825,
+          "distributedOth": 175,
+          "claimedOth": 100,
+          "unclaimedOth": 75,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 80,
+          "epoch": 8,
+          "activeByValidatorOth": [
+            10000,
+            10000,
+            10000,
+            10000
+          ],
+          "cumulativeProposals": [
+            20,
+            20,
+            20,
+            20
+          ],
+          "reserveOth": 49999800,
+          "distributedOth": 200,
+          "claimedOth": 100,
+          "unclaimedOth": 100,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 90,
+          "epoch": 9,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            23,
+            23,
+            22,
+            22
+          ],
+          "reserveOth": 49999775,
+          "distributedOth": 225,
+          "claimedOth": 100,
+          "unclaimedOth": 125,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 100,
+          "epoch": 10,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            25,
+            25,
+            25,
+            25
+          ],
+          "reserveOth": 49999750,
+          "distributedOth": 250,
+          "claimedOth": 100,
+          "unclaimedOth": 150,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 110,
+          "epoch": 11,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            28,
+            28,
+            27,
+            27
+          ],
+          "reserveOth": 49999725,
+          "distributedOth": 275,
+          "claimedOth": 275,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 100,
+          "validatorClaimsOth": 175
+        }
+      ]
+    },
+    {
+      "id": "concentrated",
+      "delegatedByValidatorOth": [
+        40000,
+        0,
+        0,
+        0
+      ],
+      "proposalsDuringActiveWindow": [
+        50,
+        10,
+        10,
+        10
+      ],
+      "proposerSharePct": [
+        62.5,
+        12.5,
+        12.5,
+        12.5
+      ],
+      "proposalsAllBlocks": [
+        58,
+        18,
+        17,
+        17
+      ],
+      "delegatorClaimsOth": 100,
+      "validatorClaimsOth": 175,
+      "finalReserveOth": 49999725,
+      "principalReleasedOth": 40000,
+      "signedActions": 28,
+      "supplyChecksIncludingGenesis": 111,
+      "epochs": [
+        {
+          "height": 0,
+          "epoch": 0,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "reserveOth": 50000000,
+          "distributedOth": 0,
+          "claimedOth": 0,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 10,
+          "epoch": 1,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            3,
+            3,
+            2,
+            2
+          ],
+          "reserveOth": 49999975,
+          "distributedOth": 25,
+          "claimedOth": 0,
+          "unclaimedOth": 25,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 20,
+          "epoch": 2,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            9,
+            4,
+            4,
+            3
+          ],
+          "reserveOth": 49999950,
+          "distributedOth": 50,
+          "claimedOth": 0,
+          "unclaimedOth": 50,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 30,
+          "epoch": 3,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            15,
+            5,
+            5,
+            5
+          ],
+          "reserveOth": 49999925,
+          "distributedOth": 75,
+          "claimedOth": 0,
+          "unclaimedOth": 75,
+          "delegatorClaimsOth": 0,
+          "validatorClaimsOth": 0
+        },
+        {
+          "height": 40,
+          "epoch": 4,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            22,
+            6,
+            6,
+            6
+          ],
+          "reserveOth": 49999900,
+          "distributedOth": 100,
+          "claimedOth": 100,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 50,
+          "epoch": 5,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            28,
+            8,
+            7,
+            7
+          ],
+          "reserveOth": 49999875,
+          "distributedOth": 125,
+          "claimedOth": 100,
+          "unclaimedOth": 25,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 60,
+          "epoch": 6,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            34,
+            9,
+            9,
+            8
+          ],
+          "reserveOth": 49999850,
+          "distributedOth": 150,
+          "claimedOth": 100,
+          "unclaimedOth": 50,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 70,
+          "epoch": 7,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            40,
+            10,
+            10,
+            10
+          ],
+          "reserveOth": 49999825,
+          "distributedOth": 175,
+          "claimedOth": 100,
+          "unclaimedOth": 75,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 80,
+          "epoch": 8,
+          "activeByValidatorOth": [
+            40000,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            47,
+            11,
+            11,
+            11
+          ],
+          "reserveOth": 49999800,
+          "distributedOth": 200,
+          "claimedOth": 100,
+          "unclaimedOth": 100,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 90,
+          "epoch": 9,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            53,
+            13,
+            12,
+            12
+          ],
+          "reserveOth": 49999775,
+          "distributedOth": 225,
+          "claimedOth": 100,
+          "unclaimedOth": 125,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 100,
+          "epoch": 10,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            55,
+            15,
+            15,
+            15
+          ],
+          "reserveOth": 49999750,
+          "distributedOth": 250,
+          "claimedOth": 100,
+          "unclaimedOth": 150,
+          "delegatorClaimsOth": 37.5,
+          "validatorClaimsOth": 62.5
+        },
+        {
+          "height": 110,
+          "epoch": 11,
+          "activeByValidatorOth": [
+            0,
+            0,
+            0,
+            0
+          ],
+          "cumulativeProposals": [
+            58,
+            18,
+            17,
+            17
+          ],
+          "reserveOth": 49999725,
+          "distributedOth": 275,
+          "claimedOth": 275,
+          "unclaimedOth": 0,
+          "delegatorClaimsOth": 100,
+          "validatorClaimsOth": 175
+        }
+      ]
+    }
+  ],
+  "verified": {
+    "blocksSimulated": 330,
+    "supplyChecksIncludingGenesis": 333,
+    "fixedMembers": true,
+    "expectedProposerCounts": true,
+    "reserveAndClaimsReconciled": true,
+    "allDelegatedPrincipalReleased": true,
+    "supplyOth": 1000000000,
+    "issuedOth": 200000000,
+    "minedOth": 0
+  }
+}

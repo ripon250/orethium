@@ -1,0 +1,74 @@
+{
+  "version": "0.11.0",
+  "browser": "Chromium",
+  "suite": 4,
+  "validators": 4,
+  "physicalHosts": 1,
+  "widths": [
+    1440,
+    390,
+    320,
+    768,
+    1024
+  ],
+  "layouts": 65,
+  "publications": [
+    {
+      "kind": "text",
+      "bytes": 57,
+      "votes": 4,
+      "matched": true,
+      "downloadExact": true
+    },
+    {
+      "kind": "image",
+      "bytes": 49722,
+      "votes": 4,
+      "matched": true,
+      "downloadExact": true
+    },
+    {
+      "kind": "video",
+      "bytes": 23274,
+      "votes": 4,
+      "matched": true,
+      "downloadExact": true
+    }
+  ],
+  "proofs": [
+    {
+      "hasFile": false,
+      "verified": true,
+      "originBound": true,
+      "networkBound": true,
+      "changedStatementRejected": true,
+      "loginPurposeRejected": true,
+      "signatureBytes": 38974
+    },
+    {
+      "hasFile": true,
+      "verified": true,
+      "originBound": true,
+      "networkBound": true,
+      "changedStatementRejected": true,
+      "loginPurposeRejected": true,
+      "signatureBytes": 38974
+    }
+  ],
+  "proofsStayedLocal": true,
+  "proofVerifiedWhileLocked": true,
+  "changedAttachmentRejected": true,
+  "missingAttachmentRejected": true,
+  "reviewCanCancel": true,
+  "consentRequired": true,
+  "recipientChecks": true,
+  "compactFeed": true,
+  "accountFilter": true,
+  "corruptMediaWithheld": true,
+  "replay": {
+    "transactions": 4,
+    "votes": 16
+  },
+  "errors": []
+}
+

@@ -1,0 +1,155 @@
+{
+  "status": [
+    {
+      "key": "operations",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "key": "mining",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "key": "pool",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "key": "setup",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "key": "private",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "key": "deposits",
+      "width": 1440,
+      "overflow": 0
+    },
+    {
+      "key": "operations",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "key": "mining",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "key": "pool",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "key": "setup",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "key": "private",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "key": "deposits",
+      "width": 390,
+      "overflow": 0
+    },
+    {
+      "key": "operations",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "key": "mining",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "key": "pool",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "key": "setup",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "key": "private",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "key": "deposits",
+      "width": 320,
+      "overflow": 0
+    },
+    {
+      "key": "operations",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "key": "mining",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "key": "pool",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "key": "setup",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "key": "private",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "key": "deposits",
+      "width": 768,
+      "overflow": 0
+    },
+    {
+      "key": "operations",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "key": "mining",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "key": "pool",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "key": "setup",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "key": "private",
+      "width": 1024,
+      "overflow": 0
+    },
+    {
+      "key": "deposits",
+      "width": 1024,
+      "overflow": 0
+    }
+  ],
+  "errors": []
+}

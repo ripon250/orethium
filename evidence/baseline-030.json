@@ -1,0 +1,73 @@
+{
+  "capturedAt": "2026-12-28T05:28:21.150Z",
+  "environment": {
+    "platform": "win32 10.0.26300",
+    "node": "v24.21.0",
+    "cpu": "AMD Ryzen 5 7500X3D 6-Core Processor           ",
+    "logicalCores": 12,
+    "memoryGiB": 15.104
+  },
+  "workload": {
+    "mode": "Single host, direct TLS validator mesh, one batch in flight, serial ML-DSA-65 signing, 4-wallet ring transfers",
+    "validators": 4,
+    "quorum": 3,
+    "signers": 4,
+    "batches": 24,
+    "paymentsPerBatch": 32,
+    "excludedWarmupTransfers": 36,
+    "excludes": "Process startup, key generation, TLS setup, warm-up, HTTP, UI, wide-area transport, post-run assertions"
+  },
+  "mesh": {
+    "links": 6,
+    "protocol": "TLSv1.3",
+    "group": "X25519MLKEM768",
+    "cipher": "TLS_CHACHA20_POLY1305_SHA256",
+    "measuredBlocksByProposer": [
+      6,
+      6,
+      6,
+      6
+    ],
+    "epochLength": 10,
+    "epochsCompleted": 2
+  },
+  "measurements": {
+    "finalizedDistinctPayments": 768,
+    "elapsedMs": 2594.981,
+    "endToEndTps": 295.956,
+    "commitOnlyTps": 439.35,
+    "batchLatencyMs": {
+      "signing": {
+        "total": 846.886,
+        "mean": 35.287,
+        "median": 34.377,
+        "p95": 42.22,
+        "max": 45.335
+      },
+      "quorumCommit": {
+        "total": 1748.038,
+        "mean": 72.835,
+        "median": 71.907,
+        "p95": 78.69,
+        "max": 79.66
+      },
+      "signingThroughCommit": {
+        "total": 2594.924,
+        "mean": 108.122,
+        "median": 108.538,
+        "p95": 114.878,
+        "max": 117.154
+      }
+    }
+  },
+  "verified": {
+    "allFourValidatorsAtTip": true,
+    "fourValidVotesPerMeasuredBlock": true,
+    "networkBinding": true,
+    "requestsForwardedByPeers": true,
+    "directCommitDelivery": true,
+    "supplyOth": 1000000000,
+    "allBalancesAndNoncesMatch": true,
+    "allMeasuredTransactionIdsUnique": true
+  }
+}

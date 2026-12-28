@@ -1,0 +1,26 @@
+{
+  "version": "0.10.0",
+  "isolated": true,
+  "hybridWallets": 2,
+  "validators": 4,
+  "transactions": 12,
+  "registeredName": true,
+  "paidByName": true,
+  "fileMatched": true,
+  "revoked": true,
+  "requestPaid": true,
+  "notesDecrypted": true,
+  "noKeyOrTextInRequests": true,
+  "stakeSnapshot": true,
+  "signedVote": true,
+  "replay": true,
+  "widths": [
+    1440,
+    1024,
+    768,
+    390,
+    320
+  ],
+  "layouts": 30,
+  "errorLog": []
+}

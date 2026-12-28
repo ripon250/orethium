@@ -1,0 +1,21 @@
+PASS • DER, ML, SLH, hybrid 128s and hybrid 192f verified. Prefix, component and length changes rejected.
+PASS • Rust-created transfer admitted by the Node mesh and independently verified
+PASS • Rust verified the signed split policy, initial pool and rate-capped buy
+GENESIS   800ba720cf38852b5f5531e51ef03bec1bdc80ce9bc7494825e2e08018a6569c
+TRUST     PINNED GENESIS
+TIP       3759424abf4dce33d60a364fda6d5285142aad35256b1db5068033b097800b79
+HEIGHT    5
+TX SIGS   10
+VOTES     16
+COMMITMENTS AND SIGNATURES VERIFIED • LEDGER EXECUTION EXCLUDED
+PASS • case-sensitive addresses, exact balances, signed mixed block, three-validator quorum, incorrect genesis pin rejected
+PASS • Rust generated a fresh 0x04 address and signed 1.000004 OTH offline with ML-DSA-65 and SLH-DSA-SHA2-192f
+PASS • Node verified 2,001 key bytes and 38,974 signature bytes, rejected changes to either component and finalized with 4 votes
+PASS • Rust verified the 192f committee, 128s to 192f controller upgrade and one signed transaction with 2,048 recipients
+GENESIS   fd84d4552bc217f4015a17ff223ee2e159fdd988688b1ef78fdc31df5629719b
+TRUST     PINNED GENESIS
+TIP       bebaac66fb149109f301544a4eabeebd929d43883d95b35ac37448e341b27e15
+HEIGHT    6
+TX SIGS   6
+VOTES     24
+COMMITMENTS AND SIGNATURES VERIFIED • LEDGER EXECUTION EXCLUDED

@@ -1,0 +1,30 @@
+{
+  "capturedAt": "2026-12-28T06:09:08.193Z",
+  "node": "v24.21.0",
+  "scope": "One host, four optional CLI operators, one validator child each, loopback TLS, temporary data",
+  "operatorProcesses": 4,
+  "distinctInitialProcessesIncludingWorkers": 8,
+  "linksAtBoot": 6,
+  "stoppedNextLeader": 2,
+  "abruptOperatorLoss": true,
+  "interruptedChildExited": true,
+  "fallbackLeader": 3,
+  "remainingOperators": 3,
+  "missedBlocksPulled": 1,
+  "identityRetained": true,
+  "finalizedVoteCounts": [
+    4,
+    3,
+    4
+  ],
+  "verifiedPayments": 2,
+  "balancesOTH": [
+    43,
+    7
+  ],
+  "verifiedHeight": 3,
+  "matchingTips": 4,
+  "tip": "1ee923dbad45ffb2e70b8b5ebc2ec76c6ebf077874c491f050c9cdff65662241",
+  "supplyOTH": 1000000000,
+  "certificateAndLedgerReplay": true
+}

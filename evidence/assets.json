@@ -1,0 +1,48 @@
+{
+  "capturedAt": "2026-12-28T08:52:51.867Z",
+  "verified": true,
+  "scope": "Disposable loopback node and desktop Chrome. Mobile widths are emulated.",
+  "validatorSuite": 4,
+  "walletSuite": 4,
+  "checks": [
+    "Owner review, self-approval refusal and revision-checked replacement",
+    "Separate approved wallet, cap refusal and delegated transfer to third address",
+    "Revocation clears the outgoing cap and removes the spending control",
+    "Liquid-only burn with exact symbol confirmation and current token supply",
+    "Owner-only timed release, exact closing balances and removal of spent lock",
+    "Suite 04 wallet transactions, four local validators, pinned replay and restart"
+  ],
+  "widths": [
+    320,
+    390,
+    600,
+    768,
+    801,
+    1024,
+    1081,
+    1280,
+    1440
+  ],
+  "layouts": 36,
+  "errors": [],
+  "replay": {
+    "verified": true,
+    "network": "560020341eb0373c8091fd1c07fc2044aebf4b09a950ce8a5f3ac31d05b65ddf",
+    "genesis": "83bf5a8977fa1690640692fd7d2f4207fade8f10916efc69aeb49c27de603c68",
+    "height": 8,
+    "transactions": 8,
+    "votes": 32,
+    "tip": "2a8443bc82df6ed54f3021e8b748a65d34ae562f0f84f1162f38106a9270e66e",
+    "supplyOTH": 1000000000
+  },
+  "token": {
+    "symbol": "LUME",
+    "initial": 1000000000,
+    "burned": 25125000,
+    "supply": 974875000,
+    "owner": 953375000,
+    "recipient": 21500000,
+    "unitsPerToken": 1000000
+  },
+  "nativeIssuanceUnchanged": true
+}

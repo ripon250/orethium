@@ -1,0 +1,588 @@
+// Each process owns a ledger and signing key. Proposal bodies, votes and
+// catch-up records travel directly between these processes over authenticated
+// TLS. The supervisor exposes no vote, lock, import or commit IPC operation.
+import { generateKeyPairSync, createPrivateKey, createPublicKey } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { protect, unprotect } from '../services/vault.mjs';
+import { generateBundle, envelopeSigner, HYBRID, FAST, isHybrid } from '../ledger/envelope.mjs';
+import { validatorSignature } from './protocol.mjs';
+import { keyVersion, addressFromPublicKey, signingBytes, makeTx } from '../ledger/signatures.mjs';
+import { Journal } from './journal.mjs';
+import { historyOptions } from './history.mjs';
+import { packCandidate } from './candidate11.mjs';
+import {
+  buildChecked,
+  check,
+  committee,
+  execute,
+  committeeIds,
+  quorumFor,
+  verifyBlockBody,
+  verifyCertificate,
+  voteBytes,
+} from './protocol.mjs';
+import { listenMesh } from '../transport/mesh.mjs';
+import { applyBlock, applyBlockAsync } from '../ledger/index.mjs';
+import { leaderOrder, participationAction, EPOCH_LENGTH } from '../ledger/economy.mjs';
+
+let id, privateKey, publicKey, db, blocks, state, keys, transport, executor, staged;
+let threshold, checkpointHeight=0, replayedBlocks=0, settings=historyOptions(), allowCheckpoint=false;
+let shuttingDown = false,
+  proposing = false,
+  voting = false;
+let draft;
+const traffic = {
+  drafts: 0,
+  compactDrafts: 0,
+  compactBytes: 0,
+  certificates: 0,
+  forwarded: 0,
+  proposals: 0,
+  votes: 0,
+  commits: 0,
+  pulled: 0,
+  parallel: 0,
+};
+const tip = () => blocks.at(-1);
+const SKEW_MS = 30_000;
+function elect() {
+  const eligible = new Set([id, ...transport.links()]);
+  if (eligible.size < threshold) return null;
+  return leaderOrder(state).find((peer) => eligible.has(peer)) ?? null;
+}
+const head = () => ({
+  height: tip().height, hash: tip().hash, pending: db.pendingInfo()?.hash ?? null,
+  retainedFrom: checkpointHeight || 1
+});
+const status = () => ({
+  ...head(),
+  links: transport.links(),
+  port: transport.port,
+  nextLeader: elect(),
+  lastLeader: tip().votes[0]?.id ?? null,
+  storage: {cachedBlocks:blocks.length-1,checkpointHeight,retainedFrom:checkpointHeight||1,replayedBlocks},
+  traffic,
+});
+function notify() {
+  if (transport && !shuttingDown && process.connected) process.send({ event: status() }, onSend);
+}
+function identify({ dir, index, enroll, box, hybridValidators,validatorCount=4,prunable=false }) {
+  check(!id && committeeIds(validatorCount).includes(index), 'Invalid validator index');
+  id = index;
+  const role = 'validator-' + id,
+    path = join(dir, role + (box ? '.oth' : '.pk8'));
+  const wrappingKey = box ? Buffer.from(box, 'base64') : null;
+  try {
+    if (hybridValidators) {
+      const suite = hybridValidators===true ? HYBRID : hybridValidators;
+      check(isHybrid(suite), 'Unknown validator suite');
+      check(wrappingKey, 'Hybrid validators require encrypted key storage');
+      if (enroll && !existsSync(path)) {
+        const raw = Buffer.from(JSON.stringify(generateBundle(suite)));
+        try {
+          writeFileSync(path, protect(wrappingKey, role, raw), { flag: 'wx', mode: 0o600 });
+        } finally {
+          raw.fill(0);
+        }
+      }
+      const raw = unprotect(wrappingKey, role, readFileSync(path, 'utf8'));
+      try {
+        const bundle = JSON.parse(raw.toString());
+        check(bundle.algorithm === suite, 'Expected hybrid validator identity');
+        publicKey = bundle.publicKey;
+        privateKey = envelopeSigner(suite, publicKey, bundle.privateKey);
+      } finally {
+        raw.fill(0);
+      }
+    } else {
+      if (enroll && !existsSync(path)) {
+        const pair = generateKeyPairSync('ml-dsa-65');
+        const raw = pair.privateKey.export({ type: 'pkcs8', format: 'der' });
+        try {
+          writeFileSync(path, box ? protect(wrappingKey, role, raw) : raw, { flag: 'wx', mode: 0o600 });
+        } finally {
+          raw.fill(0);
+        }
+      }
+      const raw = box ? unprotect(wrappingKey, role, readFileSync(path, 'utf8')) : readFileSync(path);
+      try {
+        privateKey = createPrivateKey({ key: raw, type: 'pkcs8', format: 'der' });
+      } finally {
+        raw.fill(0);
+      }
+      check(privateKey.asymmetricKeyType === 'ml-dsa-65', 'Invalid validator key');
+      publicKey = createPublicKey(privateKey).export({ type: 'spki', format: 'der' }).toString('base64');
+    }
+  } finally {
+    wrappingKey?.fill(0);
+  }
+  const file = join(dir, 'validator-' + id + '.sqlite');
+  check(enroll || existsSync(file), 'Enrolled validator journal is missing');
+  db = new Journal(file,{compact:true,prunable});
+  return publicKey;
+}
+async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undefined, prunable=false }, privatePlan) {
+  check(!transport && publicKeys[id - 1] === publicKey, 'Validator enrollment mismatch');
+  threshold=quorumFor(publicKeys.length);
+  settings=historyOptions(history);
+  allowCheckpoint=prunable;
+  const replay=db.replay(genesis,publicKeys,applyBlock,{hotBlocks:settings.hotBlocks,allowCheckpoint});
+  ({blocks,state,keys}=replay);
+  checkpointHeight=replay.checkpointHeight??0;
+  replayedBlocks=replay.replayedBlocks??tip().height;
+  check(blocks.length<=settings.hotBlocks+1,'Journal exceeded the hot block limit');
+  transport = await listenMesh({
+    id,
+    privateKey,
+    keys,
+    port,
+    qkd,
+    privatePlan,
+    genesisHash: blocks[0].hash,
+    secrets,
+    onRequest: handlePeer,
+    onChange: notify,
+  });
+  return status();
+}
+
+// A lone voter may have locked an uncommitted proposal, gone offline and
+// missed a different certificate from the remaining identities. That
+// voter can adopt the certified history but never signs a second proposal.
+function persist(block) {
+  const previous = db.pendingInfo();
+  if (!previous || previous.hash === block.hash) return db.commit(block);
+  db.supersede(block,id,keys);
+}
+function commit(block, proof) {
+  verifyCertificate(keys, proof ? { hash: block.hash, votes: proof } : block);
+  if (proof) block.votes = proof;
+
+  const next =
+    staged && staged.body === block && staged.parent === tip().hash
+      ? staged.next
+      : execute(tip(), state, block, applyBlock);
+  persist(block);
+  state = next;
+  blocks.push(block);
+  if (blocks.length>settings.hotBlocks+1) blocks.splice(1,1);
+  staged = null;
+  draft = null;
+  notify();
+  return head();
+}
+async function heads() {
+  const peers = transport.links();
+  return Promise.all(
+    peers.map(async (peer) => ({
+      peer,
+      ...(await transport.request(peer, 'head')),
+    })),
+  );
+}
+async function pull() {
+  check(!voting && !proposing, 'Peer is busy');
+  const remote = await heads();
+  const highest = remote.sort((a, b) => b.height - a.height ||
+    (a.retainedFrom??1)-(b.retainedFrom??1) || a.peer - b.peer)[0];
+  if (highest && highest.height > tip().height) {
+    while (tip().height < highest.height) {
+      const height=tip().height+1;
+      const source=remote.find(p=>p.height>=height && (p.retainedFrom??1)<=height);
+      // A minority partition might have no archive. Wait for its return
+      // rather than importing another validator's state or skipping blocks.
+      if (!source) {
+        check(remote.length+1<threshold,'Missing archive peer for catch-up');
+        return status();
+      }
+      const block = await transport.request(source.peer, 'read', height);
+      commit(block);
+      traffic.pulled++;
+    }
+  }
+  for (const entry of remote) {
+    const expected=entry.height>0 && entry.height<checkpointHeight
+      ? db.prunedHash(entry.height) : readBlock(entry.height).hash;
+    check(expected===entry.hash, 'Conflicting authenticated peer history');
+  }
+  return status();
+}
+// All peers compute the block independently before taking a durable vote
+// lock. The proposer must confirm the same commitment to obtain a vote.
+async function preparePeer(peer, request) {
+  check(peer === elect() && !proposing && !voting, 'Unexpected or concurrent proposal');
+  const { txs, timestamp, prevHash } = request;
+  check(
+    Array.isArray(txs) &&
+      (txs.length >= 8 || (keys[0].tag===FAST && txs.length>0)) &&
+      prevHash === tip().hash &&
+      Number.isSafeInteger(timestamp) &&
+      Math.abs(timestamp - Date.now()) <= SKEW_MS &&
+      !db.pendingInfo(),
+    'Cannot prepare this candidate',
+  );
+  voting = true;
+  draft = null;
+  try {
+    let transition = applyBlockAsync;
+    if (txs.length>=8 && keys[0].tag!==FAST && txs.every((t) => t?.action?.type === 'transfer')) {
+      if (!executor) {
+        const { openTransferExecutor } = await import('../ledger/parallel.mjs');
+        executor = openTransferExecutor({ workers: 2 });
+      }
+      transition = async (...args) => {
+        const run = await executor.run(...args);
+        if (run.mode === 'parallel') traffic.parallel++;
+        return run.state;
+      };
+    }
+    const result = await buildChecked(tip(), state, txs, timestamp, transition);
+    check(tip().hash === prevHash && peer === elect(), 'Peer tip changed during preparation');
+    draft = { ...result, peer };
+    traffic.drafts++;
+    return result.block.hash;
+  } finally {
+    voting = false;
+  }
+}
+async function prepareBatch(txs, timestamp) {
+  const prevHash = tip().hash,
+    peers = transport.links();
+  const proposal = { txs, timestamp, prevHash };
+  // Encode the large list once per proposal, ahead of the per-peer TLS
+  // records. The transport retains JSON for peers without OCP1.
+  const packed = keys[0].tag===FAST && txs.length>=2 ? packCandidate(proposal) : null;
+  const results = await Promise.allSettled([
+    buildChecked(tip(), state, txs, timestamp, applyBlockAsync),
+    ...peers.map((peer) => transport.request(peer, 'prepare', proposal, packed)),
+  ]);
+  const local = results.shift();
+  if (local.status === 'rejected') throw local.reason;
+  const prepared = new Set();
+  for (const [i, r] of results.entries()) {
+    if (r.status === 'rejected') {
+      if (r.reason?.code === 'DISCONNECTED') continue;
+      throw r.reason;
+    }
+    check(r.value === local.value.block.hash, 'Validator candidate commitment mismatch');
+    prepared.add(peers[i]);
+  }
+  check(prepared.size + 1 >= threshold && tip().hash === prevHash, 'Validator tip or quorum changed');
+  return certify(local.value.block, local.value.state, prepared);
+}
+async function vote(proposer, body, verified) {
+  check(proposer === elect(), 'Unexpected proposer for this validator set');
+  const now = Date.now();
+  check(
+    !voting &&
+      !('votes' in body) &&
+      Number.isSafeInteger(body.timestamp) &&
+      body.timestamp <= now + SKEW_MS,
+    'Invalid or concurrent live proposal',
+  );
+  voting = true;
+  try {
+    // An old candidate may anchor an earlier issuance date. A lone proposal
+    // cannot backdate the chain, even on a long-idle installation. Allow
+    // recovery of an interrupted vote only with more locks than faulty seats.
+    // Replaying an existing quorum certificate never consults the clock.
+    if (body.timestamp < now - SKEW_MS) {
+      const peers = await heads();
+      const evidence = [head(), ...peers].filter(
+        (entry) =>
+          entry.hash === body.prevHash &&
+          entry.height === body.height - 1 &&
+          entry.pending === body.hash,
+      );
+      const needed=threshold-Math.floor(keys.length/3);
+      check(evidence.length >= needed, 'Stale proposal requires '+needed+' matching validator locks');
+    }
+    let next = verified;
+    if (
+      !next &&
+      Array.isArray(body.txs) &&
+      body.txs.length >= 8 &&
+      body.txs.every((tx) => tx?.action?.type === 'transfer')
+    ) {
+      if (!executor) {
+        const { openTransferExecutor } = await import('../ledger/parallel.mjs');
+        executor = openTransferExecutor({ workers: 2 });
+      }
+      const run = await executor.run(state, body.txs, tip().height + 1, body.timestamp);
+      if (run.mode === 'parallel') traffic.parallel++;
+      next = execute(tip(), state, body, () => run.state);
+    }
+    next ??= execute(tip(), state, body, applyBlock);
+    check(
+      body.prevHash === tip().hash && body.height === tip().height + 1,
+      'Proposal expired before vote',
+    );
+    db.reserve(body);
+    staged = { next, body, parent: tip().hash };
+    traffic.votes++;
+    // The durable lock above is synchronous. Dispatch both provider calls now so
+    // the leader can request the remote votes while its own signature is running.
+    const bytes=voteBytes(id,body.hash);
+    const signature=privateKey.signAsync ? await privateKey.signAsync(bytes) : validatorSignature(privateKey,bytes);
+    return {id,signature};
+  } finally {
+    voting = false;
+  }
+}
+async function certify(body, next, prepared) {
+  check(id === elect(), 'Validator no longer leads the active committee');
+  const roster = transport.links();
+  const localVote = vote(id, body, next);
+  traffic.proposals++;
+  const [local, ...remote] = await Promise.allSettled([
+    localVote,
+    ...roster.map(async (peer) => {
+      const result = prepared?.has(peer)
+        ? await transport.request(peer, 'seal', body.hash)
+        : await transport.request(peer, 'vote', body);
+      check(result?.id === peer, 'Vote sent by an unexpected peer');
+      return result;
+    }),
+  ]);
+  if (local.status === 'rejected') throw local.reason;
+  const votes = [local.value];
+  for (const result of remote) {
+    if (result.status === 'fulfilled') votes.push(result.value);
+    else if (result.reason?.code !== 'DISCONNECTED') throw result.reason;
+  }
+  check(votes.length >= threshold, 'Quorum lost. Pending proposal is locked.');
+  // The body stays private to this process until the certificate is attached.
+  const block = Object.assign(body, { votes });
+  const checkpoint = commit(block);
+  const proof = { height: block.height, hash: block.hash, votes };
+  await Promise.allSettled(
+    transport
+      .links()
+      .map((peer) =>
+        votes.some((v) => v.id === peer)
+          ? transport.request(peer, 'certificate', proof)
+          : transport.request(peer, 'commit', block),
+      ),
+  );
+  return checkpoint;
+}
+async function lead(txs) {
+  check(!proposing && elect() === id, 'Peer is not the available proposer');
+  proposing = true;
+  try {
+    const peers = await heads();
+    check(peers.length + 1 >= threshold, 'No peer quorum');
+    check(
+      peers.every((p) => p.hash === tip().hash && p.height === tip().height),
+      'Validator tips require synchronization',
+    );
+    const local = db.pending();
+    const locked = peers.filter((p) => p.pending);
+    if (local || locked.length) {
+      const existing = local ?? (await transport.request(locked[0].peer, 'locked'));
+      check(
+        existing && locked.every((p) => p.pending === existing.hash),
+        'Conflicting pending locks require operator review',
+      );
+      await certify(existing, execute(tip(), state, existing, applyBlock));
+      if (txs !== null)
+        throw Error('Recovered pending proposal. Check transaction history before retrying.');
+      return head();
+    }
+    if (txs === null) return head();
+    const timestamp = Math.max(Date.now(), tip().timestamp + 1);
+    if (txs.length >= 8 || (keys[0].tag===FAST && txs.length>0)) {
+      if (process.connected) process.send({ preparing: { parent: tip().hash, timestamp } }, onSend);
+      return await prepareBatch(txs, timestamp);
+    }
+    const proposal = await buildChecked(tip(), state, txs, timestamp, applyBlockAsync);
+    return await certify(proposal.block, proposal.state);
+  } finally {
+    proposing = false;
+  }
+}
+async function route(txs) {
+  const proposer = elect();
+  check(proposer, 'No quorum. At least '+threshold+' linked validators must be online.');
+  if (proposer === id) return lead(txs);
+  traffic.forwarded++;
+  return transport.request(proposer, 'submit', txs);
+}
+async function handlePeer(peer, op, data, compactBytes) {
+  switch (op) {
+    case 'head':
+      return head();
+    case 'read':
+      return readBlock(data);
+    case 'locked':
+      return db.pending();
+    case 'submit':
+      return lead(data);
+    case 'prepare':
+      if (compactBytes) {
+        traffic.compactDrafts++;
+        traffic.compactBytes+=compactBytes;
+      }
+      return preparePeer(peer, data);
+    case 'seal': {
+      const cached = draft;
+      check(
+        cached &&
+          cached.peer === peer &&
+          cached.block.hash === data &&
+          cached.block.prevHash === tip().hash,
+        'Peer did not verify the requested commitment',
+      );
+      draft = null;
+      return vote(peer, cached.block, cached.state);
+    }
+    case 'vote':
+      return vote(peer, data);
+    case 'certificate': {
+      check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
+      check(
+        staged &&
+          staged.parent === tip().hash &&
+          staged.body.hash === data.hash &&
+          staged.body.height === data.height,
+        'Certificate has no matching locally verified proposal',
+      );
+      const result = commit(staged.body, data.votes);
+      traffic.certificates++;
+      traffic.commits++;
+      return result;
+    }
+    case 'commit': {
+      check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
+      const result = commit(data);
+      traffic.commits++;
+      return result;
+    }
+    default:
+      throw Error('Unknown peer request');
+  }
+}
+function readBlock(height) {
+  check(Number.isSafeInteger(height) && height>=0 && height<=tip().height &&
+    (height===0 || height>=checkpointHeight), 'Unknown committed block');
+  if (!height) return blocks[0];
+  const cached=blocks[blocks.length-1-(tip().height-height)];
+  if (cached?.height===height) return cached;
+  const block=db.block(height);
+  check(block,'Missing committed block');
+  verifyBlockBody(block);
+  const previous=state.pastCommittees?.find(record=>record.lastHeight>=height);
+  verifyCertificate(previous?committee(previous.keys):keys,block);
+  return block;
+}
+async function handleSupervisor(op, data) {
+  if (op === 'identify') return identify(data);
+  if (op === 'init') return init(data);
+  check(transport && !shuttingDown, 'Validator not started');
+  switch (op) {
+    case 'allow':
+      transport.allow(data);
+      return status();
+    case 'dial':
+      await Promise.all(data.map(({ peer, port }) => transport.dial(peer, port)));
+      return status();
+    case 'status':
+      return status();
+    case 'sync':
+      return pull();
+    case 'checkpoint':
+      check(allowCheckpoint && settings.pruneEvery>0 && !voting && !proposing &&
+        data.height===tip().height && data.hash===tip().hash &&
+        data.height-checkpointHeight>=settings.pruneEvery,'Invalid checkpoint target');
+      db.prune(data,state,keys);
+      checkpointHeight=data.height;
+      blocks=[blocks[0],tip()];
+      return status();
+    case 'block':
+      return readBlock(data);
+    case 'proof': {
+      const { hash, votes } = readBlock(data);
+      return { hash, votes };
+    }
+    case 'submit':
+      check(Array.isArray(data), 'Expected transaction list');
+      return route(data);
+    case 'resume':
+      return route(null);
+    default:
+      throw Error('Unknown supervisor operation');
+  }
+}
+async function shutdown() {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  await transport?.close();
+  db?.close();
+  await executor?.close();
+  process.exit(0);
+}
+function onSend(error) {
+  if (error) shutdown();
+}
+export async function openStandalone({
+  id: serverId,
+  journal,
+  privateKey: signer,
+  publicKey: enrolledKey,
+  validatorSuite,
+  dir,
+  genesis,
+  publicKeys,
+  secrets,
+  port,
+  qkd,
+  privatePlan,
+}) {
+  check(
+    !id && committeeIds(publicKeys.length).includes(serverId) && validatorSuite===FAST && typeof signer?.sign==='function' &&
+    keyVersion(enrolledKey)===FAST && publicKeys[serverId-1]===enrolledKey,
+    'Invalid server or validator key',
+  );
+  id = serverId;
+  privateKey = signer;
+  publicKey = enrolledKey;
+  db = journal ?? new Journal(join(dir, 'validator-' + id + '.sqlite'),{compact:true});
+  const history=historyOptions({hotBlocks:Number(process.env.OTH_HOT_BLOCKS??8)});
+  await init({ genesis, publicKeys, secrets, port, qkd, history }, privatePlan);
+  // Only the local operator can opt in. Neither IPC nor a remote peer can
+  // select an action, recipient or message for the signing handle.
+  const from = addressFromPublicKey(publicKey);
+  function participation() {
+    const {epoch, participation:p} = state.economy;
+    return {epoch, start:p?.start ?? null, members:p?.members.slice() ?? []};
+  }
+  async function participate() {
+    if (shuttingDown || proposing || voting || db.pendingInfo() ||
+        (state.height + 1) % EPOCH_LENGTH === 0 || state.economy.participation?.members.includes(id)) return;
+    const account = state.accounts[from];
+    check(!account?.pendingBatch && (account?.controller ?? from) === from &&
+      !(account?.shield?.incident?.endsAt > state.timestamp), 'Validator account unavailable');
+    const action = participationAction(state, id);
+    const nonce = (account?.nonce ?? 0) + 1;
+    const bytes = signingBytes(from, nonce, action, publicKey);
+    const signature = privateKey.signAsync ? await privateKey.signAsync(bytes) : privateKey.sign(bytes);
+    if (!shuttingDown) await route([makeTx(from, nonce, action, publicKey, signature)]);
+  }
+  return { call: handleSupervisor, close: shutdown, participate, participation };
+}
+if (process.send) {
+  let control = Promise.resolve();
+  process.on('message', ({ seq, op, data }) => {
+    control = control.then(async () => {
+      try {
+        const result = await handleSupervisor(op, data);
+        if (process.connected) process.send({ seq, result }, onSend);
+      } catch (e) {
+        if (process.connected)
+          process.send({ seq, error: e.message || 'Validator operation failed' }, onSend);
+      }
+    });
+  });
+  process.on('disconnect', shutdown);
+}

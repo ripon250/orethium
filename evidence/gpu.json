@@ -1,0 +1,80 @@
+{
+  "capturedAt": "2026-12-28T06:01:14.684Z",
+  "node": "v24.21.0",
+  "chrome": "159.0.8154.113",
+  "scope": "Headless Chrome on loopback, synthetic SHA-256 input only. No wallet, transaction or reward claim.",
+  "adapter": {
+    "name": "nvidia ampere",
+    "software": false,
+    "selection": "Default WebGPU adapter, no GPU launch overrides"
+  },
+  "algorithm": "SHA-256(challenge[32] || uint32BE(nonce))",
+  "leadingZeroBits": 18,
+  "maxCandidatesPerDispatch": 65536,
+  "knownVector": {
+    "challenge": "0d89376b187616c5061ed35304c19f64b23148f7020ff216c0f10d41cfc7b9ad",
+    "nonce": 54136,
+    "digest": "00001b07d716c24636166feaca08da4a05c117e4e5eed479b367ed173b9a43a1"
+  },
+  "cases": [
+    {
+      "hex": "0d89376b187616c5061ed35304c19f64b23148f7020ff216c0f10d41cfc7b9ad",
+      "start": 0,
+      "count": 65536,
+      "expected": 54136,
+      "actual": 54136
+    },
+    {
+      "hex": "0d89376b187616c5061ed35304c19f64b23148f7020ff216c0f10d41cfc7b9ad",
+      "start": 54136,
+      "count": 1,
+      "expected": 54136,
+      "actual": 54136
+    },
+    {
+      "hex": "0d89376b187616c5061ed35304c19f64b23148f7020ff216c0f10d41cfc7b9ad",
+      "start": 54072,
+      "count": 64,
+      "expected": null,
+      "actual": null
+    },
+    {
+      "hex": "0d89376b187616c5061ed35304c19f64b23148f7020ff216c0f10d41cfc7b9ad",
+      "start": 54072,
+      "count": 65,
+      "expected": 54136,
+      "actual": 54136
+    },
+    {
+      "hex": "0000000000000000000000000000000000000000000000000000000000000000",
+      "start": 4294967295,
+      "count": 2,
+      "expected": null,
+      "actual": null
+    },
+    {
+      "hex": "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff",
+      "start": 2147483648,
+      "count": 63,
+      "expected": null,
+      "actual": null
+    },
+    {
+      "hex": "0d89376b187616c5061ed35304c19f64b23148f7020ff216c0f10d41cfc7b9ad",
+      "start": 54136,
+      "count": 0,
+      "expected": null,
+      "actual": null
+    }
+  ],
+  "verified": {
+    "shaderExecuted": true,
+    "nodeCryptoAgreement": true,
+    "browserDigestAgreement": true,
+    "invalidInputsRejected": 8,
+    "overlapRejected": true,
+    "closeSuppressesResult": true,
+    "closedRejected": true
+  },
+  "limits": "Functional checks only. Browser adapter labels may be incomplete. No sustained performance, power or profitability measurement."
+}

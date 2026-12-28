@@ -1,0 +1,43 @@
+{
+  "url": "https://api.mainnet-beta.solana.com",
+  "method": "getRecentPerformanceSamples",
+  "nonVoteTPS": 2051.76,
+  "seconds": 300,
+  "samples": [
+    {
+      "numNonVoteTransactions": 123834,
+      "numSlots": 278,
+      "numTransactions": 123834,
+      "samplePeriodSecs": 60,
+      "slot": 486907608
+    },
+    {
+      "numNonVoteTransactions": 114747,
+      "numSlots": 279,
+      "numTransactions": 114747,
+      "samplePeriodSecs": 60,
+      "slot": 486907330
+    },
+    {
+      "numNonVoteTransactions": 114876,
+      "numSlots": 276,
+      "numTransactions": 114876,
+      "samplePeriodSecs": 60,
+      "slot": 486907051
+    },
+    {
+      "numNonVoteTransactions": 130894,
+      "numSlots": 278,
+      "numTransactions": 130894,
+      "samplePeriodSecs": 60,
+      "slot": 486906775
+    },
+    {
+      "numNonVoteTransactions": 131177,
+      "numSlots": 278,
+      "numTransactions": 131178,
+      "samplePeriodSecs": 60,
+      "slot": 486906497
+    }
+  ]
+}

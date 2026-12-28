@@ -1,0 +1,73 @@
+{
+  "capturedAt": "2026-12-28T22:16:58.607Z",
+  "scope": "Offline headless Chrome, 360 x 740 browser viewport, generated test request and QR image",
+  "format": "OTH-WORK-1",
+  "sha256": "1f16e89ce91f9fbbf59cfa96a79e18613f445091827233df6089de1572cef845",
+  "imports": {
+    "text": true,
+    "jsonFile": true,
+    "qrImage": true,
+    "invalidRejected": true
+  },
+  "embeddedLogoChecked": true,
+  "requiresStart": true,
+  "manualStop": true,
+  "pageHideStop": true,
+  "resetInvalidatesProof": true,
+  "outboundHttpRequests": 0,
+  "targetBits": 18,
+  "fixtureSolution": 173415,
+  "ledgerVerifier": true,
+  "android": "No Android execution in this test. Browser checks cannot verify Android lifecycle or file selection.",
+  "pool": {
+    "worker": "handset",
+    "start": 131072,
+    "shares": [
+      135158,
+      137208,
+      140430,
+      142740,
+      153225,
+      173415
+    ],
+    "solution": 173415,
+    "variable": [
+      137208,
+      173415
+    ]
+  },
+  "simulatedThermalPause": true,
+  "thermalRecoveryRequiresStart": true,
+  "widths": [
+    320,
+    390,
+    768,
+    920,
+    1440
+  ],
+  "physicalDeviceTested": false,
+  "fundsSubmitted": false,
+  "schedule": {
+    "domain": "OTH/EMISSION/3",
+    "years": 50,
+    "eras": 25,
+    "firstReward": 3802570652,
+    "lastReward": 227
+  },
+  "paired": {
+    "scope": "Synthetic loopback relay and disposable browser only",
+    "manualStart": true,
+    "manualStop": true,
+    "claims": 2,
+    "proofs": [
+      173415,
+      125753,
+      173415
+    ],
+    "waiting": true,
+    "noDuplicate": true,
+    "staleTargetRefresh": true,
+    "thermalAndHideAbort": true,
+    "mismatchAndExpiryStop": true
+  }
+}

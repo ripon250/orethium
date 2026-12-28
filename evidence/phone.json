@@ -1,0 +1,44 @@
+{
+  "capturedAt": "2026-12-28T08:44:06.467Z",
+  "scope": "Offline headless Chrome, 360 x 740 browser viewport, generated test request and QR image",
+  "format": "OTH-WORK-1",
+  "sha256": "766604b0389e8c8c8f23974067fa67e608c9afc617d8111e3766e4ca8551df56",
+  "imports": {
+    "text": true,
+    "jsonFile": true,
+    "qrImage": true,
+    "invalidRejected": true
+  },
+  "embeddedLogoChecked": true,
+  "requiresStart": true,
+  "manualStop": true,
+  "pageHideStop": true,
+  "resetInvalidatesProof": true,
+  "outboundHttpRequests": 0,
+  "targetBits": 18,
+  "fixtureSolution": 173415,
+  "ledgerVerifier": true,
+  "android": "No Android execution in this test. Browser checks cannot verify Android lifecycle or file selection.",
+  "pool": {
+    "worker": "handset",
+    "start": 131072,
+    "shares": [
+      135158,
+      137208,
+      140430,
+      142740,
+      153225,
+      173415
+    ],
+    "solution": 173415
+  },
+  "widths": [
+    320,
+    390,
+    768,
+    920,
+    1440
+  ],
+  "physicalDeviceTested": false,
+  "fundsSubmitted": false
+}

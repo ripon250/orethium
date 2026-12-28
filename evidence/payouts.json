@@ -1,0 +1,25 @@
+{
+  "version": "0.8.0",
+  "capturedAt": "2026-12-28T08:54:52.254Z",
+  "widths": [
+    320,
+    390,
+    768,
+    1024,
+    1440
+  ],
+  "errors": [],
+  "transactions": 4,
+  "credits": 67,
+  "faucetCredits": 1,
+  "votes": 12,
+  "validatedBalances": 65,
+  "duplicateRejected": true,
+  "csvRows": 64,
+  "explorerRows": 64,
+  "isolatedBenchmark": true,
+  "extraArgumentsRejected": true,
+  "parallelRunRejected": true,
+  "downloadedReportVerified": true,
+  "benchmarkCapturedAt": "2026-12-28T08:54:51.696Z"
+}

@@ -41,7 +41,7 @@ const files = [
   'tools/gateway.mjs',
   'tools/mirror-ui.mjs',
   'tools/mirror.mjs',
-  'tools/source-bundle.mjs',
+  'tools/source-bundle.mjs', 'tools/portfolio-check.mjs', 'tools/qr-bundle.mjs', 'test/qr-bundle.test.mjs',
   'tools/testnet-preview.mjs',
   'web/pilot.js',
   'web/landing-network.css',

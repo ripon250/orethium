@@ -1,3 +1,4 @@
+import { qrBundle } from '../tools/qr-bundle.mjs'
 import {build} from 'esbuild';
 import {readFileSync,writeFileSync} from 'node:fs';
 import {createHash} from 'node:crypto';
@@ -7,7 +8,7 @@ const file = path => new URL(path,import.meta.url);
 const text = path => readFileSync(file(path),'utf8').replaceAll('\r\n','\n').trim();
 const pin = x => createHash('sha256').update(x).digest('base64');
 const binary = path => readFileSync(file(path)).toString('base64');
-const {outputFiles} = await build({entryPoints:[fileURLToPath(file('phone.js'))],bundle:true,
+const {outputFiles} = await build({plugins:[qrBundle],entryPoints:[fileURLToPath(file('phone.js'))],bundle:true,
   platform:'browser',format:'iife',target:'es2020',minify:true,write:false,legalComments:'inline'});
 const js = outputFiles[0].text.trim().replace(/<\/script/gi,'<\\/script');
 const css = text('phone.css').replace('@REGULAR@',binary('../web/fonts/plex-400.woff2'))

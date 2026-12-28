@@ -76,8 +76,8 @@ const empty = (i, t, p) => `<div class="empty">${icon(i, 29)}<h3>${t}</h3><p>${p
 const linkAcct = (v) => `<a class="mono" href="/explorer/account/${v}">${cut(v)}</a>`;
 const field = (name, title, placeholder = '', type = 'text', extra = '') =>
   `<label>${title}<input name="${name}" type="${type}" placeholder="${esc(placeholder)}" required ${extra}></label>`;
-const select = (name, title, values) =>
-  `<label>${title}<select name="${name}" required>${values.map(([v, l]) => `<option value="${esc(v)}">${esc(l)}</option>`).join('')}</select></label>`;
+const select = (name, title, values, selected = null) =>
+  `<label>${title}<select name="${name}" required>${values.map(([v, l]) => `<option value="${esc(v)}"${v===selected?' selected':''}>${esc(l)}</option>`).join('')}</select></label>`;
 const amt = (title = 'Amount in OTH', name = 'amount', extra = '') =>
   field(name, title, '0.00', 'text', 'inputmode="decimal" ' + extra);
 const to = (name = 'to', t = 'Recipient address') =>
@@ -736,6 +736,9 @@ function actionDetails(action) {
     )
     .join('');
 }
+function controlledAccounts(){
+  return Object.keys(state.accounts).filter(k=>state.accounts[k].controller===active && validAddress(k));
+}
 function walletPage() {
   if(storageDamaged)return head('Personal vault','Wallet')+
     panel('shield-check','Wallet storage paused','<p role="alert">'+vaultWarning+'</p>'+a('/explorer','Open explorer','arrow-up-right'));
@@ -748,7 +751,8 @@ function walletPage() {
             v.address,
             `Wallet ${vaults.indexOf(v) + 1} · ${v.address.slice(0, 10)}…${v.address.slice(-6)}`,
           ]),
-        ).replace(`value="${active}"`, `value="${active}" selected`)
+          active,
+        )
       : '';
   const top = head(
     'Personal vault',
@@ -759,9 +763,8 @@ function walletPage() {
       a('/multisig', actionTitle('Shared vaults','Vaults'), 'users', 'btn compact') + a('/security/safe',actionTitle('Protected savings','Savings'),'shield-check','btn compact') +
       '</div>',
   );
-  const owned=Object.keys(state.accounts).filter(k=>state.accounts[k].controller===active);
-  const controlled=owned.length?select('controlled','Sign for',[active,...owned].map(x=>[x,x]))
-    .replace('value="'+me()+'"','value="'+me()+'" selected'):'';
+  const owned=controlledAccounts();
+  const controlled=owned.length?select('controlled','Sign for',[active,...owned].map(x=>[x,x]),me()):'';
   return walletLayout({state,wallet,w,me:me(),active,online,signature:signatureLabel(wallet),top,
     pick,controlled,recent:wallet ? myTx() : [],coin,esc,money,a,btn,icon,mini,copied,cut,form,
     field,tokenLogo,txRow,when,hybrid:fastNetwork()});
@@ -770,8 +773,11 @@ function refreshWalletView(){
   if(route()!=='wallet'||!state||!wallet)return;
   const fragment=document.createElement('template');
   fragment.innerHTML=walletPage();
-  for(const next of fragment.content.querySelectorAll('[data-wo-live]')){
-    const old=main.querySelector('[data-wo-live="'+next.getAttribute("data-wo-live")+'"]');
+  for(const part of ['balance','policy','assets','activity']){
+    const selector='[data-wo-live="'+part+'"]';
+    const next=fragment.content.querySelector(selector);
+    if(!next)continue;
+    const old=main.querySelector(selector);
     if(old && !old.isEqualNode(next))old.replaceWith(next);
   }
   const current=main.querySelector('select[name=controlled]')?.closest('label');
@@ -3269,14 +3275,22 @@ document.addEventListener('submit', (e) => {
 document.addEventListener('change', (e) => {
   if (!isField(e.target)) return;
   const { name, value } = e.target;
-  if (name === 'wallet' && wallet && value !== active) {
-    lock();
-    active = value;
-    localStorage.setItem(activeKey, value);
-    render();
-  }
-  if (name === 'controlled') {
-    controlling = value;
+  if (wallet && state && (name === 'wallet' || name === 'controlled')) {
+    // A select requests a choice. Only the wallet and ledger can supply the
+    // address used in the next view, explorer links and signing context.
+    if(!(e.target instanceof HTMLSelectElement) || e.target!==main.querySelector('.vault select[name="'+name+'"]'))return;
+    if(name==='wallet'){
+      const choice=vaults.find(v=>v.address===value);
+      if(!choice || !validAddress(choice.address)){render();return;}
+      if(choice.address===active)return;
+      lock();
+      active=choice.address;
+      localStorage.setItem(activeKey,active);
+    }else{
+      const choice=[active,...controlledAccounts()].find(address=>address===value);
+      if(!choice){render();return;}
+      controlling=choice===active?'':choice;
+    }
     render();
   }
   if (name === 'sample')

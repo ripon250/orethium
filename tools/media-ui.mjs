@@ -154,6 +154,11 @@ async function publication(kind,file,title,caption,to) {
       await upload('compose','asset',{...file,buffer:Buffer.alloc(384*1024+1)});
       await wait('#md-compose .md-error:not(:empty)');
     }
+    const fileLabel='Design &amp; <b>draft</b>.'+(kind==='image'?'png':'webm');
+    await upload('compose','asset',{...file,name:fileLabel});
+    const label=select('#md-preview small bdi');
+    assert.equal(await label.textContent(),fileLabel);
+    assert.equal(await label.locator('*').count(),0);
     await upload('compose','asset',file);
     await wait('#md-preview .md-picture');
     await page.waitForFunction(()=>{
@@ -162,6 +167,9 @@ async function publication(kind,file,title,caption,to) {
     });
   }
   if(kind==='text') {
+    const copy=select('#md-preview [data-md-caption]');
+    assert.equal(await copy.textContent(),caption);
+    assert.equal(await copy.locator('*').count(),0);
     await click('#md-compose [type=submit]');
     assert.equal(await page.locator('#modal[open]').count(),0);
     await field('consent').check();

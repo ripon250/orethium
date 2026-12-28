@@ -140,10 +140,26 @@ public final class MainActivity extends Activity {
         line(page,"UPDATES EVERY 5 SECONDS WHILE OPEN. THE LOCAL READER CHECKS BLOCKS. THIS APP CANNOT SIGN OR SEND.",12,MUTED);
     }
 
+    // Shape check only. The reader still checks the address checksum against the network.
+    static boolean hasWalletShape(String value){
+        if(value == null || value.length() != 61 || !value.startsWith("OTH")) return false;
+        boolean mixed = false;
+        for(int i = 3; i < value.length(); i++){
+            char c = value.charAt(i);
+            if(i == 54 && c != 'A' && c != 'Q' && c != 'a' && c != 'q') return false;
+            if(c >= 'a' && c <= 'z') mixed = true;
+            else if(!(c >= 'A' && c <= 'Z') && !(c >= '2' && c <= '7')) return false;
+        }
+        return mixed;
+    }
+
     private void connect(){
+        if(walletField.length() > 128 || genesisField.length() > 128){
+            status.setText("ADDRESS OR GENESIS HASH TOO LONG.");return;
+        }
         String a=walletField.getText().toString().trim();
         String p=genesisField.getText().toString().trim().toLowerCase(Locale.ROOT);
-        if(!a.matches("OTH[A-Za-z2-7]{51}[AQaq][A-Za-z2-7]{6}")||!a.matches(".*[a-z].*")){
+        if(!hasWalletShape(a)){
             status.setText("CHECK YOUR MIXED-CASE PUBLIC OTH ADDRESS.");return;
         }
         if(!p.matches("[a-f0-9]{64}")){

@@ -2,9 +2,9 @@
 
 Use these clients with local test OTH only. The same bundled wallet runs in a Chromium extension, on a standalone HTML page and inside the Android and iPhone shells. It has no node access. The separate Orethium website reads balances, checks the sender's next nonce, simulates transfers and submits them after confirmation.
 
-## Verify build 14 before signing
+## Verify build 15 before signing
 
-Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 14 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
+Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 15 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
 
 After an update, open the offline client and compare the full mixed-case receiving address with your verified backup. Check that a new wallet shows Hybrid 04. If another tab changes the encrypted record while you are signing, the client locks and discards the pending review. Unlock the intended wallet and review a fresh request.
 

@@ -73,12 +73,12 @@ export function walletLayout(ctx) {
     <div class="wo-stack">
       <section class="panel" data-wo-live="assets">
         ${mini('layers-3','My assets',a('/swap','Swap','arrow-left-right','textlink'))}
-        <a class="wo-row wo-native" href="/explorer/account/${me}">${coin}<span><b>OTH</b><small>Native coin</small></span><span class="wo-sum">${money(w.balance)}</span>${icon('chevron-right',14)}</a>
+        <a class="wo-row wo-native" href="/explorer/account/${encodeURIComponent(me)}">${coin}<span><b>OTH</b><small>Native coin</small></span><span class="wo-sum">${money(w.balance)}</span>${icon('chevron-right',14)}</a>
         ${rows||'<p class="hint">Issued tokens appear here after you create or receive them.</p>'}
         <div class="wo-links">${a('/explorer/tokens','All tokens','arrow-up-right','textlink')}${a('/tokens/controls','Token controls','sliders-horizontal','textlink')}${pending.size?a('/commerce','Claim streams','clock-3','textlink'):''}${escrow.size?a('/orderbook','Manage orders','arrow-up-right','textlink'):''}</div>
       </section>
       <section class="panel wo-activity" data-wo-live="activity">
-        ${mini('activity','Activity',a('/explorer/account/'+me,'Explorer','arrow-up-right','textlink'))}
+        ${mini('activity','Activity',a('/explorer/account/'+encodeURIComponent(me),'Explorer','arrow-up-right','textlink'))}
         ${recent.slice(0,6).map(txRow).join('')||'<p class="hint">Claim 1,000 test OTH from the faucet to start your history.</p>'}
       </section>
     </div>

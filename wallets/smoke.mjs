@@ -140,7 +140,7 @@ try {
   assert.equal(await addr(),from)
   const to=generateEnvelopeWallet(4).address
   await api.faucet(from)
-  const action={type:'transfer',to,amount:1000001,memo:'Wallet check',network}
+  const action={type:'transfer',to,amount:1000001,memo:'Wallet <b>check</b> &amp; receipt',network}
   manager.setDefaultTimeout(20000)
   await manager.setViewportSize({width:1320,height:850})
   await manager.goto(server.url+'/handoff')
@@ -178,6 +178,9 @@ try {
   await write('json',JSON.stringify(req))
   await submit()
   await p.locator('#confirm').waitFor()
+  const memoLine=p.locator('.pair').filter({hasText:'Public memo'}).locator('.key')
+  assert.equal(await memoLine.textContent(),action.memo,'Review must display the exact signed memo')
+  assert.equal(await memoLine.locator('*').count(),0,'A memo must only create text')
   await shot('confirm')
   // Removing storage in the same document emits no storage event there.
   // Change it while the password operation is pending, before any signature.
@@ -268,12 +271,17 @@ try {
   await write('amount','0.000001')
   await write('nonce','2')
   await write('network',network)
+  const manualMemo='Local <i>note</i> &amp; transfer'
+  await write('memo',manualMemo)
   await submit()
   await p.locator('#confirm').waitFor()
+  assert.equal(await memoLine.textContent(),manualMemo)
+  assert.equal(await memoLine.locator('*').count(),0)
   await shot('narrow-review')
   await write('confirm',pass)
   await submit()
   const manual=JSON.parse(await p.locator('#export').inputValue())
+  assert.equal(manual.txs[0].action.memo,manualMemo)
   await api.submit(manual.txs)
   assert.equal((await api.account(to)).balance,1000002)
   await p.setViewportSize({width:900,height:800})

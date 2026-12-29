@@ -34,7 +34,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const block = {...body,votes};
     const artifact = randomBytes(140000);
     const artifactSHA256 = createHash('sha256').update(artifact).digest('hex');
-    const context = {format:'OTH-FIELD-1',build:26,manifestSHA256:manifest().sha256,
+    const context = {format:'OTH-FIELD-1',build:27,manifestSHA256:manifest().sha256,
       challenge:randomBytes(32).toString('hex'),expiresAt:Date.now()+600000,
       network, prevHash:parent.hash, height:5, transaction:tx.id, committee:peers.map(pair=>pair.publicKey),
       reviewers:testers.map(({publicKey},i)=>({id:'r0'+i,role:i===2?'android':'host',publicKey,artifactSHA256}))};
@@ -61,12 +61,29 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const entry = fileURLToPath(new URL('./field-evidence.mts',import.meta.url));
     const cli = execFileSync(process.execPath,[entry,...verify],{encoding:'utf8',windowsHide:true});
     assert.deepEqual(JSON.parse(cli),result);
+    // Reuse the exact signed fixtures for the standalone Rust verifier.
+    // The caller supplies an independent file pin, separate from the source pin.
+    const executable = process.env.OTH_NATIVE_EVIDENCE;
+    const pin = () => createHash('sha256').update(readFileSync(file('context'))).digest('hex');
+    const originalPin = pin();
+    function native(contextPin=originalPin, source=context.manifestSHA256):unknown {
+      assert(executable);
+      return JSON.parse(execFileSync(executable,[
+        'field',source,file('context'),contextPin,file('block'),temp.path,
+      ],{encoding:'utf8',windowsHide:true,stdio:'pipe'}));
+    }
+    if (executable) {
+      assert.deepEqual(native(),result);
+      assert.throws(()=>native(network));
+      assert.throws(()=>native(originalPin,network));
+    }
     const sig = Buffer.from(readFileSync(file('r02.sig'),'utf8'),'base64');
     for (const index of [1,3310]) {
       const changed = Buffer.from(sig);
       changed[index] ^= 1;
       writeFileSync(file('r02.sig'),changed.toString('base64'));
       assert.throws(()=>fieldEvidence(verify),/attestation/);
+      if (executable) assert.throws(()=>native());
     }
     writeFileSync(file('r02.sig'),sig.toString('base64'));
     const reviewers = context.reviewers.map(row=>({...row}));
@@ -78,19 +95,24 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     ]) {
       json('context',{...context,...edit});
       assert.throws(()=>fieldEvidence(verify));
+      if (executable) assert.throws(()=>native(pin()));
     }
     json('context',context);
     json('block',{...block,votes:votes.slice(0,2)});
     assert.throws(()=>fieldEvidence(verify),/quorum/);
+    if (executable) assert.throws(()=>native());
     json('block',{...block,txs:[{...tx,nonce:2}]});
     assert.throws(()=>fieldEvidence(verify),/certificate/);
+    if (executable) assert.throws(()=>native());
     json('block',block);
     writeFileSync(file('artifact'),randomBytes(1024));
     assert.throws(()=>fieldEvidence(['prepare',file('context'),file('block'),file('r02.json'),
       file('artifact'),file('other.bin')]),/Artifact pin mismatch/);
     json('r02.json',{id:'r02',blockHash:body.hash,tests:['emulator']});
     assert.throws(()=>fieldEvidence(verify),/observations/);
+    if (executable) assert.throws(()=>native());
     writeFileSync(file('r02.json'),'{"id":"r01","id":"r02"}');
     assert.throws(()=>fieldEvidence(verify),/unambiguous/);
+    if (executable) assert.throws(()=>native());
   } finally { temp.remove(); }
 });

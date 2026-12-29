@@ -1,5 +1,22 @@
 ## Build 24 Rust gateway
 
+## Group independent payments on the Rust gateway
+
+Build 27 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 25018`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
+
+```ts
+const gateway = new NativeGateway(genesis, 25018)
+const reader = new NativeReader(genesis, 25019)
+const result = await gateway.submitGrouped(head, signedTransfer)
+const receipt = await reader.receiptSummary(signedTransfer.id)
+if (receipt.status !== 'finalized' || receipt.block.hash !== result.head.tip ||
+    receipt.summary.id !== signedTransfer.id || receipt.summary.index !== result.index) {
+  throw Error('Reconcile the original signed transfer')
+}
+```
+
+Capture the original ID before sending. If the request disconnects or the tip changes, reconcile that ID before making another attempt. An overlapping sender or recipient can cause a conflict. Explicit atomic lists use the existing batch endpoints.
+
 The signed client now accepts the same 47 action names as the verified native gateway. The action name permits submission for validation. Only successful execution and verified finality establish payment. Obtain the current pinned head before simulating. A simulation result has no certificate and moves no assets. See [the native SDK](native.ts) for its exact types.
 
 Use pipelineTransfers on a dedicated sender with a bounded set of intended payments. The callback must display and approve those payments locally. The SDK permits one batch of signing work ahead of confirmation, simulates before each submit, and never automatically retries an uncertain result. Stop competing writers. Reconcile confirmedIds and unconfirmedIds against the original pinned committee after interruptions. Cancellation cannot undo an already submitted payment.

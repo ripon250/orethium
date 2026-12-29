@@ -6,6 +6,52 @@ Start the `OTH/EMISSION/3` network with fresh node and pool directories. Older j
 
 Use the [group launcher](README.md#start-the-local-preview) for the full preview. [Private host mode](network/PRIVATE-HOSTS.md) uses separate keys, signed addresses and a new genesis. Operator HTTP APIs stay on loopback.
 
+## Rust validator enrollment and recovery
+
+Use the [Rust kit guide](docs/BUILD-27.md) for a supervised preview. For a private operator trial, follow the [independent enrollment steps](docs/NATIVE-23.md#enrollment-and-trust) with the same verified Build 27 executable on each host. Keep RPC on loopback. Each seat needs a different signing key, encrypted directory and transport identity. Compare genesis and roster commitments separately through trusted channels. Moving a directory between machines can create two live signers for one seat.
+
+**Admitting one replacement.** Agree on an unoccupied incoming directory, the seat being replaced, a private network address and a fresh challenge. The following example covers seat 4. Substitute the agreed private address. Set `$genesis` and `$pin` from the verified genesis and current roster. Exchange the challenge before the application. `Read-OperatorSecret` stands for a local secret manager that supplies one private passphrase on standard input. Keep it out of command arguments, reports and shell history.
+
+~~~powershell
+$challenge = [Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(32)).ToLowerInvariant()
+Read-OperatorSecret incoming4 | oth validators apply incoming4 4 10.42.0.24 $genesis $pin $challenge
+~~~
+
+Send only the resulting `application.json` to the reviewers. Each reviewer checks the operator and private address independently. On a machine with the pinned public roster, supply the agreed challenge and use fresh output paths.
+
+~~~powershell
+$review = oth validators review roster $pin $challenge reviewed.json application.json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $review.genesis -cne $genesis -or $review.roster -cne $pin -or $review.active -ne $false) { throw 'Review failed' }
+$candidate = oth node replace next-roster roster $pin reviewed.json | ConvertFrom-Json
+if ($LASTEXITCODE -ne 0 -or $candidate.commitment -cne $review.target -or $candidate.genesis -cne $genesis) { throw 'Target mismatch' }
+$candidate.retained
+~~~
+
+Only applications less than 24 hours old under the agreed challenge and parent roster qualify. Confirm that the candidate retains exactly the intended seats and that reviewers obtained the same commitment. Review grants no voting authority. Enroll the incoming operator against the agreed target, then use a fresh challenge for the [governance procedure](docs/ADMISSION-23.md). Each approving incumbent calls `authorize-governed` once. The [signed readiness exercise](docs/OPERATORS-23.md#verify-readiness-before-authorizing) uses a separate, less restrictive permit path. Choose one policy for the whole ceremony. After the certified handoff, retained operators adopt the new commitment with their original journals.
+
+**After an outage.** Query `oth_getPeerHealth` on surviving operators. With fewer than three of four or five of seven agreeing seats, pause submissions. Preserve every existing journal. Restart a returning seat with its original identity, journal and approved commitment. Call `oth_sync` and compare the resulting height, tip, state root and active roster with the other seats. Repeat bounded sync while the height advances if the gap exceeds one catch-up pass. If progress stops, the pin differs or reservations conflict, stop and investigate. Never clear pending votes. Reconcile the sender's nonce and receipt before considering a second submission. Only a certified block resolves an uncertain payment.
+
+## Measure storage and failover
+
+From the source checkout with its Node dependencies installed and a verified release binary, run the following exercises one at a time. They create disposable vaults and loopback processes on one computer. They leave the preview alone.
+
+~~~powershell
+$env:UV_THREADPOOL_SIZE = '8'
+node rust/operator-interop.mjs rust/target/release/oth.exe --stake --soak
+node rust/operator-interop.mjs rust/target/release/oth.exe --seven --stake --soak
+~~~
+
+Before measurement, the exercise rejects changed signatures and a stale parent, rotates the entire roster and then one seat, and checks that a valid payment below quorum leaves every vote journal byte-for-byte unchanged. A cold restart at quorum must allow the payment to settle once.
+
+| Option | Workload | Planned outages |
+| --- | --- | --- |
+| `--load` | 64 blocks of 16 separately signed payments, serial signing | Seat 1 offline for 16 blocks |
+| `--soak` | 128 blocks of 32 separately signed payments, parallel signing | Seat 1 offline for 16 blocks, then the newest seat and any additional seats needed to leave exactly quorum online for 32 blocks |
+
+Use `observedWallTps` for end-to-end comparisons within the same workload. It includes signing, submission, balance and nonce checks, planned interruptions and restart. `preSignedTps` measures submission through receipt only. Separate full-history replay on every seat must succeed before the last JSON line is printed. `replayMs` measures that extra pass. Each successful recovery checks the missing seat's sync result and balances, then verifies that the whole committee agrees.
+
+The `samples` array records absolute vote-journal lengths every 16 blocks in seat order. `journalGrowth` reports before, after and added bytes per seat. For a rough **one-seat** estimate multiply its measured bytes per transaction by actual average transactions per second and by 86,400 for daily bytes. Use the sum across seats sharing storage when sizing that disk. Allow additional space for archives, snapshots, backups and other workloads. The estimate varies with signatures, batch sizes and transaction contents. Keep raw logs from successful runs. These short local exercises cannot certify separate operators, sustained WAN throughput or launch readiness.
+
 ## Pair a test device
 
 Start the full node and open [Mining](http://127.0.0.1:19748/mining) in the signing wallet. The phone miner accepts only `http://127.0.0.1` on the paired port. A phone on the same Wi-Fi network cannot reach the host's loopback address. Use a trusted developer connection or choose offline work.

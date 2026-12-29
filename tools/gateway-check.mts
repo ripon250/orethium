@@ -106,7 +106,45 @@ async function check(seats:number){
       await assert.rejects(gw.submitActions(result.head,mixed),/Stale/);
       assert.equal((await (await rpc(port,actions,[next.head.tip,mixed])).json()).error.code,localRejection);
       for(let i=0;i<seats;i++)assert.equal((await new NativeReader(genesis,rpcPort+i).head()).tip,next.head.tip);
-      console.log(JSON.stringify({seats,verified:rows.length,actions:mixed.length,height:next.head.height,
+      // Opt-in only. Each independent wallet keeps its own ID, index and amount.
+      const cohort=Array.from({length:6},()=>generateFastWallet());
+      const payees=cohort.map(()=>generateFastWallet().address);
+      const fund=signTx(sender,35,{type:'multiTransfer',network,
+        payments:cohort.map(w=>({to:w.address,amount:200}))});
+      const anchor=(await gw.submitActions(next.head,[fund])).head;
+      const signed=cohort.map((wallet,i)=>signTx(wallet,1,{type:'transfer',network,to:payees[i],amount:50+i}));
+      const grouped='oth_submitGrouped';
+      assert.equal((await (await rpc(readerPort,grouped,[])).json()).error.code,-32601);
+      assert.equal((await (await rpc(port,grouped,[anchor.tip,[stake]])).json()).error.code,-32602);
+      assert.equal((await rpc(port,grouped,[anchor.tip,signed])).status,413);
+      assert.equal((await (await rpc(port,grouped,[anchor.tip,[{},{}]])).json()).error.code,-32602);
+      assert.equal((await (await rpc(port,grouped,[before.tip,[signed[0]]])).json()).error.code,-32003);
+      const altered=Buffer.from(signed[0].signature,'base64');
+      altered[3310]^=1;
+      const bad={...signed[0],signature:altered.toString('base64')};
+      const invalid=rpc(port,grouped,[anchor.tip,[bad]]);
+      const clients=signed.map(()=>new NativeGateway(genesis,port));
+      const results=await Promise.allSettled(signed.map((tx,i)=>clients[i].submitGrouped(anchor,tx)));
+      const badCode=(await (await invalid).json()).error.code;
+      assert([-32003,-32006].includes(badCode));
+      const success=results.filter(r=>r.status==='fulfilled');
+      assert(success.length>=2,'No concurrent grouped receipts');
+      const indices=new Set<number>();
+      for(const [i,r] of results.entries()){
+        if(r.status==='rejected'){assert.match(String(r.reason),/Stale/);continue}
+        const receipt=r.value;
+        assert.deepEqual(receipt.ids,[signed[i].id]);
+        assert.equal(receipt.blockTransactions,success.length);
+        assert.equal(receipt.previousTip,anchor.tip);
+        assert(!indices.has(receipt.index));
+        indices.add(receipt.index);
+        const proof=await reader.receiptSummary(signed[i].id);
+        assert.equal(proof.status,'finalized');
+        assert.equal(proof.summary?.index,receipt.index);
+        assert.equal((await reader.account(payees[i])).account.balance,50+i);
+      }
+      assert.equal((await reader.head()).height,anchor.height+1);
+      console.log(JSON.stringify({seats,grouped:indices.size,verified:rows.length,actions:mixed.length,height:next.head.height,
         readOnly:true,transferOnly:true,wrongNetwork:true,tampered:4,replay:true}));
     } finally {
       await Promise.all(children.map(async child=>{

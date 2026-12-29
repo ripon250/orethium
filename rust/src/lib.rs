@@ -12,6 +12,8 @@ pub fn validator_applications(args: &[String]) -> Result<serde_json::Value> {
 pub mod distribution;
 pub mod execution;
 #[cfg(feature = "node")]
+pub mod field;
+#[cfg(feature = "node")]
 mod journal;
 #[cfg(feature = "node")]
 mod mesh;
@@ -20,6 +22,8 @@ pub mod miner;
 pub mod node;
 #[cfg(feature = "node")]
 pub mod pool;
+#[cfg(feature = "node")]
+pub mod qualification;
 #[cfg(feature = "node")]
 pub mod reviews;
 pub mod rpc;

@@ -289,11 +289,16 @@ impl Replica {
         if block.handoff.is_none() && self.prepared.as_ref().is_some_and(|p| p.matches(block)) {
             return Ok(CheckedBody::ExactPrepared);
         }
+        Self::check_commitment(block)?;
+        Ok(CheckedBody::Fresh)
+    }
+
+    fn check_commitment(block: &Block) -> Result<()> {
         let bytes = canonical_body(block)?;
         if block.hash != super::digest_canonical("BLOCK", &bytes) {
             return Err("Invalid block link, height, timestamp or commitment".into());
         }
-        Ok(CheckedBody::Fresh)
+        Ok(())
     }
 
     fn execute(&self, block: &Block) -> Result<Value> {
@@ -326,14 +331,14 @@ impl Replica {
         Ok((block.hash, block.state_root))
     }
 
-    fn inspect(
+    fn elected(
         &self,
         proposer: u8,
         eligible: &[u8],
         locks: &[u8],
         body: Value,
         now: u64,
-    ) -> Result<(Block, CheckedBody)> {
+    ) -> Result<Block> {
         let proposal: Proposal =
             serde_json::from_value(body).map_err(|_| "Invalid unsigned proposal fields")?;
         let block = Block::from(proposal);
@@ -345,6 +350,18 @@ impl Replica {
             block.timestamp,
             now,
         )?;
+        Ok(block)
+    }
+
+    fn inspect(
+        &self,
+        proposer: u8,
+        eligible: &[u8],
+        locks: &[u8],
+        body: Value,
+        now: u64,
+    ) -> Result<(Block, CheckedBody)> {
+        let block = self.elected(proposer, eligible, locks, body, now)?;
         let checked = self.check_header(&block)?;
         Ok((block, checked))
     }
@@ -360,12 +377,36 @@ impl Replica {
         body: Value,
         now: u64,
     ) -> Result<(String, String)> {
-        let (block, checked) = self.inspect(proposer, eligible, locks, body, now)?;
+        let block = self.elected(proposer, eligible, locks, body, now)?;
         let result = (block.hash.clone(), block.state_root.clone());
-        if let CheckedBody::Fresh = checked {
-            let next = self.execute(&block)?;
-            self.prepared = Prepared::ordinary(block, next);
+        self.check_position(&block)?;
+        if block.handoff.is_none() && self.prepared.as_ref().is_some_and(|p| p.matches(&block)) {
+            return Ok(result);
         }
+        // Only a bounded ordinary proposal from the elected peer reaches this
+        // point. Hash the immutable candidate in parallel with execution.
+        // Both checks must finish before caching, journaling or signing.
+        #[cfg(feature = "node")]
+        if block.handoff.is_none() && block.txs.len() >= 8 {
+            let next = std::thread::scope(|scope| -> Result<Value> {
+                let pending = std::thread::Builder::new()
+                    .stack_size(4 << 20)
+                    .spawn_scoped(scope, || Self::check_commitment(&block));
+                let Ok(task) = pending else {
+                    Self::check_commitment(&block)?;
+                    return self.execute(&block);
+                };
+                let next = self.execute(&block);
+                task.join()
+                    .map_err(|_| "Proposal hash worker interrupted")??;
+                next
+            })?;
+            self.prepared = Prepared::ordinary(block, next);
+            return Ok(result);
+        }
+        Self::check_commitment(&block)?;
+        let next = self.execute(&block)?;
+        self.prepared = Prepared::ordinary(block, next);
         Ok(result)
     }
 
@@ -757,6 +798,40 @@ mod tests {
                 .inspect(1, &[1, 2, 3, 4], &[], body.clone(), 50_000)
                 .is_err()
         );
+        #[cfg(feature = "node")]
+        {
+            // Exercise the parallel path with an intact body, a changed
+            // digest, and a new digest over a body with a bad signature.
+            let batch = (1..=8)
+                .map(|n| {
+                    payer.sign_transfer(&parent.network, n, &voters[0].address()?, 42, "payment")
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let mut leader = Replica::from_genesis(&pin, replica.state.clone())?;
+            let candidate = leader.propose(&parent, &batch, None, 1)?;
+            let mut follower = Replica::from_genesis(&pin, replica.state.clone())?;
+            let prepare =
+                |r: &mut Replica, v: Value| r.prepare_proposal(1, &[1, 2, 3, 4], &[], v, 1);
+            let mut changed = candidate.clone();
+            changed["hash"] = json!("f".repeat(64));
+            assert!(prepare(&mut follower, changed).is_err());
+            assert!(follower.prepared.is_none());
+            for offset in [1, 3310] {
+                let mut changed = candidate.clone();
+                let mut bytes =
+                    BASE64.decode(changed["txs"][7]["signature"].as_str().unwrap().as_bytes())?;
+                bytes[offset] ^= 1;
+                changed["txs"][7]["signature"] = json!(BASE64.encode(&bytes));
+                changed.as_object_mut().unwrap().remove("hash");
+                let hash = digest("BLOCK", &changed)?;
+                changed["hash"] = json!(hash);
+                assert!(prepare(&mut follower, changed).is_err());
+                assert!(follower.prepared.is_none());
+            }
+            prepare(&mut follower, candidate)?;
+            assert!(follower.prepared.is_some());
+            assert_eq!(follower.progress()?.height, 0);
+        }
         let mut certified = body.clone();
         let hash = body["hash"].as_str().unwrap();
         let mut votes = vec![];

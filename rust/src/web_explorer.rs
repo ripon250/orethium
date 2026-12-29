@@ -646,10 +646,10 @@ impl Book {
     fn fixed_fee(token: &Value) -> Option<u64> {
         (token["tiered"] != true).then(|| num(&token["creatorFeeBps"]) * 10)
     }
-    fn trade(&mut self, who: &str, volume: u64) {
+    fn trade(&mut self, who: &str, volume: u64) -> bool {
         self.volume += u128::from(volume);
         self.swaps += 1;
-        self.traders.insert(who.to_owned());
+        self.traders.insert(who.to_owned())
     }
     fn summary(&self, state: &Value, symbol: &str, rank: Option<usize>) -> Result<Value> {
         let t = &state["tokens"][symbol];
@@ -687,11 +687,21 @@ impl Book {
 #[derive(Default)]
 pub(in crate::rpc) struct MarketIndex {
     books: BTreeMap<String, Book>,
+    trader_pairs: usize,
     streams: BTreeMap<String, (Value, u64)>,
     orders: BTreeMap<String, (Value, Value)>,
     locks: BTreeMap<String, u64>,
 }
 impl MarketIndex {
+    // The optional archive can enforce its own budgets without walking every
+    // order, trader and market after each block. Ledger rules remain separate.
+    pub(in crate::rpc) fn counts(&self) -> (usize, usize) {
+        (
+            self.trader_pairs,
+            self.streams.len() + self.orders.len() + self.locks.len(),
+        )
+    }
+
     pub(in crate::rpc) fn record(
         &mut self,
         height: u64,
@@ -758,6 +768,9 @@ impl MarketIndex {
                 };
                 if kind == "createToken" {
                     let sequence = self.books.len() as u64 + 1;
+                    if self.books.contains_key(symbol) {
+                        return Err("Duplicate market".into());
+                    }
                     self.books.insert(
                         symbol.to_owned(),
                         Book {
@@ -817,8 +830,8 @@ impl MarketIndex {
                         let oth = num(&action["oth"]);
                         let rate = book.pool.ok_or("Missing market")?.rate();
                         event["creatorFee"] = json!(ratio(oth, rate, 100_000, false)?);
-                        book.trade(sender, oth);
-                        book.traders.insert(maker.to_owned());
+                        self.trader_pairs += usize::from(book.trade(sender, oth));
+                        self.trader_pairs += usize::from(book.traders.insert(maker.to_owned()));
                     }
                     "addLiquidity" | "removeLiquidity" => {
                         let (oth, token) = book
@@ -835,7 +848,7 @@ impl MarketIndex {
                             .as_mut()
                             .ok_or("Missing pool")?
                             .settle(side == "buy", amount)?;
-                        book.trade(sender, trade.oth);
+                        self.trader_pairs += usize::from(book.trade(sender, trade.oth));
                         event["amount"] = json!(trade.amount);
                         event["oth"] = json!(trade.oth);
                         event["creatorFee"] = json!(trade.fee);

@@ -1,11 +1,12 @@
 import {fixtureValue} from '../tools/fixture.mjs';
+import {budget,disposable} from '../tools/build-space.mjs'
 // Exercise isolated operator vaults, WebSocket heads, snapshots and rotation.
 // Every key and file is disposable. No live data directory is opened.
 import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
 import {randomBytes,randomInt} from 'node:crypto'
 import {once} from 'node:events'
-import {mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
+import {lstatSync,mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
@@ -13,11 +14,18 @@ import WebSocket from 'ws'
 
 if(!process.argv[2]) throw Error('Provide the compiled oth binary')
 const exe=resolve(process.argv[2])
-const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-operators-'))
+const flags=process.argv.slice(3)
+assert(flags.every(flag=>['--seven','--stake','--load','--soak'].includes(flag)),'Unexpected operator option')
+const soak=flags.includes('--soak')
+assert(!soak||!flags.includes('--load'),'Choose either --load or --soak')
+const seats=flags.includes('--seven')?7:4
+const count=soak?128:flags.includes('--load')?64:0
+const width=soak?32:16
+const blockBudget=seats*(width*100+384)*1024
+const tmp=count?disposable(128*1024*1024+count*blockBudget):mkdtempDisposableSync(join(tmpdir(),'oth-operators-'))
 const children=new Map()
 const root=tmp.path
 const ports=new Map()
-const seats=process.argv.includes('--seven')?7:4
 const quorum=seats===7?5:3
 const ids=Array.from({length:seats},(_,i)=>i+1)
 const secrets=new Map()
@@ -28,9 +36,9 @@ const password=(dir)=>secrets.get(dir)
 const reader=(id)=>ports.get(id)
 let watch
 
-function run(args,{dir='',deny=false,port=19748,text=false}={}){
+function run(args,{dir='',deny=false,port=19748,text=false,timeout=45000}={}){
   const r=spawnSync(exe,args.map(String),{input:dir?password(dir):'',windowsHide:true,
-    env:{...process.env,OTH_PORT:String(port)},timeout:45000,encoding:'utf8'})
+    env:{...process.env,OTH_PORT:String(port)},timeout,encoding:'utf8'})
   if(r.error) throw r.error
   assert.equal(r.status,deny?1:0,args.slice(0,2).join(' ')+' '+r.stderr)
   return deny?undefined:text?r.stdout:JSON.parse(r.stdout)
@@ -91,12 +99,14 @@ async function start(gen,enrollment,subset=ids){
     proc.stdin.on('error',()=>{})
     proc.stdin.end(password(dir))
     const ready=await new Promise((resolve,reject)=>{
-      const timer=setTimeout(()=>reject(Error('Node did not start '+errors)),45000)
+      const timer=setTimeout(()=>reject(Error('Node did not start '+errors)),soak?120000:45000)
       proc.once('error',e=>{clearTimeout(timer);reject(e)})
       proc.once('exit',code=>{clearTimeout(timer);reject(Error('Node '+id+' exited '+code+' '+errors))})
       let text=''
       proc.stdout.on('data',chunk=>{text+=chunk;if(text.includes('\n')){clearTimeout(timer);resolve(JSON.parse(text))}})
     })
+    assert.equal(ready.ready,true)
+    assert.equal(ready.seat,id)
     assert.equal(ready.genesis,enrollment.genesis)
     ports.set(id,ready.port)
   }))
@@ -218,16 +228,47 @@ try{
   // in place. The old proposer is intentionally NOT among the signers.
   const order=(await rpc(1,'oth_getHead')).head.leaderOrder
   await stop()
-  const incoming=registration('mixed',seats,ip(seats))
+  // Bind the incoming seat's real enrollment to the current parent and a
+  // fresh challenge. A successful application alone cannot start a voter.
+  const applicant=path('mixed',seats)
+  secrets.set(applicant,randomBytes(40).toString('hex')+'\n')
+  const challenge=randomBytes(32).toString('hex')
+  const submission=run(['validators','apply',applicant,seats,ip(seats),old.genesis,target,challenge],{dir:applicant})
+  assert.equal(submission.active,false)
+  assert.equal(submission.roster,target)
+  assert.equal(submission.seat,seats)
+  const file=join(applicant,'application.json')
+  const submitted=JSON.parse(readFileSync(file,'utf8'))
+  const incoming=submitted.registration
+  const reviewed=join(root,'reviewed.json')
+  const review=['validators','review',roster('next'),target,challenge,reviewed]
+  run([...review,file,file],{deny:true})
+  run([...review.slice(0,4),randomBytes(32).toString('hex'),reviewed,file],{deny:true})
+  run(['validators','review',roster('first'),pin,challenge,reviewed,file],{deny:true})
+  for(const offset of [50,38000]){
+    const bytes=Buffer.from(submitted.proof,'base64')
+    bytes[offset]^=1
+    writeFileSync(bad,JSON.stringify({...submitted,proof:bytes.toString('base64')}))
+    run([...review,bad],{deny:true})
+  }
+  assert.equal(lstatSync(reviewed,{throwIfNoEntry:false}),undefined)
+  const approval=run([...review,file])
+  assert.equal(approval.active,false)
+  assert.equal(approval.governanceRequired,true)
+  assert.deepEqual(approval.seats,[seats])
+  assert.deepEqual(JSON.parse(readFileSync(reviewed,'utf8')),[incoming])
+  cli(applicant,'enroll',[roster('next'),target],true)
+  assert.equal(lstatSync(join(applicant,'identity.oth'),{throwIfNoEntry:false}),undefined)
+  assert.equal(lstatSync(join(applicant,'votes.oth'),{throwIfNoEntry:false}),undefined)
   const subset=join(root,'replacement.json')
   for(const invalid of [[],[incoming,incoming],[after.list.at(-1)],[{...incoming,id:0}],
     [{...incoming,ip:ip(1)}],[{...incoming,proof:'AAAA'}]]){
     writeFileSync(subset,JSON.stringify(invalid))
     cli(roster('single'),'replace',[roster('next'),target,subset],true)
   }
-  writeFileSync(subset,JSON.stringify([incoming]))
-  const mixed=cli(roster('single'),'replace',[roster('next'),target,subset])
+  const mixed=cli(roster('single'),'replace',[roster('next'),target,reviewed])
   const latest=mixed.commitment
+  assert.equal(latest,approval.target)
   const kept=ids.slice(0,-1)
   assert.deepEqual(mixed.retained,kept)
   assert.equal(mixed.genesis,old.genesis)
@@ -296,12 +337,32 @@ try{
   assert.equal(newCheckin.publicKey,incoming.key)
   const online=ids.slice(-quorum)
   const isolated=ids.slice(0,seats-quorum)
+  // Stop short of quorum. A genuine, valid payment must not change any
+  // journal. Compare only after releasing the writer locks. A cold start
+  // with exactly one additional voter must allow explicit resubmission.
+  const minority=online.slice(1)
+  const payment=pay(3)
+  const journal=(id)=>join(path('mixed',id),'votes.oth')
+  const beforeHalt=ids.map(id=>readFileSync(journal(id)))
+  await start('mixed',mixed,minority)
+  const halted=await rpc(seats,'oth_getPeerHealth')
+  assert.deepEqual(halted.synced,minority)
+  assert.equal(halted.availableForNewBatch,quorum-1)
+  await rpc(seats,'oth_submit',[[payment]],true)
+  await rpc(seats,'oth_recover',[],true)
+  for(const id of minority){
+    const row=await rpc(id,'oth_getAccount',[address])
+    assert.equal(row.head.tip,transition.hash)
+    assert.equal(row.account.balance,303)
+  }
+  await stop(minority)
+  ids.forEach((id,i)=>assert.deepEqual(readFileSync(journal(id)),beforeHalt[i]))
   await start('mixed',mixed,online)
   const partial=await rpc(seats,'oth_getPeerHealth')
   assert.deepEqual(partial.synced,online)
   assert.deepEqual(partial.peers.filter((p)=>p.status==='unreachable').map((p)=>p.id),isolated)
   await rpc(seats,'oth_submit',[[formerCheckin]],true)
-  const certificate=await rpc(seats,'oth_submit',[[pay(3),newCheckin]])
+  const certificate=await rpc(seats,'oth_submit',[[payment,newCheckin]])
   assert.equal(certificate.height,5)
   assert.deepEqual(certificate.votes.map((v)=>v.id).sort(),online)
   await start('mixed',mixed,isolated)
@@ -317,6 +378,8 @@ try{
   run(['verify',old.genesis],{port:reader(seats),text:true})
   console.log(JSON.stringify({seats,quorum,retained:kept,replacement:seats,relay:order[0],
     approvingSeats:signers,signedPreflight:true,offline:isolated,allRecovered:true,identityAndJournalUnchanged:true,
+    applicationReviewed:true,wrongParentRejected:true,alteredApplicationsRejected:2,
+    belowQuorum:minority.length,belowQuorumJournalsUnchanged:true,
     finalHeight:certificate.height,account:456,physicalHosts:1}))
   const initialStake=await rpc(seats,'oth_getStake')
   const seat=initialStake.seats.at(-1)
@@ -376,30 +439,53 @@ try{
     console.log(JSON.stringify({seats,epoch:2,rewardMicroOth:reward,claimed:true,unstaked:true,
       weightedLeaderCounts:orderCounts,atHeight:height}))
   }
-  if(process.argv.includes('--load')){
-    const {generateFastWallet,signTx}=await import('../ledger/index.mjs')
+  if(count){
+    const {generateFastWallet,signTx,signTransfers04}=await import('../sdk/index.mjs')
     const wallet=generateFastWallet()
     const to=generateFastWallet().address
     const funded=cli(dir0,'sign',[pin,treasurySequence,wallet.address,1_000_000_000])
     let block=await rpc(1,'oth_submit',[[funded]])
-    const count=64
-    const width=16
+    const usage=()=>ids.map(id=>lstatSync(journal(id)).size)
+    const initialBytes=usage()
+    const interruptions=[{start:24,end:40,offline:[1]}]
+    // In the second interval remove the newest signer plus a second signer
+    // on larger committees. The remaining committee is exactly a quorum.
+    if(soak)interruptions.push({start:80,end:112,offline:ids.slice(quorum)})
+    const recoveries=[]
+    const samples=[]
     const results=[]
-    let recoveredMs
+    const checkAccounts=async(id,completed)=>{
+      const [receiver,sender]=await Promise.all([to,wallet.address].map(addr=>rpc(id,'oth_getAccount',[addr])))
+      assert.equal(receiver.head.tip,block.hash)
+      assert.equal(sender.head.tip,block.hash)
+      assert.equal(receiver.account.balance,completed*width*1000)
+      assert.equal(sender.account.balance,1_000_000_000-completed*width*1000)
+      assert.equal(sender.account.nonce,completed*width)
+    }
     const beforeLoad=performance.now()
     for(let i=0;i<count;i++){
-      if(i===24)await stop([1])
-      if(i===40){
+      if(i%16===0)budget((count-i)*blockBudget,root)
+      const current=interruptions.find(x=>i>=x.start&&i<x.end)
+      if(current?.start===i)await stop(current.offline)
+      const past=interruptions.find(x=>x.end===i)
+      if(past){
         const startAt=performance.now()
-        await start('mixed',mixed,[1])
-        assert.equal((await rpc(1,'oth_getHead')).head.tip,block.hash)
-        recoveredMs=performance.now()-startAt
+        await start('mixed',mixed,past.offline)
+        for(const id of past.offline){
+          const synced=await rpc(id,'oth_sync')
+          assert.equal(synced.head.tip,block.hash)
+          await checkAccounts(id,i)
+        }
+        assert.deepEqual((await rpc(1,'oth_getPeerHealth')).synced,ids)
+        recoveries.push({...past,recoveredMs:performance.now()-startAt})
       }
-      const active=i>=24&&i<40?ids.slice(1):ids
+      const active=ids.filter(id=>!current?.offline.includes(id))
       const id=active[i%active.length]
       const begin=performance.now()
-      const txs=Array.from({length:width},(_,j)=>signTx(wallet,i*width+j+1,
-        {network:old.network,type:'transfer',to,amount:1000}))
+      const txs=soak
+        ?await signTransfers04(wallet,old.network,i*width+1,Array.from({length:width},()=>({to,amount:1000})))
+        :Array.from({length:width},(_,j)=>signTx(wallet,i*width+j+1,
+          {network:old.network,type:'transfer',to,amount:1000}))
       const signed=performance.now()
       const parent=block.hash
       block=await rpc(id,'oth_submit',[txs])
@@ -408,25 +494,47 @@ try{
       assert.equal(block.height,height+2+i)
       assert.deepEqual(block.txs,txs)
       assert.deepEqual(block.votes.map((v)=>v.id).sort(),active)
-      for(const seat of active){
-        const row=await rpc(seat,'oth_getAccount',[to])
-        assert.equal(row.head.tip,block.hash)
-        assert.equal(row.account.balance,(i+1)*width*1000)
+      for(const tx of txs){
+        assert.equal(Buffer.from(tx.publicKey,'base64')[0],4)
+        assert.equal(Buffer.from(tx.signature,'base64')[0],4)
       }
+      for(const seat of active)await checkAccounts(seat,i+1)
       results.push({peers:active.length,signingMs:signed-begin,consensusMs:finalized-signed,
         totalMs:finalized-begin,bytes:Buffer.byteLength(JSON.stringify(block))})
+      if((i+1)%16===0)samples.push({blocks:i+1,elapsedMs:performance.now()-beforeLoad,journalBytes:usage()})
     }
     const elapsed=performance.now()-beforeLoad
+    assert.equal(recoveries.length,interruptions.length)
+    const afterBytes=usage()
+    const journalGrowth=ids.map((id,i)=>{
+      const delta=afterBytes[i]-initialBytes[i]
+      assert(delta>0)
+      return {id,beforeBytes:initialBytes[i],afterBytes:afterBytes[i],delta,bytesPerTransaction:delta/(count*width)}
+    })
+    // This is additional independent replay after the measured interval.
+    // Require every local seat's complete certified history to reach the tip.
+    const replayAt=performance.now()
+    for(const id of ids){
+      const checked=run(['validate',old.genesis],{port:reader(id),timeout:120000})
+      assert.equal(checked.tip,block.hash)
+      assert.equal(checked.height,block.height)
+    }
+    const replayMs=performance.now()-replayAt
     const rate=(list,ms)=>Math.round(100000*list.length*width/ms)/100
     const summarize=(list)=>({
       blocks:list.length,
       withSigningTps:rate(list,list.reduce((n,r)=>n+r.totalMs,0)),
       preSignedTps:rate(list,list.reduce((n,r)=>n+r.consensusMs,0)),
+      p95SigningMs:list.map(r=>r.signingMs).sort((a,b)=>a-b)[Math.ceil(list.length*.95)-1],
+      p95ConsensusMs:list.map(r=>r.consensusMs).sort((a,b)=>a-b)[Math.ceil(list.length*.95)-1],
       bytes:list.reduce((n,r)=>n+r.bytes,0)
     })
-    console.log(JSON.stringify({singleHost:true,transactions:count*width,blocks:count,transactionsPerBlock:width,
-      checkedEveryActiveTip:true,offlineSeat:1,recoveredMs,elapsedMs:elapsed,observedWallTps:rate(results,elapsed),
-      full:summarize(results.filter(r=>r.peers===seats)),outage:summarize(results.filter(r=>r.peers===seats-1)),finalHeight:block.height}))
+    console.log(JSON.stringify({singleHost:true,seats,quorum,suite:4,publicLaunch:false,transactions:count*width,
+      blocks:count,transactionsPerBlock:width,signing:soak?'parallel':'serial',checkedEveryActiveTip:true,
+      checkedBothBalancesAndNonce:true,offlineSeat:1,recoveredMs:recoveries[0].recoveredMs,
+      recoveries,elapsedMs:elapsed,observedWallTps:rate(results,elapsed),journalGrowth,samples,
+      replayedSeats:seats,replayMs,full:summarize(results.filter(r=>r.peers===seats)),
+      outage:summarize(results.filter(r=>r.peers<seats)),finalHeight:block.height}))
   }
 }finally{
   watch?.terminate()

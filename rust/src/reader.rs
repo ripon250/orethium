@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "grouping.rs"]
+mod grouping;
+
 struct Reader {
     source: Sources,
     last_stream_refresh: Option<Instant>,
@@ -176,7 +179,7 @@ impl Submission {
 /// This path must never relay the envelope or insert a transaction into a queue.
 fn simulate(source: &Sources, head: &Progress, rows: &[Value]) -> Result<Value> {
     let state = source.replica.state();
-    crate::journal::require_suite04(&json!({"txs":rows}))?;
+    crate::journal::require_transfers04(rows)?;
     let wall: u64 = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_millis()
@@ -414,7 +417,12 @@ impl<'a> Companion<'a> {
     }
 }
 
-fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u16, Value)> {
+fn receive(
+    socket: &mut TcpStream,
+    shared: &Shared,
+    queue: Option<&grouping::Queue>,
+) -> Result<(u16, Value)> {
+    let writable = queue.is_some();
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut bytes = [0u8; 4096];
     let mut used = 0;
@@ -451,7 +459,15 @@ fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u
         if !writable && let Some(request) = Companion::parse(&header.path)? {
             return request.read(&mut state.source);
         }
-        return read(&mut state.source, &header.path);
+        let (status, mut response) = read(&mut state.source, &header.path)?;
+        if writable && header.path == "/api/capabilities" && status == 200 {
+            response["methods"]
+                .as_array_mut()
+                .ok_or("Invalid capabilities")?
+                .push(json!("oth_submitGrouped"));
+            response["maxGroup"] = json!(16);
+        }
+        return Ok((status, response));
     }
     if header.size >= REQUEST_LIMIT as usize && (!writable || header.size > 3 * 1024 * 1024) {
         // Always discard rejected payloads within the HTTP framing and time
@@ -480,10 +496,26 @@ fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u
         body.extend_from_slice(&bytes[..count]);
     }
     let Envelope { id } = serde_json::from_slice(&body)?;
+    let parsed = writable
+        .then(|| serde_json::from_slice::<super::Query>(&body).ok())
+        .flatten();
+    if let Some(queue) = queue
+        && parsed
+            .as_ref()
+            .is_some_and(|q| q.method == "oth_submitGrouped")
+    {
+        if body.len() > 80 * 1024 {
+            return Err(std::io::Error::from(ErrorKind::FileTooLarge).into());
+        }
+        return Ok((
+            200,
+            grouping::enqueue(queue, parsed.ok_or("Invalid transfer")?),
+        ));
+    }
     let mut state = shared.lock().map_err(|_| "Replica unavailable")?;
     state.last_stream_refresh = None;
     let reply = if writable
-        && let Ok(q) = serde_json::from_slice::<super::Query>(&body)
+        && let Some(q) = parsed
         && matches!(
             q.method.as_str(),
             "oth_submitVerified" | "oth_submitActions" | "oth_simulateActions"
@@ -504,8 +536,8 @@ fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u
     Ok((200, reply))
 }
 
-fn serve(mut socket: TcpStream, shared: Shared, writable: bool) -> Result<()> {
-    let (status, value) = receive(&mut socket, &shared, writable).unwrap_or_else(|error| {
+fn serve(mut socket: TcpStream, shared: Shared, queue: Option<grouping::Queue>) -> Result<()> {
+    let (status, value) = receive(&mut socket, &shared, queue.as_ref()).unwrap_or_else(|error| {
         let status = match error
             .downcast_ref::<std::io::Error>()
             .map(std::io::Error::kind)
@@ -573,6 +605,11 @@ fn run(args: &[String], writable: bool) -> Result<()> {
         source,
         last_stream_refresh: None,
     }));
+    let queue = if writable {
+        Some(grouping::start(state.clone())?)
+    } else {
+        None
+    };
     let mut ready = json!({"port":bound,"genesis":pin});
     if writable {
         ready["writable"] = json!(true);
@@ -593,9 +630,10 @@ fn run(args: &[String], writable: bool) -> Result<()> {
             continue;
         }
         let shared = state.clone();
+        let queue = queue.clone();
         thread::Builder::new().stack_size(8 << 20).spawn(move || {
             let _permit = permit;
-            let _ = serve(socket, shared, writable);
+            let _ = serve(socket, shared, queue);
         })?;
     }
     Err("Reader stopped".into())

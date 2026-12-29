@@ -338,7 +338,7 @@ fn verify_pair(orders: &[Value; 2], signed: &[Signed; 2]) -> Result<Vec<Value>> 
         serde_json::to_value(&signed[0])?,
         serde_json::to_value(&signed[1])?,
     ];
-    crate::journal::require_suite04(&json!({"txs":txs}))?;
+    crate::journal::require_transfers04(txs.as_ref())?;
     for (tx, order) in txs.iter().zip(orders) {
         for name in ["chainId", "from", "nonce", "action"] {
             if tx[name] != order[name] {

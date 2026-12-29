@@ -88,12 +88,48 @@ function Confirm-UnsignedContainer([string]$Path){
         } finally { $zip.Dispose() }
     } finally { $file.Dispose() }
 }
+# Android 9+ only requires v2/v3. Signing must not insert, remove or
+# rewrite a ZIP member, including native code and offline WebView assets.
+function Read-ApkPayload([string]$Path){
+    $archive=[IO.Compression.ZipFile]::OpenRead($Path)
+    try {
+        $members=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
+        $size=0
+        $chunk=[byte[]]::new(65536)
+        foreach($entry in $archive.Entries){
+            $size+=$entry.Length
+            if($size -gt 256MB -or $entry.Length -gt 64MB){throw 'Unexpected APK payload size'}
+            $stream=$entry.Open()
+            $digest=[Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
+            try {
+                $count=0
+                while(($read=$stream.Read($chunk,0,$chunk.Length)) -gt 0){
+                    $count+=$read
+                    if($count -gt $entry.Length){throw 'Oversized APK member'}
+                    $digest.AppendData($chunk,0,$read)
+                }
+                if($count -ne $entry.Length){throw 'Truncated APK member'}
+                $members.Add($entry.FullName,[Convert]::ToHexString($digest.GetHashAndReset()))
+            } finally { $stream.Dispose(); $digest.Dispose() }
+        }
+        $required=switch($Name.ToLowerInvariant()){
+            'localwallet' { 'lib/arm64-v8a/liboth_wallet.so','assets/index.html','assets/wallet.js','assets/wallet.css' }
+            'phoneminer' { 'assets/phone.html' }
+        }
+        foreach($nameInApk in $required){
+            if(!$members.ContainsKey($nameInApk) -or $archive.GetEntry($nameInApk).Length -eq 0){
+                throw 'Missing required Android payload'
+            }
+        }
+        return $members
+    } finally { $archive.Dispose() }
+}
 function Confirm-Apk([string]$Path){
     & $align -c -P 16 4 $Path
     if($LASTEXITCODE -ne 0){throw 'Require a 16 KB aligned APK'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev.orethium\.$Name' versionCode='26' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev.orethium\.$Name' versionCode='27' versionName='0\.11\.0' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
         throw 'Unexpected package, version, SDK or debug settings'
@@ -121,11 +157,12 @@ try {
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'Unsigned APK digest mismatch'}
     Confirm-UnsignedContainer $copy
     Confirm-Apk $copy
+    $reviewed=Read-ApkPayload $copy
     & $java -jar $signer verify $copy 2>$null | Out-Null
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        [pscustomobject]@{Package="dev.orethium.$Name";Build=26;InputSha256=$InputSha256;Signed=$false}
+        [pscustomobject]@{Package="dev.orethium.$Name";Build=27;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
         return
     }
     & $keytool -exportcert -alias $Alias -keystore $store -storepass:env OTH_PUBLISH_STORE_PASS -file $certificate
@@ -138,9 +175,16 @@ try {
             throw 'Require a currently valid non-debug certificate'
         }
     } finally { $cert.Dispose() }
-    & $java -jar $signer sign --ks $store --ks-key-alias $Alias --ks-pass env:OTH_PUBLISH_STORE_PASS --key-pass env:OTH_PUBLISH_KEY_PASS --v3-signing-enabled true --v4-signing-enabled false --out $signed $copy
+    & $java -jar $signer sign --ks $store --ks-key-alias $Alias --ks-pass env:OTH_PUBLISH_STORE_PASS --key-pass env:OTH_PUBLISH_KEY_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $signed $copy
     if($LASTEXITCODE -ne 0){throw 'APK signing failed'}
     Confirm-Apk $signed
+    $output=Read-ApkPayload $signed
+    if($reviewed.Count -ne $output.Count){throw 'APK member count changed during signing'}
+    foreach($member in $reviewed.Keys){
+        if(!$output.ContainsKey($member) -or $reviewed[$member] -cne $output[$member]){
+            throw 'APK payload changed during signing'
+        }
+    }
     $proof=& $java -jar $signer verify --verbose --print-certs $signed
     if($LASTEXITCODE -ne 0 -or !($proof -ceq 'Verified using v3 scheme (APK Signature Scheme v3): true')){
         throw 'APK v3 verification failed'
@@ -151,7 +195,7 @@ try {
     }
     $hash=(Get-FileHash -LiteralPath $signed).Hash
     [IO.File]::Move($signed,$dest)
-    [pscustomobject]@{Package="dev.orethium.$Name";Build=26;Sha256=$hash;CertificateSha256=$PublisherSha256}
+    [pscustomobject]@{Package="dev.orethium.$Name";Build=27;Sha256=$hash;CertificateSha256=$PublisherSha256;Entries=$output.Count;PayloadVerified=$true}
 } finally {
     foreach($path in $copy,$certificate,$signed){
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}

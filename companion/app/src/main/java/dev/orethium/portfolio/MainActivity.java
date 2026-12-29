@@ -42,7 +42,7 @@ public final class MainActivity extends Activity {
     private EditText walletField, genesisField;
     private TextView status, details;
     private Button refresh;
-    private CheckBox legacyReader;
+    private Reader reader=Reader.CURRENT;
     private String address, pin, lastTip;
     private long lastHeight=-1;
     private int generation;
@@ -120,13 +120,8 @@ public final class MainActivity extends Activity {
         walletField=field("PUBLIC WALLET ADDRESS","OTH…   •   Case sensitive");
         genesisField=field("TRUSTED GENESIS HASH","64 hexadecimal characters");
         line(form,"USE THE HASH FROM YOUR NODE OPERATOR. NEVER ENTER A RECOVERY PHRASE, PASSWORD OR PRIVATE KEY.",12,MUTED);
-        legacyReader=new CheckBox(this);
-        legacyReader.setText("USE COMPATIBILITY PORT 19749");
-        legacyReader.setTextColor(MUTED);
-        legacyReader.setTextSize(12);
-        legacyReader.setTypeface(Typeface.MONOSPACE);
-        legacyReader.setMinHeight(dp(48));
-        form.addView(legacyReader);
+        Button selectReader=button(form,"",false,null);
+        selectReader.setSaveEnabled(false);
         button(form,"WATCH ADDRESS  →",true,v->connect());
         details=line(page,"",12,MUTED); details.setVisibility(View.GONE);
         controls=new LinearLayout(this);
@@ -146,11 +141,26 @@ public final class MainActivity extends Activity {
         line(page,"",4,MUTED);
         TextView bridge=line(page,"",11,MINT);
         Runnable updatePort=()->{
-            int port=Reader.port(legacyReader.isChecked());
+            int port=reader.localPort;
+            selectReader.setText("READER   /   "+port+"    ▾");
             endpoint.setText("READ ONLY    /    127.0.0.1:"+port);
             bridge.setText("USB   /   ADB REVERSE TCP:"+port+" TCP:"+port);
         };
-        legacyReader.setOnCheckedChangeListener((v,checked)->updatePort.run());
+        selectReader.setOnClickListener(v->{
+            final Reader[] options=Reader.values();
+            String[] labels=new String[options.length];
+            for(int i=0;i<options.length;i++)labels[i]=options[i].label+"   /   "+options[i].localPort;
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("READ-ONLY USB READER")
+                .setSingleChoiceItems(labels,reader.ordinal(),(dialog,which)->{
+                    if(address==null){
+                        reader=options[which];
+                        updatePort.run();
+                    }
+                    dialog.dismiss();
+                })
+                .setNegativeButton("CANCEL",null).show();
+        });
         updatePort.run();
         line(page,"UPDATES EVERY 5 SECONDS WHILE OPEN. THE LOCAL READER CHECKS BLOCKS. THIS APP CANNOT SIGN OR SEND.",12,MUTED);
     }
@@ -209,11 +219,11 @@ public final class MainActivity extends Activity {
         if(manual){status.setTextColor(MUTED);status.setText("CHECKING LOCAL READER…");}
         final int check=generation;
         final String a=address,p=pin;
-        final Reader reader=new Reader(legacyReader.isChecked());
+        final Reader selected=reader;
         pending=worker.submit(()->{
             Snapshot snap=null;
             String error="READER OFFLINE   /   CHECK USB & ADB REVERSE";
-            try {snap=reader.read(a,p);}
+            try {snap=selected.read(a,p);}
             catch(Rejected e){error=e.getMessage();}
             catch(IOException e){/* Local connection unavailable. */}
             catch(Exception e){error="INVALID READER RESPONSE";}
@@ -284,11 +294,13 @@ public final class MainActivity extends Activity {
     private static final class Rejected extends Exception {
         Rejected(String message){super(message);}
     }
-    private static final class Reader {
+    // Select a specific local bridge. Do not try other ports after any error.
+    private enum Reader {
+        CURRENT(25019,"BUILD 27"),PREVIOUS(24919,"BUILD 26"),LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
         private final int localPort;
-        private static int port(boolean legacy){return legacy?19749:24919;}
-        Reader(boolean legacy){localPort=port(legacy);}
+        private final String label;
+        Reader(int port,String label){this.localPort=port;this.label=label;}
         private static final String WRONG="UNEXPECTED READER DATA";
         private static void check(boolean ok,String why)throws Rejected{
             if(!ok)throw new Rejected(why);
@@ -339,6 +351,11 @@ public final class MainActivity extends Activity {
                     &&number(status,"decimals")==6,"EXPECTED LOCAL READ-ONLY DEVNET");
             check(pin.equals(status.get("genesis")),"GENESIS HASH MISMATCH");
             check(Boolean.TRUE.equals(status.get("connected")),"READER OUT OF SYNC");
+            long seats=number(status,"validatorCount"),quorum=number(status,"quorum");
+            check(number(status,"validatorSuite")==4 &&
+                    ((seats==4 && quorum==3 && "devnet".equals(status.get("profile"))) ||
+                     (seats==7 && quorum==5 && "testnet".equals(status.get("profile")))),
+                    "EXPECTED HYBRID SUITE 04 AND A SUPPORTED COMMITTEE");
         }
         private static void asset(JSONObject a,String network,boolean nativeCoin,Snapshot snap)throws Exception{
             String sym=a.getString("symbol");
@@ -369,7 +386,8 @@ public final class MainActivity extends Activity {
             String network=status.getString("network");
             Snapshot snap=new Snapshot();
             snap.height=number(status,"height");snap.tip=status.getString("tip");
-            check(network.matches("[a-f0-9]{64}")&&snap.tip.matches("[a-f0-9]{64}"),WRONG);
+            check(network.matches("[a-f0-9]{64}")&&snap.tip.matches("[a-f0-9]{64}")
+                    &&(snap.height>0||pin.equals(snap.tip)),WRONG);
             int offset=0;long count=-1;
             do{
                 JSONObject page=get("/api/portfolio/"+address+"?limit=100&offset="+offset);
@@ -380,7 +398,7 @@ public final class MainActivity extends Activity {
                     asset(page.getJSONObject("native"),network,true,snap);
                     snap.nonce=number(page,"nonce");
                     snap.controller=page.getString("controller");
-                    check(snap.controller.matches("OTH[A-Za-z2-7]{51}[AQaq][A-Za-z2-7]{6}"),WRONG);
+                    check(hasWalletShape(snap.controller),WRONG);
                     snap.nfts=number(page,"nfts");
                     count=number(tokens,"total");
                     check(count<=1000,"OVER 1,000 TOKENS   /   USE EXPLORER");

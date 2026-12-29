@@ -212,6 +212,10 @@ impl Catalog {
     }
 }
 
+pub(crate) fn verified_count(dir: &Path, pin: &str) -> Result<usize> {
+    Ok(Catalog::load(dir, pin)?.items.len())
+}
+
 pub fn verify_catalog(args: &[String]) -> Result<()> {
     let [dir, pin] = args else {
         return Err("Expected directory and manifest SHA-256".into());

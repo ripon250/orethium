@@ -52,7 +52,9 @@ const MAX_IDLE: Duration = Duration::from_secs(8);
 const MAX_LIFETIME: Duration = Duration::from_secs(30);
 // Loopback gets a short timeout. A dead Windows listener can otherwise
 // consume several seconds per priority probe before a replacement can vote.
-const CONNECT_LIMIT: Duration = Duration::from_millis(350);
+// This budget covers only TCP connect on this machine. Mutual TLS, peer
+// authentication and message deadlines retain their independent budgets.
+const CONNECT_LIMIT: Duration = Duration::from_millis(50);
 
 /// Public DER SubjectPublicKeyInfo for a separate vault-generated TLS key.
 pub fn transport_public_key(seed: &[u8; 32]) -> Result<String> {

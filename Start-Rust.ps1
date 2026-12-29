@@ -2,10 +2,12 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=24900,
-    [ValidateRange(1024,65535)][int]$SitePort=20026,
+    [ValidateRange(1024,65519)][int]$BasePort=25000,
+    [ValidateRange(1024,65535)][int]$SitePort=20027,
+    [ValidateRange(0,65535)][int]$ReaderPort=0,
+    [ValidateRange(0,65535)][int]$GatewayPort=0,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-26'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-27'),
     [string]$Downloads,
     [string]$ManifestSHA256,
     [string]$Fund,
@@ -17,6 +19,12 @@ param(
 $ErrorActionPreference='Stop'
 if (-not $IsWindows) { throw 'Use the native CLI and your own secret manager outside Windows.' }
 if ($SitePort -ge $BasePort -and $SitePort -lt $BasePort+17) {throw 'Choose a separate site port.'}
+foreach ($extraPort in @($ReaderPort,$GatewayPort)) {
+    if ($extraPort -and ($extraPort -lt 1024 -or $extraPort -eq $SitePort -or ($extraPort -ge $BasePort -and $extraPort -lt $BasePort+17))) {
+        throw 'Choose a distinct unprivileged reader or gateway port outside the committee range.'
+    }
+}
+if ($ReaderPort -and $GatewayPort -eq $ReaderPort) {throw 'The reader and gateway need different ports.'}
 if ($EnableLocalFaucet -and $Seats -ne 4) {throw 'The browser faucet is for the private four-seat Devnet only.'}
 if ($Downloads -or $ManifestSHA256) {
     if (!$Downloads -or $ManifestSHA256 -cnotmatch '^[a-f0-9]{64}$') {throw 'Supply a release directory and an independently verified lowercase SHA-256 digest.'}
@@ -84,6 +92,8 @@ if ($Fund) {
 }
 $group=$null
 $site=$null
+$reader=$null
+$gateway=$null
 try {
     $group=Start-OrethiumNativeProcess @('cluster','serve',$homeDir,$roster.commitment,'--supervised') $true
     if ($group.Message.genesis -cne $roster.genesis -or -not $group.Message.ready -or $group.Message.seats -ne $Seats -or $group.Message.rpcPort -ne ($BasePort+10)) {throw 'Enrollment mismatch.'}
@@ -92,12 +102,26 @@ try {
     if ($EnableLocalFaucet) { $argsForSite+=@('--local-faucet',$homeDir,$roster.commitment) }
     $site=Start-OrethiumNativeProcess ($argsForSite+@('--supervised')) ([bool]$EnableLocalFaucet)
     if ($site.Message.genesis -cne $roster.genesis -or $site.Message.suite -ne 4 -or $site.Message.publicLaunch -ne $false) {throw 'Unexpected site policy.'}
+    # Each listener owns a separate pinned replica. Limit its upstreams to
+    # four even on a seven-seat committee. The site follows all seven seats.
+    $sources=(0..3 | ForEach-Object { $BasePort+10+$_ }) -join ','
+    if ($ReaderPort) {
+        $reader=Start-OrethiumNativeProcess @('reader',$roster.genesis,$sources,"$ReaderPort",'--supervised') $false
+        if ($reader.Message.genesis -cne $roster.genesis -or $reader.Message.port -ne $ReaderPort -or $reader.Message.writable) {throw 'Unexpected reader policy.'}
+        Write-Output "Read-only replica http://127.0.0.1:$ReaderPort/api/status"
+    }
+    if ($GatewayPort) {
+        $gateway=Start-OrethiumNativeProcess @('gateway',$roster.genesis,$sources,"$GatewayPort",'--supervised') $false
+        if ($gateway.Message.genesis -cne $roster.genesis -or $gateway.Message.port -ne $GatewayPort -or $gateway.Message.writable -ne $true) {throw 'Unexpected gateway policy.'}
+        Write-Output "Signed payment gateway http://127.0.0.1:$GatewayPort/rpc"
+    }
     Write-Output "Orethium local Devnet http://127.0.0.1:$SitePort/"
     Write-Output "Genesis $($roster.genesis)"
-    while (-not $group.Process.HasExited -and -not $site.Process.HasExited) { Start-Sleep -Milliseconds 500 }
+    while (-not $group.Process.HasExited -and -not $site.Process.HasExited -and
+           (!$reader -or !$reader.Process.HasExited) -and (!$gateway -or !$gateway.Process.HasExited)) { Start-Sleep -Milliseconds 500 }
     throw 'A supervised service exited. Check the logs before restarting.'
 } finally {
-    foreach ($service in @($site,$group)) {
+    foreach ($service in @($gateway,$reader,$site,$group)) {
         if ($service) { $service.Process.StandardInput.Close(); [void]$service.Process.WaitForExit(5000); $service.Process.Dispose() }
     }
 }

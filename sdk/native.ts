@@ -23,6 +23,7 @@ export type NativeSimulation = Snapshot<{
   simulation:true; submitted:false; ids:string[]; projectedHeight:number;
   projectedStateRoot:string; timestamp:number; issued:number;
 }>;
+export type GroupedConfirmation = NativeConfirmation & {index:number;blockTransactions:number};
 export type NativeConfirmation = Snapshot<{ids:string[];previousTip:string}>;
 
 function checkAccount(a:NativeAccount,address:string) {
@@ -255,6 +256,7 @@ export class NativeReader {
         case -32003: throw Error('Stale preflight tip. Refresh the verified head');
         case -32004: throw Error('Unconfirmed submission. Reconcile original IDs before retrying');
         case -32005: throw Error('Gateway rejected the simulation');
+        case -32007: throw Error('Grouping unavailable or conflict. Reconcile original ID before retrying');
         case -32006: throw Error('Gateway reports rejection before submission');
       }
     }
@@ -275,7 +277,8 @@ export class NativeReader {
   }
   [write](anchor:NativeHead,signed:readonly Tx[],actions:boolean):Promise<NativeConfirmation>;
   [write](anchor:NativeHead,signed:readonly Tx[],actions:true,simulate:true):Promise<NativeSimulation>;
-  async [write](anchor:NativeHead,signed:readonly Tx[],actions:boolean,simulate=false):Promise<NativeConfirmation|NativeSimulation>{
+  [write](anchor:NativeHead,signed:readonly Tx[],actions:false,simulate:false,grouped:true):Promise<GroupedConfirmation>;
+  async [write](anchor:NativeHead,signed:readonly Tx[],actions:boolean,simulate=false,grouped=false):Promise<NativeConfirmation|NativeSimulation>{
     const {genesis,network,height,tip,transactions,votes,stateRoot,leaderOrder}=structuredClone(anchor);
     if(!Array.isArray(leaderOrder)||![4,7].includes(leaderOrder.length)||genesis!==this.#pin||!hex(tip)||!hex(network)||!amount(height)||!amount(transactions)||
       !hex(stateRoot)||!amount(votes)||new Set(leaderOrder).size!==leaderOrder.length||
@@ -308,7 +311,9 @@ export class NativeReader {
       if(height<this.#height||(height===this.#height&&tip!==this.#tip)||(this.#network&&network!==this.#network))
         throw Error('Stale or unpinned head');
     }
-    const method=simulate?'oth_simulateActions':actions?'oth_submitActions':'oth_submitVerified';
+    if(grouped&&(actions||simulate||batch.length!==1||batch[0].action.type!=='transfer'))
+      throw Error('Grouping accepts one ordinary transfer');
+    const method=grouped?'oth_submitGrouped':simulate?'oth_simulateActions':actions?'oth_submitActions':'oth_submitVerified';
     return this.#request(method,[tip,batch],result=>{
       const head=result.head;
       const linked=head.network===network&&head.leaderOrder.length===leaderOrder.length&&sameIds(result.ids,ids);
@@ -322,7 +327,10 @@ export class NativeReader {
         return;
       }
       const added=head.votes-votes;
-      if(!linked||result.previousTip!==tip||head.height!==height+1||head.transactions!==transactions+ids.length||
+      const count=grouped?result.blockTransactions:ids.length;
+      if(typeof count!=='number'||!Number.isSafeInteger(count)||count<1||
+        (grouped&&(count>16||typeof result.index!=='number'||!amount(result.index)||result.index>=count))||
+        !linked||result.previousTip!==tip||head.height!==height+1||head.transactions!==transactions+count||
         head.tip===tip||added<(leaderOrder.length===4?3:5)||added>leaderOrder.length||
         result.simulation!==undefined||result.submitted===false)
         throw Error('Unconfirmed receipt. Reconcile original IDs before retrying');
@@ -430,6 +438,8 @@ export type TransferBatchSigner=(network:string,firstNonce:number,payments:reado
 /** Explicit opt-in to the local Rust gateway. A timeout is an unknown outcome.
  * Reconcile the original IDs through receiptSummary() before retrying. */
 export class NativeGateway extends NativeReader {
+  /** Opt into sharing one certified block with disjoint payments. Never auto-retry. */
+  submitGrouped(head:NativeHead,signed:Tx){return this[write](head,[signed],false,false,true)}
   constructor(pin:string,port=19780){super(pin,port)}
   submitVerified(head:NativeHead,signed:readonly Tx[]){return this[write](head,signed,false)}
   /** Explicit opt-in for the action allowlist. Requires a writable gateway. */

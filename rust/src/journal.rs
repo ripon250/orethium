@@ -24,7 +24,10 @@ use std::{
 
 const MAX_ENTRY: usize = 4 * 1024 * 1024;
 pub(crate) fn require_suite04(candidate: &Value) -> Result<()> {
-    for tx in candidate["txs"].as_array().ok_or("Missing transactions")? {
+    require_transfers04(candidate["txs"].as_array().ok_or("Missing transactions")?)
+}
+pub(crate) fn require_transfers04(rows: &[Value]) -> Result<()> {
+    for tx in rows {
         for (field, size) in [("publicKey", 2001usize), ("signature", 38974usize)] {
             let wire = tx[field].as_str().ok_or("Expected signed transaction")?;
             if wire.len() != size.div_ceil(3) * 4

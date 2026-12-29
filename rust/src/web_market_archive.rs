@@ -12,11 +12,19 @@ use std::collections::BTreeMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::Path;
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-const MAX_EVENTS: usize = 250_000;
-const MAX_BYTES: u64 = 128 * 1024 * 1024;
+const MAX_EVENTS: usize = 8_000_000;
+const MAX_BYTES: u64 = 4 * 1024 * 1024 * 1024;
+const MAX_MARKETS: usize = 8_192;
+const MAX_TRADER_PAIRS: usize = 250_000;
+const MAX_PENDING: usize = 16_384;
 const MAX_ROW: usize = 4096;
+const PAGE_ROWS: usize = 64;
+const ENTRY_BYTES: usize = 8 + 2 + 32;
+const PAGE_BYTES: usize = PAGE_ROWS * ENTRY_BYTES;
+const _: () = assert!(PAGE_BYTES <= MAX_ROW);
 
 fn scratch(directory: &Path) -> Result<File> {
     if !fs::symlink_metadata(directory)?.is_dir() {
@@ -46,64 +54,160 @@ fn scratch(directory: &Path) -> Result<File> {
     Ok(file)
 }
 
+// The in-memory root commits to a complete page of row descriptors. Only
+// deserialize offsets / lengths after verifying the page against its root.
+// All entry bytes are created from the verified replay in this process.
 struct Entry {
     offset: u64,
     size: u16,
     digest: [u8; 32],
 }
+impl Entry {
+    fn new(offset: u64, data: &[u8]) -> Result<Self> {
+        Ok(Self {
+            offset,
+            size: data.len().try_into()?,
+            digest: Sha3_256::digest(data).into(),
+        })
+    }
+
+    fn read(&self, file: &mut File, before: u64) -> Result<Vec<u8>> {
+        let size = usize::from(self.size);
+        if !(1..=MAX_ROW).contains(&size)
+            || self
+                .offset
+                .checked_add(u64::from(self.size))
+                .is_none_or(|end| end > before)
+        {
+            return Err("Invalid market archive extent".into());
+        }
+        let mut bytes = vec![0; size];
+        file.seek(SeekFrom::Start(self.offset))?;
+        file.read_exact(&mut bytes)?;
+        if <[u8; 32]>::from(Sha3_256::digest(&bytes)) != self.digest {
+            return Err("Unverified market archive data".into());
+        }
+        Ok(bytes)
+    }
+
+    fn entries(&self, file: &mut File, before: u64) -> Result<Vec<Self>> {
+        if usize::from(self.size) != PAGE_BYTES {
+            return Err("Invalid market index page".into());
+        }
+        self.read(file, before)?
+            .as_chunks::<ENTRY_BYTES>()
+            .0
+            .iter()
+            .map(|item| {
+                Ok(Self {
+                    offset: u64::from_le_bytes(item[..8].try_into()?),
+                    size: u16::from_le_bytes(item[8..10].try_into()?),
+                    digest: item[10..].try_into()?,
+                })
+            })
+            .collect()
+    }
+}
+
+#[derive(Default)]
+struct History {
+    pages: Vec<Entry>,
+    tail: Vec<Entry>,
+}
+impl History {
+    fn len(&self) -> usize {
+        self.pages.len() * PAGE_ROWS + self.tail.len()
+    }
+
+    fn seal(&mut self, file: &mut File, offset: u64) -> Result<()> {
+        let mut page = Vec::with_capacity(PAGE_BYTES);
+        for row in &self.tail {
+            page.extend_from_slice(&row.offset.to_le_bytes());
+            page.extend_from_slice(&row.size.to_le_bytes());
+            page.extend_from_slice(&row.digest);
+        }
+        file.write_all(&page)?;
+        self.pages.push(Entry::new(offset, &page)?);
+        self.tail.clear();
+        Ok(())
+    }
+}
 
 struct Store {
-    file: File,
-    entries: BTreeMap<String, Vec<Entry>>,
+    // Concurrent queries must not move the file cursor under another read.
+    file: Mutex<File>,
+    entries: BTreeMap<String, History>,
     bytes: u64,
+    index_bytes: u64,
     count: usize,
 }
 impl Store {
     fn push(&mut self, symbol: &str, row: Value) -> Result<()> {
         let data = serde_json::to_vec(&row)?;
+        if self.count >= MAX_EVENTS
+            || data.len() > MAX_ROW
+            || (self.entries.len() >= MAX_MARKETS && !self.entries.contains_key(symbol))
+        {
+            return Err("Market archive at capacity".into());
+        }
+        let history = self.entries.entry(symbol.to_owned()).or_default();
+        let seal = history.tail.len() + 1 == PAGE_ROWS;
+        let added = if seal { PAGE_BYTES as u64 } else { 0 };
         let end = self
             .bytes
             .checked_add(data.len() as u64)
             .ok_or("Size overflow")?;
-        if self.count >= MAX_EVENTS || data.len() > MAX_ROW || end > MAX_BYTES {
-            return Err("Market archive at capacity".into());
-        }
-        if self.file.seek(SeekFrom::End(0))? != self.bytes {
+        let total = end
+            .checked_add(added)
+            .filter(|&n| n <= MAX_BYTES)
+            .ok_or("Market archive byte capacity reached")?;
+        let file = self
+            .file
+            .get_mut()
+            .map_err(|_| "Market archive unavailable")?;
+        if file.seek(SeekFrom::End(0))? != self.bytes {
             return Err("Market archive changed length".into());
         }
-        self.file.write_all(&data)?;
-        // The lookup table and commitments live only in trusted process
-        // memory. Disk bytes cannot select offsets, lengths or digest values.
-        self.entries
-            .entry(symbol.to_owned())
-            .or_default()
-            .push(Entry {
-                offset: self.bytes,
-                size: data.len().try_into()?,
-                digest: Sha3_256::digest(&data).into(),
-            });
+        file.write_all(&data)?;
+        history.tail.push(Entry::new(self.bytes, &data)?);
+        if seal {
+            history.seal(file, end)?;
+            self.index_bytes += added;
+        }
         self.count += 1;
-        self.bytes = end;
+        self.bytes = total;
         Ok(())
     }
 
     fn page(&self, symbol: &str, offset: usize, limit: usize) -> Result<(usize, Vec<Value>)> {
-        if !(1..=100).contains(&limit) || self.file.metadata()?.len() != self.bytes {
+        let mut file = self.file.lock().map_err(|_| "Market archive unavailable")?;
+        if !(1..=100).contains(&limit) || file.metadata()?.len() != self.bytes {
             return Err("Invalid market event page or archive length".into());
         }
-        let entries = self.entries.get(symbol).ok_or("Missing market history")?;
-        let mut rows = Vec::with_capacity(limit);
-        let mut file = &self.file;
-        for row in entries.iter().rev().skip(offset).take(limit) {
-            let mut data = vec![0u8; row.size as usize];
-            file.seek(SeekFrom::Start(row.offset))?;
-            file.read_exact(&mut data)?;
-            if <[u8; 32]>::from(Sha3_256::digest(&data)) != row.digest {
-                return Err("Unverified market archive event".into());
+        let history = self.entries.get(symbol).ok_or("Missing market history")?;
+        let total = history.len();
+        let mut end = total.saturating_sub(offset);
+        let start = end.saturating_sub(limit);
+        let mut rows = Vec::with_capacity(end - start);
+        // Jump directly to the requested range. Even the oldest 100-event
+        // query needs at most three authenticated index-page reads.
+        while end > start {
+            let number = (end - 1) / PAGE_ROWS;
+            let base = number * PAGE_ROWS;
+            let decoded;
+            let (entries, before) = if let Some(root) = history.pages.get(number) {
+                decoded = root.entries(&mut file, self.bytes)?;
+                (&decoded, root.offset)
+            } else {
+                (&history.tail, self.bytes)
+            };
+            let first = start.max(base);
+            for entry in entries[first - base..end - base].iter().rev() {
+                rows.push(serde_json::from_slice(&entry.read(&mut file, before)?)?);
             }
-            rows.push(serde_json::from_slice(&data)?);
+            end = first;
         }
-        Ok((entries.len(), rows))
+        Ok((total, rows))
     }
 }
 
@@ -132,10 +236,11 @@ impl Archive {
             head: head.clone(),
             index: MarketIndex::default(),
             store: Store {
-                file: scratch(directory)?,
+                file: Mutex::new(scratch(directory)?),
                 entries: BTreeMap::new(),
                 count: 0,
                 bytes: 0,
+                index_bytes: 0,
             },
             unavailable: AtomicBool::new(false),
         })
@@ -156,6 +261,8 @@ impl Archive {
                     self.store.push(symbol, row)
                 })
                 .is_err()
+            || self.index.counts().0 > MAX_TRADER_PAIRS
+            || self.index.counts().1 > MAX_PENDING
         {
             self.unavailable.store(true, Ordering::Relaxed);
             return;
@@ -193,9 +300,14 @@ impl Archive {
     }
 
     pub(super) fn status(&self, head: &Progress) -> Value {
+        let (trader_pairs, pending) = self.index.counts();
         json!({"enabled":true,"ready":self.projection(head).is_ok(),
             "genesis":head.genesis,"network":head.network,"height":head.height,"tip":head.tip,
             "indexedHeight":self.head.height,"events":self.store.count,"bytes":self.store.bytes,
+            "pageRows":PAGE_ROWS,"indexBytes":self.store.index_bytes,
+            "markets":self.store.entries.len(),"maxMarkets":MAX_MARKETS,
+            "pending":pending,"maxPending":MAX_PENDING,
+            "traderPairs":trader_pairs,"maxTraderPairs":MAX_TRADER_PAIRS,
             "maxEvents":MAX_EVENTS,"maxBytes":MAX_BYTES})
     }
 }
@@ -289,6 +401,7 @@ mod tests {
                 json!({"id":"stream","from":"maker","action":{"type":"fundStream","symbol":"ORB","amount":1_000,"startsAt":1,"endsAt":3,"to":"bob"}}),
             ],
         );
+        assert_eq!(a.status(&h)["pending"], 3);
         advance(
             &mut a,
             &mut h,
@@ -311,6 +424,119 @@ mod tests {
         assert_eq!(list[3]["from"], "maker");
         assert_eq!(list[3]["to"], "bob");
         assert_eq!(list[3]["creatorFee"], 20);
+        assert_eq!(a.status(&h)["traderPairs"], 2);
+        assert_eq!(a.status(&h)["pending"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn interleaved_pages_match_projection_across_boundaries() -> Result<()> {
+        let mut h = genesis();
+        let mut a = Archive::open(&h, &std::env::temp_dir())?;
+        let mut other = token();
+        other["action"]["symbol"] = json!("SUN");
+        other["id"] = json!("other");
+        advance(&mut a, &mut h, &[token(), other]);
+        for i in 1..=PAGE_ROWS * 3 {
+            let transfer = |symbol: &str| {
+                json!({"id":format!("{symbol}{i}"),"from":"maker",
+                    "action":{"type":"sendToken","to":"other","amount":i,"symbol":symbol}})
+            };
+            advance(&mut a, &mut h, &[transfer("ORB"), transfer("SUN")]);
+        }
+        assert_eq!(a.status(&h)["indexBytes"], PAGE_BYTES * 6);
+        assert_eq!(a.status(&h)["markets"], 2);
+        for market in ["ORB", "SUN"] {
+            for offset in [0, 1, 62, 63, 64, 65, 93, 120, 190, 193, usize::MAX] {
+                let (total, rows) = a.page(&h, market, offset, 100)?;
+                assert_eq!(total, 193);
+                let ids: Vec<_> = rows.iter().map(|r| r["id"].as_str().unwrap()).collect();
+                let expected: Vec<_> = (0..193)
+                    .rev()
+                    .skip(offset)
+                    .take(100)
+                    .map(|i| {
+                        if i == 0 {
+                            if market == "ORB" {
+                                "a".to_owned()
+                            } else {
+                                "other".to_owned()
+                            }
+                        } else {
+                            format!("{market}{i}")
+                        }
+                    })
+                    .collect();
+                assert_eq!(ids, expected);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn disk_index_and_rows_each_require_their_commitment() -> Result<()> {
+        for damage_index in [false, true] {
+            let mut h = genesis();
+            let mut a = Archive::open(&h, &std::env::temp_dir())?;
+            advance(&mut a, &mut h, &[token()]);
+            for i in 1..PAGE_ROWS {
+                advance(
+                    &mut a,
+                    &mut h,
+                    &[
+                        json!({"id":i.to_string(),"from":"maker","action":{"type":"sendToken",
+                        "to":"other","amount":1,"symbol":"ORB"}}),
+                    ],
+                );
+            }
+            let root_offset = a.store.entries["ORB"].pages[0].offset;
+            let file = a.store.file.get_mut().unwrap();
+            file.seek(SeekFrom::Start(if damage_index { root_offset } else { 0 }))?;
+            file.write_all(&[0xff; 8])?;
+            assert!(a.page(&h, "ORB", PAGE_ROWS - 1, 1).is_err());
+            assert_eq!(a.status(&h)["ready"], false);
+            assert!(a.page(&h, "ORB", 0, 1).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn sparse_history_exceeds_both_previous_limits() -> Result<()> {
+        let h = genesis();
+        let mut a = Archive::open(&h, &std::env::temp_dir())?;
+        // Synthetic store rows exercise the actual file, serialization and
+        // commitments. No validator traffic or performance claim is implied.
+        let body = "x".repeat(540);
+        let total = 250_001;
+        for i in 0..total {
+            a.store.push("ORB", json!({"n":i,"body":body}))?;
+        }
+        let history = &a.store.entries["ORB"];
+        assert_eq!(history.pages.len(), total / PAGE_ROWS);
+        assert_eq!(history.tail.len(), total % PAGE_ROWS);
+        assert_eq!(
+            a.store.index_bytes,
+            (history.pages.len() * PAGE_BYTES) as u64
+        );
+        assert!(a.store.bytes - a.store.index_bytes > 128 * 1024 * 1024);
+        assert_eq!(a.store.page("ORB", total - 1, 1)?.1[0]["n"], 0);
+        assert_eq!(a.store.page("ORB", 0, 1)?.1[0]["n"], total - 1);
+        Ok(())
+    }
+
+    #[test]
+    fn archive_byte_budget_includes_committing_the_pending_page() -> Result<()> {
+        let h = genesis();
+        let mut a = Archive::open(&h, &std::env::temp_dir())?;
+        for i in 1..PAGE_ROWS {
+            a.store.push("ORB", json!(i))?;
+        }
+        let before = a.store.bytes;
+        a.store.bytes = MAX_BYTES - PAGE_BYTES as u64;
+        let error = a.store.push("ORB", json!(0)).unwrap_err();
+        assert_eq!(error.to_string(), "Market archive byte capacity reached");
+        assert_eq!(a.store.file.get_mut().unwrap().metadata()?.len(), before);
+        assert_eq!(a.store.count, PAGE_ROWS - 1);
         Ok(())
     }
     #[test]
@@ -318,11 +544,11 @@ mod tests {
         let mut h = genesis();
         let mut a = Archive::open(&h, &std::env::temp_dir())?;
         advance(&mut a, &mut h, &[token()]);
-        a.store.file.rewind()?;
-        a.store.file.write_all(&[0])?;
+        a.store.file.get_mut().unwrap().rewind()?;
+        a.store.file.get_mut().unwrap().write_all(&[0])?;
         assert!(a.page(&h, "ORB", 0, 1).is_err());
         assert_eq!(a.status(&h)["ready"], false);
-        a.store.file.set_len(0)?;
+        a.store.file.get_mut().unwrap().set_len(0)?;
         assert!(a.store.page("ORB", 0, 1).is_err());
 
         let mut h = genesis();

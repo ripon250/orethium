@@ -623,6 +623,23 @@ impl Ballot {
     }
 }
 
+/// Check the detached, single-payment field trial against its pinned roster.
+/// This certificate alone makes no statement about previous ledger execution.
+#[cfg(feature = "node")]
+pub(crate) fn field_certificate(keys: &[String], value: &Value) -> Result<()> {
+    let committee = validator_keys(keys)?;
+    let block: Block = serde_json::from_value(value.clone())?;
+    if committee.iter().any(|key| key.suite() != 4)
+        || block.handoff.is_some()
+        || block.txs.len() != 1
+        || block.hash != digest("BLOCK", &block.body())?
+    {
+        return Err("Expected a certified Suite 04 trial block".into());
+    }
+    block.check_limits(committee.len() as u8)?;
+    verify_votes(&block, &committee)
+}
+
 fn verify_votes(block: &Block, keys: &[ValidatorKey]) -> Result<()> {
     let threshold = usize::from(quorum_for(keys.len())?);
     if !(threshold..=keys.len()).contains(&block.votes.len()) {

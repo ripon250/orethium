@@ -1,12 +1,13 @@
 # Orethium local API changes in 0.11
 
-## Build 26 native APIs
+## Build 27 native APIs
 
-The [native guide](docs/BUILD-26.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-27.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|
-| GET /api/markets/archive | Reports the bounded market history index and replay tip |
+| GET /api/markets/archive | Reports the certified replay tip, row and byte budgets, indexBytes, pageRows, market, trader pair and pending position counts and limits |
+| oth_submitGrouped | Writable Rust gateway only. Pass [tip, [transfer]]. Returns head, previousTip, ids, index and blockTransactions for an independently signed transfer in a shared block |
 | GET /api/token/SYMBOL/activity?offset=0&limit=25 | Use the first response tip as the tip parameter for subsequent pages |
 | GET /api/records/COLLECTION | Up to 25 verified rows and a continuation cursor |
 | GET /api/records/COLLECTION/CURSOR | The next page at the same tip |
@@ -34,7 +35,7 @@ The verified gateway checks the current tip, network, ordered batch, action allo
 
 ## Build 23 native application services
 
-Use [the native portal](docs/PORTAL-23.md) for browser wallet and mining sessions and [the pool protocol](docs/POOL-23.md) for reviewed mining distributions. The native gateway JSON-RPC method `oth_submitActions` accepts two parameters, a verified head hash and 1 to 48 signed transactions. The action allowlist covers transfer, multiTransfer, stake, unstake, claimRewards, sendToken and mine. The aggregate JSON must fit the three MiB gateway bound. The reply returns the certified head, previous tip and transaction IDs in submission order. Reconcile the IDs on an uncertain result. Never send a seed or password to RPC.
+Use [the native portal](docs/PORTAL-23.md) for browser wallet and mining sessions and [the pool protocol](docs/POOL-23.md) for reviewed mining distributions. The native gateway JSON-RPC method `oth_submitActions` accepts two parameters, a verified head hash and 1 to 48 signed transactions. Query GET /api/capabilities on that gateway for the current action allowlist. The separate opt-in grouped transfer method accepts at most 80 KiB of JSON. Code -32007 indicates queue or address contention. A stale preflight returns -32003, local rejection returns -32006, and uncertain delivery returns -32004. Check the original ID before retrying. The aggregate JSON must fit the three MiB gateway bound. The reply returns the certified head, previous tip and transaction IDs in submission order. Reconcile the IDs on an uncertain result. Never send a seed or password to RPC.
 
 
 Read [the 0.11 integration guide](FEATURES-11.md#data-access) and [OpenAPI](http://127.0.0.1:19748/api/openapi.json) for the full node, merchant gateway and local mining relay.

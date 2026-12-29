@@ -775,11 +775,11 @@ impl std::fmt::Display for LocalRejection {
 
 impl std::error::Error for LocalRejection {}
 
-fn check_submission(state: &Value, height: u64, txs: &[Value]) -> Result<()> {
+pub(crate) fn check_submission(state: &Value, height: u64, txs: &[Value]) -> Result<()> {
     if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
         return Err("Invalid transaction count or size".into());
     }
-    crate::journal::require_suite04(&json!({"txs":txs}))?;
+    crate::journal::require_transfers04(txs)?;
     let timestamp = now()?.max(
         state["timestamp"]
             .as_u64()
@@ -806,7 +806,19 @@ pub(crate) fn submit_verified(
     let head = replica.progress()?;
     check_submission(replica.state(), head.height, &txs).map_err(LocalRejection)?;
     let client = crate::Client::with_timeout(port, std::time::Duration::from_secs(45));
-    let method = json!({"jsonrpc":"2.0","method":"oth_submit","id":1,"params":[txs]});
+    #[derive(Serialize)]
+    struct Submission<'a> {
+        jsonrpc: &'static str,
+        method: &'static str,
+        id: u32,
+        params: [&'a [Value]; 1],
+    }
+    let method = Submission {
+        jsonrpc: "2.0",
+        method: "oth_submit",
+        id: 1,
+        params: [&txs],
+    };
     let mut response = client
         .agent
         .post(format!("http://127.0.0.1:{port}/rpc"))
@@ -822,7 +834,7 @@ pub(crate) fn submit_verified(
         || receipt["jsonrpc"] != "2.0"
         || receipt["id"] != 1
         || receipt.get("error").is_some()
-        || receipt["result"]["txs"] != json!(txs)
+        || receipt["result"]["txs"].as_array() != Some(&txs)
     {
         return Err("No matching certificate. Reconcile the original IDs before retrying".into());
     }

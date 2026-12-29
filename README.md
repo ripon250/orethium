@@ -15,15 +15,15 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 26 candidate · Test assets only**
+**Experimental Devnet · 0.11.0, Build 27 candidate · Test assets only**
 
-[Build 26 installation and operations](docs/BUILD-26.md) · [Signed API guide](API.md) · [Incremental public snapshots](docs/ARCHIVE-25.md)
+[Build 27 installation and operations](docs/BUILD-27.md) · [Signed API guide](API.md) · [Incremental public snapshots](docs/ARCHIVE-25.md)
 
-The native Rust server hosts the full Devnet website and replays pinned history. The browser verifies validator changes from genesis. Windows users can start an isolated network at http://127.0.0.1:20026/ with PowerShell 7.4 and the verified Windows kit. The wallet exposes forms for all 47 supported signed action types. Check the exact intent, verify the simulation and reconcile the original receipt after any interruption. The native explorer exposes 13 collections with cursors that expire on a tip change. The Windows ZIP runs without Node.js. The broader compatibility website, SDK tests and build tools still use Node.js.
+The native Rust server hosts the full Devnet website and replays pinned history. The browser verifies validator changes from genesis. Windows users can start an isolated network at http://127.0.0.1:20027/ with PowerShell 7.4 and the verified Windows kit. The wallet exposes forms for all 47 supported signed action types. Check the exact intent, verify the simulation and reconcile the original receipt after any interruption. The native explorer exposes 13 collections with cursors that expire on a tip change. The Windows ZIP runs without Node.js. The broader compatibility website, SDK tests and build tools still use Node.js.
 
 Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 payments and votes. A prepared state can be reused only for an identical complete proposal including the wallet signatures. A second vote is never authorized by that cache. A new validator can submit a network-bound application, but activating a seat still requires the governed handoff. A development pool can opt into payout-wallet-signed worker registrations. No public listener or mainnet authority is enabled.
 
-The Rust release mirror checks both catalog signatures and every file against a pinned manifest. Build 26 adds an opt-in market history index, a native two-reviewer signature checker and a one-block receipt cache. The node also supports verified incremental archive exports. Keep their full base. Never prune an active journal or open a compact journal with a pre-Build 24 reader. See the [storage guide](docs/BUILD-24.md).
+The Rust release mirror checks both catalog signatures and every file against a pinned manifest. Build 27 adds opt-in Rust grouping of independently signed transfers, authenticated pages for larger market histories, and Rust checks for the eight-reviewer panel and field evidence. The [operator trial](LOCAL-NETWORK.md#measure-storage-and-failover) measures per-node growth and tests two outages. The node also supports verified incremental archive exports. Keep their full base. Never prune an active journal or open a compact journal with a pre-Build 24 reader. See the [storage guide](docs/BUILD-24.md).
 
 ## Previous release and compatibility network
 
@@ -51,7 +51,7 @@ The project explores a specific question. **What would it take to require two di
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone https://github.com/ripon250/orethium.git
+git clone --branch rust-devnet-27 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```
@@ -64,7 +64,7 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 23 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 27 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe

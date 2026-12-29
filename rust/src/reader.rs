@@ -105,6 +105,73 @@ const ACTIONS: &[&str] = &[
     "call",
 ];
 
+/// Additional account operations exposed only to the first-party wallet
+/// after the web server requires same-origin, the local session and a pinned
+/// tip. Validators still verify every signed envelope and every authorization.
+/// Validator participation messages remain exclusive to enrolled operators.
+const WALLET_ONLY: &[&str] = &[
+    "limit",
+    "guardians",
+    "rotate",
+    "cancelRotation",
+    "recover",
+    "cancelRecovery",
+    "claim",
+    "acceptRotation",
+    "grant",
+    "spend",
+    "revoke",
+    "sponsor",
+    "relay",
+    "revokeSponsor",
+    "createMultisig",
+    "fundMultisig",
+    "proposePayment",
+    "approvePayment",
+    "cancelPayment",
+    "createSafe",
+    "withdrawSafe",
+    "shieldSend",
+    "shieldCancel",
+    "shieldRelease",
+    "shieldAdd",
+    "shieldRemove",
+    "shieldTrusted",
+    "shieldNominate",
+    "shieldEnroll",
+    "shieldFreeze",
+    "shieldRecover",
+    "shieldVeto",
+    "shieldRetire",
+    "atomicTransfer",
+    "atomicPayout",
+    "reportDoubleVote",
+    "propose",
+    "vote",
+    "fundService",
+    "fundProposal",
+    "upgradePayouts",
+    "proposeTarget",
+    "executeChange",
+];
+
+#[derive(Clone, Copy)]
+enum Submission {
+    Transfer,
+    Gateway,
+    Wallet,
+}
+
+impl Submission {
+    fn permits(self, name: &str) -> bool {
+        match self {
+            Self::Transfer => name == "transfer",
+            Self::Gateway => ACTIONS.contains(&name),
+            Self::Wallet => ACTIONS.contains(&name) || WALLET_ONLY.contains(&name),
+        }
+    }
+}
+
 /// Run the same execution and authorization rules against an immutable parent.
 /// This path must never relay the envelope or insert a transaction into a queue.
 fn simulate(source: &Sources, head: &Progress, rows: &[Value]) -> Result<Value> {
@@ -123,8 +190,15 @@ fn simulate(source: &Sources, head: &Progress, rows: &[Value]) -> Result<Value> 
     );
     let height = head.height.checked_add(1).ok_or("Height overflow")?;
     let next = crate::execution::apply_block(state, rows, height, timestamp)?;
+    let from = rows
+        .first()
+        .and_then(|tx| tx["from"].as_str())
+        .ok_or("Missing sender")?;
+    let account = &next["accounts"][from];
     Ok(
         json!({"head":head,"simulation":true,"submitted":false,"projectedHeight":height,
+        "from":from,"available":account["balance"].as_u64().unwrap_or(0),
+        "staked":account["staked"].as_u64().unwrap_or(0),
         "timestamp":timestamp,"projectedStateRoot":crate::execution::state_root(&next)?,
         "issued":next["issued"],"ids":rows.iter().map(|tx|&tx["id"]).collect::<Vec<_>>()}),
     )
@@ -133,6 +207,19 @@ fn simulate(source: &Sources, head: &Progress, rows: &[Value]) -> Result<Value> 
 /// The browser and operator gateway share the same verified submit path.
 /// The legacy transfer-only method keeps its original action restrictions.
 pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -> Value {
+    let scope = if actions {
+        Submission::Gateway
+    } else {
+        Submission::Transfer
+    };
+    submit_scoped(source, query, scope)
+}
+
+pub(super) fn submit_wallet(source: &mut Sources, query: super::Query) -> Value {
+    submit_scoped(source, query, Submission::Wallet)
+}
+
+fn submit_scoped(source: &mut Sources, query: super::Query, scope: Submission) -> Value {
     let id = Some(query.id);
     let bad = || {
         super::failure(
@@ -148,13 +235,9 @@ pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -
         || !crate::valid_hash(tip)
         || !(1..=48).contains(&rows.len())
         || rows.iter().any(|tx| {
-            if actions {
-                !tx["action"]["type"]
-                    .as_str()
-                    .is_some_and(|name| ACTIONS.contains(&name))
-            } else {
-                tx["action"]["type"] != "transfer"
-            }
+            !tx["action"]["type"]
+                .as_str()
+                .is_some_and(|name| scope.permits(name))
         })
     {
         return bad();
@@ -181,6 +264,11 @@ pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -
         Ok(next) => {
             json!({"jsonrpc":"2.0","id":id,"result":{"head":next,"previousTip":tip,"ids":ids}})
         }
+        Err(error) if error.is::<crate::node::LocalRejection>() => super::failure(
+            id,
+            -32006,
+            "Local checks rejected the transaction before submission",
+        ),
         Err(_) => super::failure(
             id,
             -32004,
@@ -457,6 +545,23 @@ fn run(args: &[String], writable: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn browser_wallet_actions_do_not_expand_public_gateway_authority() {
+        for &name in WALLET_ONLY {
+            assert!(Submission::Wallet.permits(name));
+            assert!(!Submission::Transfer.permits(name));
+            assert!(!Submission::Gateway.permits(name));
+        }
+        for &name in ACTIONS {
+            assert!(Submission::Gateway.permits(name));
+            assert!(Submission::Wallet.permits(name));
+            assert_eq!(Submission::Transfer.permits(name), name == "transfer");
+        }
+        for name in ["participate", "genesis", "issue", "faucet", "admin", ""] {
+            assert!(!Submission::Wallet.permits(name));
+        }
+    }
 
     #[test]
     fn contract_reads_accept_canonical_id_and_legacy_digest() {

@@ -445,6 +445,8 @@ pub(crate) fn respond(socket: &mut TcpStream, status: u16, value: Value) -> Resu
         200 => "OK",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
+        429 => "Too Many Requests",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
         503 => "Service Unavailable",

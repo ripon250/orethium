@@ -148,6 +148,8 @@ pub struct Replica {
     state: Value,
     head: Progress,
     pub(crate) recent: Option<crate::rpc::Recent>,
+    #[cfg(feature = "node")]
+    pub(crate) website: Option<Box<crate::rpc::web_state::History>>,
     prepared: Option<Prepared>,
     timestamp: u64,
 }
@@ -194,6 +196,8 @@ impl Replica {
             state,
             head,
             recent: None,
+            #[cfg(feature = "node")]
+            website: None,
             prepared: None,
             timestamp: 0,
         })
@@ -461,6 +465,20 @@ impl Replica {
         // durably accepted block. No lookup data participates in consensus.
         if let Some(recent) = &mut self.recent {
             recent.record(&head, block.timestamp, block.votes.len(), &block.txs);
+        }
+        #[cfg(feature = "node")]
+        if let Some(history) = &mut self.website {
+            history.record(
+                &head,
+                &block.prev_hash,
+                block.timestamp,
+                &block.txs,
+                block
+                    .votes
+                    .iter()
+                    .map(|vote| (vote.id, vote.signature.as_str())),
+                block.handoff.as_ref(),
+            );
         }
         self.timestamp = block.timestamp;
         self.state = next;

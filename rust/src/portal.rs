@@ -9,6 +9,15 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 #[path = "site.rs"]
 mod browser;
+use super::web_state;
+#[path = "web_auth.rs"]
+mod web_auth;
+#[path = "web_explorer.rs"]
+mod web_explorer;
+#[path = "web_services.rs"]
+mod web_services;
+#[path = "web_write.rs"]
+mod web_write;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
@@ -42,6 +51,9 @@ struct Pair {
 }
 struct Portal {
     sources: Sources,
+    csrf: String,
+    auth: web_auth::Identity,
+    services: web_services::Local,
     pair: Option<Pair>,
     port: u16,
 }
@@ -266,6 +278,8 @@ impl Portal {
 
 struct Frame {
     head: bool,
+    csrf: Option<String>,
+    websocket: Option<String>,
     path: String,
     offset: usize,
     size: usize,
@@ -288,6 +302,12 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
     let mut same = false;
     let mut browser = false;
     let mut marker = false;
+    let mut csrf = None;
+    let events = website && path == "/api/events";
+    let mut upgrade = false;
+    let mut connection = false;
+    let mut protocol = false;
+    let mut websocket = None;
     let mut json = false;
     for field in req.headers.iter() {
         let name = field.name.to_ascii_lowercase();
@@ -298,6 +318,17 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
         match name.as_str() {
             "host" if value != host => return Err("Wrong authority".into()),
             "origin" if value == expected => origin = true,
+            "upgrade" if events && value.eq_ignore_ascii_case("websocket") => upgrade = true,
+            "connection" if events => connection = value.eq_ignore_ascii_case("upgrade"),
+            "sec-websocket-version" if events => protocol = value == "13",
+            "sec-websocket-key" if events => {
+                let bytes = data_encoding::BASE64.decode(value.as_bytes())?;
+                if bytes.len() != 16 || data_encoding::BASE64.encode(&bytes) != value {
+                    return Err("Invalid websocket key".into());
+                }
+                websocket = Some(value.to_owned());
+            }
+            "x-oth-local" if website && crate::valid_hash(value) => csrf = Some(value.to_owned()),
             "origin"
             | "transfer-encoding"
             | "content-encoding"
@@ -339,11 +370,29 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
         ) => {}
         (Some("GET"), "/api/status" | "/api/committee" | "/api/block/0", None | Some(0))
             if !origin && !browser => {}
+        (Some("GET"), "/api/events", None | Some(0))
+            if events
+                && upgrade
+                && connection
+                && protocol
+                && origin
+                && websocket.is_some()
+                && (!browser || same) => {}
         (Some("GET"), _, None | Some(0))
             if website
                 && (browser::asset(path).is_some()
                     || gateway::read_route(path)
-                    || path == "/api/capabilities") => {}
+                    || path == "/api/capabilities"
+                    || web_services::get(path)
+                    || web_state::accepts(path)
+                    || web_explorer::accepts(path)) => {}
+        (Some("POST"), _, Some(1..=MAX))
+            if website
+                && json
+                && origin
+                && same
+                && csrf.is_some()
+                && (web_write::post(path) || web_services::post(path)) => {}
         (Some("GET" | "HEAD"), _, None | Some(0))
             if website && crate::distribution::route(path) => {}
         (Some("POST"), "/rpc", Some(1..=MAX)) if json && origin && marker && same => {}
@@ -353,6 +402,8 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
     }
     Ok(Some(Frame {
         head: req.method == Some("HEAD"),
+        csrf,
+        websocket,
         path: path.into(),
         offset,
         size: size.unwrap_or(0),
@@ -382,9 +433,31 @@ fn serve(
     if end - frame.offset > frame.size {
         return Err("Unframed request".into());
     }
-    if website && crate::distribution::route(&frame.path) {
+    if let Some(key) = frame.websocket {
+        let mut sync = Instant::now()
+            .checked_sub(Duration::from_secs(2))
+            .unwrap_or_else(Instant::now);
+        // Events are hints only. Every subsequent read uses verified state.
+        return http::stream_heads(socket, &key, || {
+            let mut app = shared.lock().map_err(|_| "Portal offline")?;
+            if sync.elapsed() >= Duration::from_secs(2) {
+                app.sources.refresh()?;
+                sync = Instant::now();
+            }
+            app.sources.replica.progress()
+        });
+    }
+    if website && (crate::distribution::route(&frame.path) || frame.path == "/api/miner-download") {
         return match catalog {
-            Some(release) => release.serve(socket, &frame.path, frame.head),
+            Some(release) => release.serve(
+                socket,
+                if frame.path == "/api/miner-download" {
+                    "/api/downloads/miner"
+                } else {
+                    &frame.path
+                },
+                frame.head,
+            ),
             None if frame.path == "/api/downloads" => {
                 // The site is usable without a mounted catalog. Report an empty
                 // index explicitly instead of treating that mode as an outage.
@@ -418,12 +491,27 @@ fn serve(
     };
     if let Some((mime, data)) = asset {
         socket.set_write_timeout(Some(Duration::from_secs(6)))?;
+        // Only illustrations and fonts may be reused. Always fetch the active
+        // scripts, signing code, CSS and documents from this running binary.
+        let cache = if mime.starts_with("image/") || mime.starts_with("font/") {
+            "private, max-age=300"
+        } else {
+            "no-store"
+        };
         write!(
             socket,
-            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: {cache}\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self' ws://127.0.0.1:{port}; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; font-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'\r\n\r\n",
             data.len()
         )?;
         return Ok(socket.write_all(data)?);
+    }
+    if website && frame.path.starts_with("/api/compact/") {
+        let data = {
+            let mut app = shared.lock().map_err(|_| "Service unavailable")?;
+            app.sources.refresh()?;
+            web_explorer::compact(&app.sources, &frame.path)?
+        };
+        return web_explorer::send_compact(socket, data);
     }
     let mut body = vec![0; frame.size];
     body[..end - frame.offset].copy_from_slice(&buf[frame.offset..end]);
@@ -434,6 +522,50 @@ fn serve(
         match frame.path.as_str() {
             "/rpc" => (200, app.rpc(&body)?),
             "/api/mining/worker" => app.worker(serde_json::from_slice(&body)?)?,
+            path if website && frame.csrf.is_some() && !body.is_empty() => {
+                if frame.csrf.as_deref() != Some(&app.csrf) {
+                    (
+                        403,
+                        json!({"error":"Expired local session. Reload the page."}),
+                    )
+                } else if web_write::post(path) {
+                    web_write::handle(&mut app, path, &body)?
+                } else {
+                    web_services::write(&mut app, path, &body)?
+                }
+            }
+            path if website
+                && (web_services::get(path)
+                    || web_state::accepts(path)
+                    || web_explorer::accepts(path)) =>
+            {
+                if app.sources.refresh().is_err() {
+                    (503, json!({"error":"No verified network available"}))
+                } else {
+                    let result = if web_state::accepts(path) {
+                        web_state::read(&mut app.sources, path)
+                    } else if web_explorer::accepts(path) {
+                        web_explorer::read(&mut app.sources, path)
+                    } else {
+                        web_services::read(&mut app, path)
+                    };
+                    match result {
+                        Ok(Some(mut data)) => {
+                            if path == "/api/state" {
+                                data["token"] = json!(app.csrf);
+                                data["nativeSite"] = json!(true);
+                                data["nativeFaucet"] = json!(app.services.faucet.is_some());
+                            }
+                            (200, data)
+                        }
+                        Ok(None) => (404, json!({"error":"Record not found"})),
+                        Err(_) => (
+                            400,
+                            json!({"error":"Invalid request or unavailable verified record"}),
+                        ),
+                    }
+                }
+            }
             path if website && (gateway::read_route(path) || path == "/api/capabilities") => {
                 gateway::read(&mut app.sources, path)
                     .unwrap_or((503, json!({"error":"Verified read unavailable"})))
@@ -466,14 +598,37 @@ fn run(args: &[String], website: bool) -> Result<()> {
     } else {
         args
     };
+    let (args, faucet) = match args {
+        [core @ .., flag, dir, roster]
+            if website && flag == "--local-faucet" && core.len() == 3 =>
+        {
+            (core, Some((dir.as_str(), roster.as_str())))
+        }
+        _ => (args, None),
+    };
     let [pin, list, port] = args else {
         return Err("Expected GENESIS_PIN SOURCE_PORTS LISTEN_PORT".into());
     };
     let local = port.parse::<u16>()?;
-    if local.to_string() != *port || ports(list)?.contains(&local) || (1..1024).contains(&local) {
+    if local.to_string() != *port
+        || (if website {
+            super::site_ports(list)?
+        } else {
+            ports(list)?
+        })
+        .contains(&local)
+        || (1..1024).contains(&local)
+    {
         return Err("Invalid portal port".into());
     }
-    let mut sources = Sources::new(pin, list)?;
+    let mut sources = if website {
+        Sources::new_site(pin, list)?
+    } else {
+        Sources::new(pin, list)?
+    };
+    if website {
+        sources.enable_website()?;
+    }
     sources.refresh()?;
     let head = sources.replica.progress()?;
     if head.genesis != *pin {
@@ -481,6 +636,7 @@ fn run(args: &[String], website: bool) -> Result<()> {
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, local))?;
     let port = listener.local_addr()?.port();
+    let services = web_services::Local::new(faucet, &sources, website)?;
     if supervised {
         crate::cluster::watch_parent()?
     }
@@ -491,6 +647,9 @@ fn run(args: &[String], website: bool) -> Result<()> {
     };
     let shared = Arc::new(Mutex::new(Portal {
         sources,
+        csrf: capability()?,
+        auth: web_auth::Identity::default(),
+        services,
         pair: None,
         port,
     }));
@@ -500,10 +659,15 @@ fn run(args: &[String], website: bool) -> Result<()> {
     );
     std::io::stdout().flush()?;
     let busy = Arc::new(AtomicUsize::new(0));
+    // Five simultaneous device previews each open a WebSocket and up to
+    // six HTTP connections. Keep a hard bound on accepted connections.
+    let connection_limit = if website { 48 } else { 12 };
     for conn in listener.incoming() {
         let Ok(mut stream) = conn else { continue };
         let permit = Permit(busy.clone());
-        if busy.fetch_add(1, Ordering::AcqRel) >= 12 || !stream.peer_addr()?.ip().is_loopback() {
+        if busy.fetch_add(1, Ordering::AcqRel) >= connection_limit
+            || !stream.peer_addr()?.ip().is_loopback()
+        {
             continue;
         }
         let portal = shared.clone();
@@ -558,6 +722,9 @@ mod tests {
             "/api/overview",
             "/api/token/EXAMPLE",
             "/api/capabilities",
+            "/api/committee",
+            "/api/block/0",
+            "/api/state",
             "/api/downloads",
             "/api/downloads/rust",
         ] {
@@ -574,10 +741,38 @@ mod tests {
             "/api/overview?tip=old",
             "/assets/../portal.rs",
             "/wallet/",
-            "/api/block/0",
-            "/api/committee",
+            "/api/block/../",
+            "/api/committee/keys",
         ] {
-            assert!(!check(path, true));
+            assert!(!check(path, true), "{path}");
+        }
+    }
+    #[test]
+    fn web_writes_require_local_session_header_and_browser_origin() {
+        let token = "1".repeat(64);
+        let base = format!(
+            "POST /api/submit HTTP/1.1\r\nHost: 127.0.0.1:20025\r\nOrigin: http://127.0.0.1:20025\r\nSec-Fetch-Site: same-origin\r\nX-OTH-Local: {token}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n"
+        );
+        for endpoint in [
+            "/api/submit",
+            "/api/simulate",
+            "/api/faucet",
+            "/api/mining/session",
+        ] {
+            let req = base.replace("/api/submit", endpoint);
+            let parsed = parse(req.as_bytes(), 20025, true).unwrap().unwrap();
+            assert_eq!(parsed.csrf.as_deref(), Some(token.as_str()));
+            assert!(parse(req.as_bytes(), 20025, false).is_err());
+            for (old, new) in [
+                ("same-origin", "cross-site"),
+                ("Origin: http", "Origin: https"),
+                ("X-OTH-Local:", "X-Unknown:"),
+                ("Content-Length: 2", "Content-Length: 0"),
+                ("application/json", "text/plain"),
+                ("X-OTH-Local:", "X-OTH-Local: bad\r\nX-OTH-Local:"),
+            ] {
+                assert!(parse(req.replace(old, new).as_bytes(), 20025, true).is_err());
+            }
         }
     }
     #[test]

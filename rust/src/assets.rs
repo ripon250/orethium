@@ -380,7 +380,7 @@ impl Token {
 }
 
 // Whole-OTH fully diluted value thresholds, shared with web/tiers.js.
-const TIERS: &[(u128, u64)] = &[
+pub(super) const TIERS: &[(u128, u64)] = &[
     (420, 950),
     (1470, 900),
     (2460, 850),

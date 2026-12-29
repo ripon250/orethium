@@ -168,6 +168,12 @@ function mountOperations({ rpc, notify, fail, downloadJson, popup, btn, modal, e
       try{
         const x=await rpc('benchmark',launch?{confirm:'hybrid-06'}:undefined);
         if(!areaFast.isConnected)return;
+        if(x.available===false){
+          btnRun.disabled=false;
+          btnRun.textContent='Test instructions';
+          btnRun.onclick=()=>popup('Local hybrid benchmark','<p>Run a separate benchmark from the source checkout. It uses disposable wallets and leaves this ledger untouched.</p><pre><code>npm run benchmark:native</code></pre>');
+          return;
+        }
         if(x.running){
           areaFast.innerHTML=`<div class="v-new measuring"><b>Testing · ${Math.max(0,Math.floor((Date.now()-x.started)/1000))} s</b><span>Generating keys, finalizing payments and replaying all three workloads. You can leave this page.</span></div>`;
           setTimeout(()=>poll(),1450);
@@ -218,6 +224,12 @@ function mountOperations({ rpc, notify, fail, downloadJson, popup, btn, modal, e
       if (!area.isConnected) return;
       area.closest('.wrap')!.classList.toggle('drilling', x.running);
       if (x.last?.passed) paint(x.last.report, true);
+      if (x.available===false) {
+        go.disabled=false;
+        go.textContent='Test instructions';
+        go.onclick=()=>popup('Independent server test','<p>From your source checkout, run the isolated four-server rehearsal. The test uses temporary data.</p><pre><code>npm run test:servers</code></pre>');
+        return;
+      }
       if (x.running) {
         note.textContent =
           'Testing four isolated servers · ' +

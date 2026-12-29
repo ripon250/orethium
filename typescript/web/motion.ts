@@ -63,9 +63,26 @@ function atmosphere(city = false) {
 function journey(flow: string[][], state: M.State, online: boolean, ready: boolean, art: string) {
   const active = state.validators.map((v) => online && v.online && v.height === state.height);
   const count = active.filter(Boolean).length;
+  // Keep the four-seat artwork intact. In the seven-seat view, route the
+  // central validator on a separate row between the two triples.
+  const pilot=active.length===7;
+  const points=[[520,146],[368,55],[520,55],[672,55],[672,237],[520,237],[368,237]];
   const left = 'M155 151H226Q242 151 255 138L292 101Q305 88 321 88H412';
   const right = 'M155 151H187Q210 151 234 127L322 39Q341 20 358 20H548Q573 20 586 33L629 88';
   const wires = state.validators.map((v,i) => {
+    if(pilot){
+      const [x,y]=points[i];
+      const bend=(y-146)*.35;
+      const input=`M155 151C290 151 260 ${y+bend} ${x} ${y}`;
+      const output=`M885 151C750 151 780 ${y+bend} ${x} ${y}`;
+      return `<g class="${active[i]?'connected':'offRoute'}">
+        <path class="p-wire" d="${input}"/>
+        ${active[i]?`<path class="packet" d="${input}" pathLength="300"/>`:''}
+        <g class="${active[i]&&ready?'p-received':'offRoute'}">
+          <path class="p-wire" d="${output}"/>
+          ${active[i]&&ready?`<path class="packet committed" d="${output}" pathLength="300"/>`:''}
+        </g></g>`;
+    }
     const input = i % 2 ? right : left;
     const output = i % 2 ? left : 'M155 151H187Q210 151 234 127L319 42Q331 30 350 30H548Q573 30 586 43L629 88';
     return `<g class="${active[i] ? 'connected' : 'offRoute'}" ${i<2 ? '' : 'transform="translate(0 302) scale(1 -1)"'}>
@@ -78,10 +95,10 @@ function journey(flow: string[][], state: M.State, online: boolean, ready: boole
     </g>`;
   }).join('');
   const validators = state.validators.map((v,i) => {
-    const x = i%2 ? 629 : 411, y = i<2 ? 86 : 207;
+    const [x,y] = pilot?points[i]:[i%2 ? 629 : 411,i<2 ? 86 : 207];
     return `<g transform="translate(${x} ${y})" class="p-node ${active[i] ? '' : 'inactive'}">
-      <use href="#p-peer" transform="scale(.65)"/>
-      <text y="52" text-anchor="middle">V0${v.id}</text>
+      <use href="#p-peer" transform="scale(${pilot?'.48':'.65'})"/>
+      <text y="${pilot?41:52}" text-anchor="middle">V0${v.id}</text>
     </g>`;
   }).join('');
   const pad = `<g id="p-pad">
@@ -123,7 +140,7 @@ function journey(flow: string[][], state: M.State, online: boolean, ready: boole
     </g>
   </g>`;
   return `<div class="journey panel stellarRoute ${ready ? '' : 'waiting'}" data-step="0">
-    <div class="maplegend"><span>${icon('scan', 16)}Interactive walkthrough</span><span>${count} / 4 synced</span></div>
+    <div class="maplegend"><span>${icon('scan', 16)}Interactive walkthrough</span><span>${count} / ${active.length} synced</span></div>
     <div class="p-banner"><svg class="paymentArt" viewBox="0 0 1040 302" aria-hidden="true">
      ${art}
      <defs>
@@ -136,7 +153,7 @@ function journey(flow: string[][], state: M.State, online: boolean, ready: boole
     </svg></div>
     <div class="phasebuttons" role="group" aria-label="Payment steps">${flow.map(([glyph,t], i) => `<button type="button" data-phase="${i}" aria-pressed="${!i}"><b>0${1+i}</b><span>${t}</span>${icon(glyph,19)}</button>`).join('')}</div>
     <div class="walktext">${flow.map(([,t,p,url],i)=>`<div data-info="${i}" ${i?'hidden':''}><span class="walk-symbol" aria-hidden="true">${icon(flow[i][0],21)}</span><p>${p}</p><a class="textlink" href="${url}">${['Signing guide','Node design','Open explorer'][i]}${icon('arrow-up-right',16)}</a></div>`).join('')}</div>
-    <div class="walkfoot"><span>${icon('badge-info',15)}${ready ? 'Illustration · No funds sent' : 'Waiting for three linked validators'}</span><button type="button" class="textlink" data-next-phase>Next step ${icon('arrow-right',15)}</button></div>
+    <div class="walkfoot"><span>${icon('badge-info',15)}${ready ? 'Illustration · No funds sent' : pilot?'Waiting for five synchronized validators':'Waiting for three linked validators'}</span><button type="button" class="textlink" data-next-phase>Next step ${icon('arrow-right',15)}</button></div>
   </div>`;
 }
 function showStep(step:number) {

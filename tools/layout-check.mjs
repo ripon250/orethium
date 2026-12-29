@@ -48,6 +48,7 @@ const explorer = [...new Set([
 const pilot=await fetch(origin+'/api/testnet/summary',{redirect:'error',signal:AbortSignal.timeout(12000)}).then(r=>r.json());
 const pilotRoutes=pilot.available?['network','wallet','faucet','payments/batch','explorer'].map(p=>'/'+p+'?net=testnet'):[];
 const routes = [...new Set([
+  ...(state.nativeSite?['/apps','/nfts','/pools','/invoices','/orders','/streams','/milestones','/escrows','/changes']:[]),
   ...pilotRoutes,
   ...explorer, ...pages, '/tokens/collectibles', '/operations/speed', '/operations/release', '/lab/progress',
   ...(pub ? ['/media/' + encode(pub.id)] : []),

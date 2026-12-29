@@ -2,6 +2,16 @@
 
 Build 25 is a development candidate. Use test assets and disposable wallets. The independent Rust service and the compatibility app have different genesis blocks and ledgers. Verify the network before sending anything. Nobody should request your seed or signing keys.
 
+## Unified local preview
+
+The Rust site now embeds the same browser application, original landing artwork, navigation, styles and fonts as the compatibility site. Rust handles HTTP, live head notifications, verified state, explorer queries, sign-in proofs, simulation, submission, invoices, community records and paired mining jobs. Browser code is still TypeScript compiled to JavaScript. The native site never forwards wallet requests to the compatibility node. Each port is a different browser origin, so an existing encrypted backup must be imported explicitly. Check the chain and recipient before sending.
+
+On the four-seat private Devnet only, pass `-EnableLocalFaucet` to enable the browser faucet for that run. The local Rust process unlocks the private test treasury through the supervised input pipe. It can only issue fixed test payments to valid destinations. Leave the switch off to keep the site process separate from the treasury. Any user with access to this computer and port can request test coins. Keep this service on loopback. The seven-seat site never opens this treasury.
+
+The native site requires the current tip for browser payments, an exact same-origin browser request and the local request token. The wallet signs on the user's device. A first-party signed transaction is checked by the Rust executor. The general application RPC keeps its narrower action list. After validator key rotation the Rust replay engine verifies the transition. The browser pauses signing and mining when it cannot independently validate the new roster. Use the native verifier to inspect the transition. Do not discard a continuity warning or replace a previously pinned genesis.
+
+The operations pages show recorded test results. Run isolated server and throughput tests from the source checkout. The browser cannot stop a validator, generate empty blocks or start shell commands. Historical release results and previously signed download packages refer to their original builds.
+
 ## Run the native website
 
 Use a trusted Windows x64 download and PowerShell 7.4 or later. Check the signed manifest and its digest independently, then extract the complete Rust ZIP. The package contains the pinned executable. In a source checkout the launcher expects rust/target/release/oth.exe instead. The packaged server, verified explorer and wallet pages work without Node.js.
@@ -24,7 +34,7 @@ One request moves 1,000 test OTH from the existing treasury. After an uncertain 
 
 ## Native wallet and applications
 
-The wallet supports the 47 signed application actions advertised by /api/capabilities. Select an operation, fill its typed inputs and inspect every field in the proposed transaction. A review can be canceled. Approval signs with both algorithms on the device. The client requests simulation and submits the same signed envelope only if the simulation succeeds. A new head, expiry or changed balances can still prevent finalization. Check the receipt before assuming success. Mining is separately authorized and stops on revocation.
+The standalone portal and general RPC expose the 47 signed application actions advertised by /api/capabilities. The integrated site also supports additional signed wallet policies, guardian approvals, key rotation, sponsorships and protected savings. Select an operation, fill its typed inputs and inspect every field in the proposed transaction. A review can be canceled. Approval signs with both algorithms on the device. The client requests simulation and submits the same signed envelope only if the simulation succeeds. A new head, expiry or changed balances can still prevent finalization. Check the receipt before assuming success. Mining is separately authorized and stops on revocation.
 
 The /apps directory links to verified state views. They include NFTs, contracts, governance, pool reserves, settled invoices, market orders, payment streams, milestones, escrows, names, published certificates and proposed changes. Use /tokens for the token registry. The display omits arbitrary contract code, asset payloads, private invoice references and holder maps. A settled invoice identifies its payment. Do not publish confidential material in any on-chain field.
 

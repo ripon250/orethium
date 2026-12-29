@@ -167,9 +167,19 @@ impl Catalog {
             (
                 "application/json",
                 String::new(),
-                serde_json::to_vec(
-                    &serde_json::json!({"mounted":true,"version":"0.11.0","pin":KEY,"items":self.items}),
-                )?,
+                serde_json::to_vec(&{
+                    let labels: serde_json::Value =
+                        serde_json::from_str(include_str!("site-downloads.json"))?;
+                    let mut rows = serde_json::to_value(&self.items)?;
+                    for item in rows.as_array_mut().ok_or("Missing catalog rows")? {
+                        let id = item["id"].as_str().ok_or("Missing artifact")?;
+                        let fields = labels[id].as_object().ok_or("Unknown package")?;
+                        item.as_object_mut()
+                            .ok_or("Invalid item")?
+                            .extend(fields.clone());
+                    }
+                    serde_json::json!({"mounted":true,"version":"0.11.0","pin":KEY,"items":rows})
+                })?,
             )
         } else {
             let id = path

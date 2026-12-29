@@ -21,8 +21,21 @@ use std::collections::{BTreeMap, BTreeSet};
 mod accounts;
 #[path = "assets.rs"]
 mod assets;
+
+/// Apply the ledger's whole-OTH fee thresholds to public market quotes.
+#[cfg(feature = "node")]
+pub(crate) fn web_tier_rate(fdv: u128) -> u64 {
+    assets::TIERS
+        .iter()
+        .rev()
+        .find(|(bound, _)| fdv >= *bound)
+        .map_or(300, |(_, rate)| *rate)
+}
+
 #[path = "contracts.rs"]
 mod contracts;
+#[cfg(feature = "node")]
+pub(crate) use contracts::inspect_contract;
 #[path = "evidence.rs"]
 mod evidence;
 #[path = "registry.rs"]

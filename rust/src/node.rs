@@ -730,6 +730,40 @@ pub fn submit(port: u16, genesis: &str, txs: Vec<Value>) -> Result<Progress> {
     submit_verified(&mut replica, port, txs)
 }
 
+/// Only produced by local checks performed before a request can leave the
+/// process. A transport, receipt or commit failure must never carry this type.
+#[derive(Debug)]
+pub(crate) struct LocalRejection(Box<dyn std::error::Error + Send + Sync>);
+
+impl std::fmt::Display for LocalRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for LocalRejection {}
+
+fn check_submission(state: &Value, height: u64, txs: &[Value]) -> Result<()> {
+    if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
+        return Err("Invalid transaction count or size".into());
+    }
+    crate::journal::require_suite04(&json!({"txs":txs}))?;
+    let timestamp = now()?.max(
+        state["timestamp"]
+            .as_u64()
+            .ok_or("Missing clock")?
+            .checked_add(1)
+            .ok_or("Clock overflow")?,
+    );
+    execution::apply_block(
+        state,
+        txs,
+        height.checked_add(1).ok_or("Height overflow")?,
+        timestamp,
+    )?;
+    Ok(())
+}
+
 /// Operate on a previously synchronized replica. The response is an untrusted
 /// block until the full certificate and post-state have been verified.
 pub(crate) fn submit_verified(
@@ -738,19 +772,9 @@ pub(crate) fn submit_verified(
     txs: Vec<Value>,
 ) -> Result<Progress> {
     let head = replica.progress()?;
+    check_submission(replica.state(), head.height, &txs).map_err(LocalRejection)?;
     let client = crate::Client::with_timeout(port, std::time::Duration::from_secs(45));
-    if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
-        return Err("Invalid transaction count or size".into());
-    }
     let method = json!({"jsonrpc":"2.0","method":"oth_submit","id":1,"params":[txs]});
-    crate::journal::require_suite04(&json!({"txs":txs}))?;
-    let timestamp = now()?.max(
-        replica.state()["timestamp"]
-            .as_u64()
-            .ok_or("Missing clock")?
-            .saturating_add(1),
-    );
-    execution::apply_block(replica.state(), &txs, head.height + 1, timestamp)?;
     let mut response = client
         .agent
         .post(format!("http://127.0.0.1:{port}/rpc"))
@@ -940,6 +964,33 @@ mod recovery;
 #[cfg(test)]
 mod compact_tests {
     use super::*;
+
+    #[test]
+    fn preflight_rejects_either_damaged_signature_before_network_io() -> Result<()> {
+        let signer = HybridSigningKey::generate()?;
+        let keys = (0..4)
+            .map(|_| Ok(BASE64.encode(&HybridSigningKey::generate()?.public_key())))
+            .collect::<Result<Vec<_>>>()?;
+        let state = execution::genesis(&signer.address()?, &keys)?;
+        let tx = signer.sign_transfer(
+            state["network"].as_str().unwrap(),
+            1,
+            state["economy"]["validators"][0]["address"]
+                .as_str()
+                .unwrap(),
+            42,
+            "Test",
+        )?;
+        check_submission(&state, 0, std::slice::from_ref(&tx))?;
+        for offset in [1, 38973] {
+            let mut edited = tx.clone();
+            let mut bytes = BASE64.decode(tx["signature"].as_str().unwrap().as_bytes())?;
+            bytes[offset] ^= 1;
+            edited["signature"] = json!(BASE64.encode(&bytes));
+            assert!(check_submission(&state, 0, &[edited]).is_err());
+        }
+        Ok(())
+    }
 
     #[test]
     fn vote_worker_binds_the_authenticated_seat_hash_and_both_components() -> Result<()> {

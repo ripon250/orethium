@@ -10,11 +10,13 @@ param(
     [string]$ManifestSHA256,
     [string]$Fund,
     [ValidateRange(1,9007199254740991)][long]$Sequence=1,
+    [switch]$EnableLocalFaucet,
     [switch]$Initialize
 )
 $ErrorActionPreference='Stop'
 if (-not $IsWindows) { throw 'Use the native CLI and your own secret manager outside Windows.' }
 if ($SitePort -ge $BasePort -and $SitePort -lt $BasePort+17) {throw 'Choose a separate site port.'}
+if ($EnableLocalFaucet -and $Seats -ne 4) {throw 'The browser faucet is for the private four-seat Devnet only.'}
 if ($Downloads -or $ManifestSHA256) {
     if (!$Downloads -or $ManifestSHA256 -cnotmatch '^[a-f0-9]{64}$') {throw 'Supply a release directory and an independently verified lowercase SHA-256 digest.'}
     $Downloads=(Resolve-Path -LiteralPath $Downloads).ProviderPath
@@ -34,7 +36,8 @@ function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
     $info.RedirectStandardInput=$true
     $info.RedirectStandardOutput=$true
     $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
-    foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256')) { [void]$info.Environment.Remove($variable) }
+    foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256','OTH_SITE_DATA')) { [void]$info.Environment.Remove($variable) }
+    if ($Arguments[0] -eq 'site') { $info.Environment['OTH_SITE_DATA']=$dir }
     if ($Arguments[0] -eq 'site' -and $Downloads) {
         $info.Environment['OTH_SITE_DOWNLOADS']=$Downloads
         $info.Environment['OTH_SITE_CATALOG_SHA256']=$ManifestSHA256
@@ -83,7 +86,9 @@ try {
     $group=Start-OrethiumNativeProcess @('cluster','serve',$homeDir,$roster.commitment,'--supervised') $true
     if ($group.Message.genesis -cne $roster.genesis -or -not $group.Message.ready -or $group.Message.seats -ne $Seats -or $group.Message.rpcPort -ne ($BasePort+10)) {throw 'Enrollment mismatch.'}
     $ports=(0..($Seats-1) | ForEach-Object { $BasePort+10+$_ }) -join ','
-    $site=Start-OrethiumNativeProcess @('site',$roster.genesis,$ports,"$SitePort",'--supervised') $false
+    $argsForSite=@('site',$roster.genesis,$ports,"$SitePort")
+    if ($EnableLocalFaucet) { $argsForSite+=@('--local-faucet',$homeDir,$roster.commitment) }
+    $site=Start-OrethiumNativeProcess ($argsForSite+@('--supervised')) ([bool]$EnableLocalFaucet)
     if ($site.Message.genesis -cne $roster.genesis -or $site.Message.suite -ne 4 -or $site.Message.publicLaunch -ne $false) {throw 'Unexpected site policy.'}
     Write-Output "Orethium local Devnet http://127.0.0.1:$SitePort/"
     Write-Output "Genesis $($roster.genesis)"

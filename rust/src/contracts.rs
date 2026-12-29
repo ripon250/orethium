@@ -54,6 +54,11 @@ fn constant(bytes: &mut std::slice::Iter<'_, u8>) -> Result<i32> {
 
 const HEADER:&[u8]=b"\0asm\x01\0\0\0\x01\x07\x01\x60\x02\x7f\x7f\x01\x7f\x03\x02\x01\0\x07\x08\x01\x04step\0\0\x0a";
 fn step(code: &str, previous: i32, input: i32) -> Result<i32> {
+    Ok(evaluate(code, previous, input)?.0)
+}
+
+/// Execution and the read-only inspector use exactly the same bounded VM.
+fn evaluate(code: &str, previous: i32, input: i32) -> Result<(i32, usize, usize)> {
     check(code.len() <= 684, "Contract exceeds module limit")?;
     let file = BASE64.decode(code.as_bytes())?;
     let body = file.strip_prefix(HEADER).ok_or("Unsupported module ABI")?;
@@ -69,6 +74,7 @@ fn step(code: &str, previous: i32, input: i32) -> Result<i32> {
     let mut bytes = body[4..body.len() - 1].iter();
     let mut stack = Vec::<i32>::with_capacity(16);
     let mut count = 0;
+    let mut peak = 0;
     while let Some(&op) = bytes.next() {
         count += 1;
         check(count <= 32, "Instruction limit exceeded")?;
@@ -105,9 +111,43 @@ fn step(code: &str, previous: i32, input: i32) -> Result<i32> {
         };
         check(stack.len() < 16, "Operand stack limit exceeded")?;
         stack.push(value);
+        peak = peak.max(stack.len());
     }
     check(stack.len() == 1, "Contract must return one i32")?;
-    Ok(stack[0])
+    Ok((stack[0], count, peak))
+}
+
+/// Compare an optional supplied module with the installed one. A differing
+/// module may be inspected but must never yield a simulated ledger change.
+#[cfg(feature = "node")]
+pub(crate) fn inspect_contract(
+    state: &Value,
+    id: &str,
+    supplied: Option<&str>,
+    input: Option<i32>,
+) -> Result<Value> {
+    let record = &state["contracts"][id];
+    let installed = string(record, "code")?;
+    let code = supplied.unwrap_or(installed);
+    let before = i32::try_from(record["value"].as_i64().ok_or("Invalid contract value")?)?;
+    let (after, instructions, peak) = evaluate(code, before, input.unwrap_or_default())?;
+    let owner = string(record, "owner")?;
+    let name = string(record, "name")?;
+    let candidate = contract_id(owner, code, name)?;
+    let matches = code == installed && candidate == id && record["id"] == id;
+    let bytes = BASE64.decode(code.as_bytes())?;
+    let mut report = json!({
+        "matches": matches,
+        "source": if supplied.is_some() { "submitted bytes" } else { "ledger" },
+        "details": { "bytes": bytes.len(), "instructions": instructions, "maxStack": peak },
+        "id": candidate,
+        "sha3": HEXLOWER.encode(&Sha3_256::digest(&bytes))
+    });
+    if matches && input.is_some() {
+        report["before"] = json!(before);
+        report["after"] = json!(after);
+    }
+    Ok(report)
 }
 
 impl State {
@@ -168,6 +208,27 @@ mod tests {
         let n = body.len() as u8;
         let bytes = [HEADER, &[n + 4, 1, n + 2, 0], body, &[11]].concat();
         step(&BASE64.encode(&bytes), i32::MAX, 1)
+    }
+    #[cfg(feature = "node")]
+    #[test]
+    fn inspect_uses_installed_identity_and_never_mutates_state() -> Result<()> {
+        let code = BASE64.encode(&[HEADER, &[9, 1, 7, 0, 32, 0, 32, 1, 106, 11]].concat());
+        let id = contract_id("owner", &code, "Counter")?;
+        let state = json!({"contracts": { (id.clone()): {
+            "id":id,"code":code,"name":"Counter","owner":"owner","value":42
+        }}});
+        let answer = inspect_contract(&state, &id, None, Some(7))?;
+        assert_eq!(answer["after"], 49);
+        assert_eq!(answer["details"]["instructions"], 3);
+        assert_eq!(answer["details"]["maxStack"], 2);
+        assert_eq!(state["contracts"][&id]["value"], 42);
+        let different = BASE64.encode(&[HEADER, &[6, 1, 4, 0, 32, 0, 11]].concat());
+        let mismatch = inspect_contract(&state, &id, Some(&different), Some(7))?;
+        assert_eq!(mismatch["matches"], false);
+        assert!(mismatch.get("after").is_none());
+        assert!(inspect_contract(&state, &id, Some(""), None).is_err());
+        assert!(inspect_contract(&state, "unknown", Some(&code), None).is_err());
+        Ok(())
     }
     #[test]
     fn wasm_bounds_and_canonical_constants() -> Result<()> {

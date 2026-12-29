@@ -71,6 +71,7 @@ export type Transfer = Entry & {height:number;time:number};
 export type Job = {network:string;from:string;nonce:number;epoch:number;networkBits?:number;format?:string};
 export type Mining = SDK.Emission;
 export type State = {
+  nativeSite?:boolean;nativeFaucet?:boolean;
   network:string;chainId:string;token:string;height:number;timestamp:number;supply:number;issued:number;treasury:string;
   emission:Mining;economy:SDK.LedgerState['economy'] & {
     participation?:{start:number|null;members:number[]};

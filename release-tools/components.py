@@ -14,20 +14,9 @@ from pathlib import Path, PurePosixPath
 
 UPSTREAM = "https://github.com/ripon250/orethium"
 BASE = ["LICENSE", "NOTICE", "THIRD-PARTY.txt", "ARTWORK.md", ".gitignore", ".gitattributes", "SECURITY.md"]
-SITE = [
-    "typescript/web/dom.ts", "typescript/web/motion.ts", "typescript/web/native-site.ts", "web/agility.css",
-    "web/asset-controls.css", "web/assets/horizon.png", "web/assets/oth.png", "web/aurora.css",
-    "web/commerce.css", "web/community.css", "web/continuity.css", "web/dashboard.css",
-    "web/design.css", "web/dom.js", "web/emissions.css", "web/explorer.css",
-    "web/flow.css", "web/fonts/OFL.txt", "web/fonts/plex-400.woff2", "web/fonts/plex-500.woff2",
-    "web/fonts/plex-600.woff2", "web/fonts/plex-700.woff2", "web/gpu.js", "web/help.css",
-    "web/icons.js", "web/insights.css", "web/landing-network.css", "web/media.css",
-    "web/mesh.css", "web/motion.css", "web/motion.js", "web/native-site.js",
-    "web/operations.css", "web/polish.css", "web/refine.css", "web/release11.css",
-    "web/safe.css", "web/shield.css", "web/speed.css", "web/studio.css",
-    "web/style.css", "web/suite.css", "web/wallet.css",
-]
-RUST = SITE + ["web/crypto.js", "web/portal.js", "web/pow-worker.js", "typescript/web/portal.ts", "rust/src/", "rust/tests/", "rust/Cargo.lock", "rust/Cargo.toml", "rust/README.md", "rust/examples/"]
+# The same audited browser build is embedded by rust/src/site.rs.
+SITE = ["web/", "typescript/web/", "evidence/continuity.json"]
+RUST = SITE + ["rust/src/", "rust/tests/", "rust/Cargo.lock", "rust/Cargo.toml", "rust/README.md", "rust/examples/"]
 COMPONENTS = {
     "crypto": ("Hybrid signatures", "Hybrid key handling, signature verification, canonical encoding and vote verification.",
                ["rust/src/"+f+".rs" for f in ("wallet", "transfer", "verify", "protected", "shield", "vault", "mesh", "verify_workers")]
@@ -49,7 +38,7 @@ COMPONENTS = {
             ["wallets/ios/", "miners/ios/", "wallets/README.md", "miners/README.md", "rust/mobile/OthWallet.swift", "rust/mobile/oth_wallet.h", "rust/mobile/module.modulemap", "rust/mobile/README.md"],
             "xcodebuild -list -project wallets/ios/Orethium.xcodeproj"),
     "explorer": ("Explorer", "TypeScript block explorer, transaction views, independent reader and verified native queries.",
-                 SITE + ["rust/src/site.rs", "rust/src/site.css", "rust/src/site.html", "rust/src/explorer.rs", "rust/src/reader.rs", "backend/services/reader.mts", "backend/services/native-rpc.mts", "backend/services/catalog.mts", "backend/network/native.mts", "typescript/web/explorer.ts", "typescript/web/insights.ts", "web/explorer.css", "services/reader.mjs", "services/native-rpc.mjs", "sdk/native.ts", "rust/src/query.rs", "tools/explorer-ui.mjs", "tools/mirror.mjs", "tooling/tools/explorer-ui.mts", "tooling/tools/mirror.mts", "sdk/index.d.mts", "rust/src/recent.rs", "rust/src/views.rs", "rust/src/rpc.rs", "tools/cluster-check.mts", "tools/gateway-check.mts", "API.md"], "node --test test/preview.test.mjs"),
+                 SITE + ["rust/src/site-downloads.json", "rust/src/site-openapi.json", "rust/src/web_auth.rs", "rust/src/web_community.rs", "rust/src/web_explorer.rs", "rust/src/web_services.rs", "rust/src/web_state.rs", "rust/src/web_write.rs", "rust/src/site.rs", "rust/src/site.css", "rust/src/site.html", "rust/src/explorer.rs", "rust/src/reader.rs", "backend/services/reader.mts", "backend/services/native-rpc.mts", "backend/services/catalog.mts", "backend/network/native.mts", "typescript/web/explorer.ts", "typescript/web/insights.ts", "web/explorer.css", "services/reader.mjs", "services/native-rpc.mjs", "sdk/native.ts", "rust/src/query.rs", "tools/explorer-ui.mjs", "tools/mirror.mjs", "tooling/tools/explorer-ui.mts", "tooling/tools/mirror.mts", "sdk/index.d.mts", "rust/src/recent.rs", "rust/src/views.rs", "rust/src/rpc.rs", "tools/cluster-check.mts", "tools/gateway-check.mts", "API.md"], "node --test test/preview.test.mjs"),
     "web": ("Web client", "TypeScript frontend, wallet interface, landing pages and original design assets.",
             ["typescript/web/", "typescript/client/", "typescript/tsconfig.json", "client/", "web/", "docs/TYPESCRIPT.md", "tools/typescript.mjs", "tools/typescript.mts"], "npm run check:typescript"),
     "docs": ("Developer documentation", "Protocol, deployment, integration and security guides for the Orethium experimental network.",

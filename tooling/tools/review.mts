@@ -16,7 +16,7 @@ const extensions=new Set('mjs cjs js mts ts rs java swift gradle wat html css js
 const sources:{path:string,bytes:number,lines:number,sha256:string}[]=[],types:Record<string,number>={},areas:Record<string,number>={};
 let js=0,json=0,lines=0;
 const hash=(data:string|Buffer)=>createHash('sha256').update(data).digest('hex');
-const skip=new Set(['.git','node_modules','build','target','.gradle','DerivedData']);
+const skip=new Set(['.git','.oth-scratch','node_modules','build','target','.gradle','DerivedData']);
 function visit(directory=''){
   for(const entry of readdirSync(join(root,directory),{withFileTypes:true})){
     const name=entry.name,path=directory?directory+'/'+name:name;
@@ -24,7 +24,7 @@ function visit(directory=''){
       if((directory||roots.has(name))&&!skip.has(name))visit(path);
       continue;
     }
-    if(!directory&&!['Start-Orethium.cmd','Start-Preview.cmd','server.mjs','package.json','package-lock.json','.gitignore','.gitattributes'].includes(path))continue;
+    if(!directory&&!['Start-Orethium.cmd','Start-Preview.cmd','Start-Rust.ps1','server.mjs','package.json','package-lock.json','.gitignore','.gitattributes'].includes(path))continue;
     const ext=name==='.gitignore'||name==='.gitattributes'?name.slice(1):extname(name).slice(1);
     if(!extensions.has(ext))continue;
     assert(entry.isFile(),'Expected regular source '+path);

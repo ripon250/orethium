@@ -22,6 +22,7 @@ const positive = n => Number.isSafeInteger(n) && n > 0;
 // Generated reports (including web/results.js) consume the manifest and must stay outside it.
 const files = [
   '.gitattributes',
+  '.github/workflows/codeql.yml',
   '.github/workflows/local.yml',
   'release-tools/build.ps1',
   'network/history.mjs',

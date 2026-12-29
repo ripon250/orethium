@@ -10,7 +10,67 @@ import {executable,verifyRuntime} from '../network/runtime.mts';
 import {startNative,fundOnce} from './devnet.mts';
 import {generateFastWallet,signTx} from '../sdk/index.mjs';
 
-async function browserCheck(origin:string,fund:(address:string)=>void,to:string){
+// Exercise every wallet operation without signing any of the fixture intents.
+// All submitted tests below use separately prepared actions on the new ledger.
+async function reviewForms(page:import('playwright-core').Page,actions:string[],to:string,source:string){
+  const names=await page.locator('#operation option').evaluateAll(options=>options.map(e=>(e as HTMLOptionElement).value));
+  assert.equal(names.length,47);
+  assert.deepEqual([...names].sort(),[...actions].sort());
+  const owner=generateFastWallet().address;
+  for(const type of names){
+    await page.selectOption('#operation',type);
+    await page.evaluate(({type,to,owner})=>{
+      const id='B'.repeat(64);
+      const values:Record<string,string>={
+        to,spender:to,owner,recipient:to,name:type.endsWith('Name')?'studio.oth':'Demo asset',symbol:'STUDIO',
+        outputSymbol:'OTHER',id:type==='call'?'CTR_'+id:id,revision:id,digest:'c'.repeat(64),previous:'',
+        title:'Example',caption:'Public text',summary:'Proposal',message:'Never transmit this plaintext',
+        memo:'Test payment',reference:'DEMO25',side:'buy',yes:'no',payments:to+' 1.25\n'+owner+' 2.5',
+        uri:'https://example.com/asset',expected:'0',policy:'creator',tiered:'fixed'
+      };
+      const offset:Record<string,number>={startsAt:1,cliffAt:2,endsAt:3,unlockAt:1,expiresAt:4};
+      for(const row of document.querySelectorAll<HTMLLabelElement>('#operation-fields > label')){
+        if(row.hidden)continue;
+        const key=row.id.slice(6),input=row.control;
+        if(!(input instanceof HTMLInputElement||input instanceof HTMLTextAreaElement||input instanceof HTMLSelectElement))throw Error('Missing wallet field '+key);
+        if(input.type==='file')continue;
+        if(offset[key]){
+          const d=new Date(Date.now()+offset[key]*3600000);
+          input.value=new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);
+        }else input.value=values[key]??(input instanceof HTMLSelectElement?input.value:'1');
+        input.dispatchEvent(new Event('change',{bubbles:true}));
+      }
+    },{type,to,owner});
+    if(type==='certifyFile')await page.setInputFiles('#op-certificate',{name:'example.txt',mimeType:'text/plain',buffer:Buffer.from('example')});
+    if(type==='deploy')await page.setInputFiles('#op-code',{name:'demo.wasm',mimeType:'application/wasm',buffer:Buffer.from([0,97,115,109,1,0,0,0])});
+    await page.click('#review');
+    await page.waitForFunction(()=>document.querySelector('dialog')?.open||!(document.querySelector('#review') as HTMLButtonElement).disabled);
+    assert(await page.locator('#approve').isVisible(),type+' '+await page.locator('#note').innerText());
+    const intent=await page.locator('#intent').textContent()||'';
+    const parsed=JSON.parse(intent);
+    assert.equal(parsed.action.type,type);assert.equal(parsed.from,source);assert.equal(parsed.nonce,1);
+    assert.equal(parsed.chainId,'orethium-local-1');
+    assert(!intent.includes('secretKey')&&!intent.includes('Never transmit this plaintext'));
+    if(type==='sealedNote'){
+      assert.equal(Buffer.from(parsed.action.iv,'base64').length,12);
+      assert.equal(Buffer.from(await page.locator('#secret').innerText(),'base64').length,32);
+    }
+    if(type==='multiTransfer')assert.deepEqual(parsed.action.payments,[{to,amount:1250000},{to:owner,amount:2500000}]);
+    if(type==='voteChange')assert.equal(parsed.action.yes,false);
+    assert(await page.evaluate(()=>document.documentElement.scrollWidth-window.innerWidth<=1),type+' overflowed');
+    await page.click('#cancel');
+    assert.equal(await page.locator('#intent').textContent(),'');
+    assert.equal(await page.locator('#secret').textContent(),'');
+  }
+  await page.selectOption('#operation','multiTransfer');
+  await page.fill('#op-payments',to+' 1\n'+to+' 2');
+  await page.click('#review');
+  assert.match(await page.locator('#note').innerText(),/duplicate/);
+  assert(!await page.locator('#approve').isVisible());
+  await page.selectOption('#operation','createToken');
+}
+
+async function browserCheck(origin:string,fund:(address:string)=>void,to:string,actions:string[]){
   const {chromium}=await import('playwright-core');
   const browser=await chromium.launch({channel:'chrome',headless:true});
   try{
@@ -20,7 +80,9 @@ async function browserCheck(origin:string,fund:(address:string)=>void,to:string)
       page.on('pageerror',e=>errors.push(String(e)));
       page.on('response',r=>{if(r.status()>=400)errors.push(r.status()+' '+r.url())});
       page.setDefaultTimeout(15000);
-      const routes=['/','/network','/explorer','/tokens','/developers','/faucet','/wallet','/mining','/staking'];
+      const routes=['/','/network','/explorer','/tokens','/developers','/faucet','/wallet','/mining','/staking',
+        '/downloads','/apps','/operations','/nfts','/contracts','/governance','/pools','/invoices','/orders','/streams',
+        '/milestones','/escrows','/names','/certificates','/changes'];
       for(const path of routes){
         await page.goto(origin+path);
         await page.waitForFunction(()=>document.querySelector('#connection')?.textContent?.includes('Verified'));
@@ -48,7 +110,23 @@ async function browserCheck(origin:string,fund:(address:string)=>void,to:string)
         assert.match(address,/^OTH[A-Za-z2-7]{58}$/);
         fund(address);
         await page.waitForFunction(()=>document.querySelector('#balance')?.textContent==='1,000');
+        const simulated:string[]=[],sent:string[]=[];
+        page.on('request',request=>{
+          if(request.url()!==origin+'/rpc'||request.method()!=='POST')return;
+          const {method,params}=request.postDataJSON();
+          if(method==='oth_simulateActions'||method==='oth_submitActions'){
+            (method==='oth_simulateActions'?simulated:sent).push(JSON.stringify(params));
+          }
+        });
+        await reviewForms(page,actions,to,address);
+        assert.equal(simulated.length+sent.length,0);
         await page.fill('#asset-name','Native Studio');
+        await page.selectOption('#op-policy','charity');
+        await page.fill('#op-charity',to);
+        await page.fill('#op-beneficiary','Studio charity');
+        await page.locator('#operation-fields details summary').click();
+        await page.fill('#op-website','https://example.com/studio');
+        await page.fill('#op-x','https://x.com/example');
         await page.fill('#symbol','STUDIO');
         await page.fill('#fee','125');
         await page.fill('#amount','2.5');
@@ -57,12 +135,104 @@ async function browserCheck(origin:string,fund:(address:string)=>void,to:string)
         await page.click('#send');
         await page.waitForFunction(()=>document.querySelector('#tokens')?.textContent?.includes('STUDIO  2.5'));
         await page.selectOption('#operation','sendToken');
+        await page.fill('#symbol','STUDIO');
         await page.fill('#to',to);
         await page.fill('#amount','0.75');
         await page.click('#review');
+        await page.waitForFunction(()=>document.querySelector('dialog')?.open||!(document.querySelector('#review') as HTMLButtonElement).disabled);
+        assert(await page.locator('#approve').isVisible(),await page.locator('#note').innerText());
         assert.match(await page.locator('#summary').textContent()||'',/0\.75 STUDIO/);
         await page.click('#send');
         await page.waitForFunction(()=>document.querySelector('#tokens')?.textContent?.includes('STUDIO  1.75'));
+        await page.selectOption('#operation','burnToken');
+        await page.fill('#symbol','STUDIO');
+        await page.fill('#amount','2');
+        await page.click('#review');
+        await page.click('#send');
+        await page.waitForFunction(()=>document.querySelector('#note')?.textContent?.includes('rejected this simulation'));
+        assert.equal(sent.length,2);
+        assert.equal(simulated.length,3);
+        await page.selectOption('#operation','multiTransfer');
+        await page.fill('#op-payments',to+' 1.125\n'+generateFastWallet().address+' 0.875');
+        await page.click('#review');
+        assert.match(await page.locator('#summary').textContent()||'',/2 RECIPIENTS · 2 OTH TOTAL/);
+        await page.click('#send');
+        await page.waitForFunction(()=>document.querySelector('#balance')?.textContent==='998');
+        await page.selectOption('#operation','registerName');
+        await page.fill('#operation-name','studio.oth');
+        await page.click('#review');
+        await page.click('#send');
+        await page.waitForFunction(()=>document.querySelector('#note')?.textContent?.includes('Confirmed in block #7 '));
+        await page.selectOption('#operation','publish');
+        await page.fill('#op-title','Test publication');
+        await page.fill('#op-caption','Public ledger test');
+        await page.click('#review');
+        await page.click('#send');
+        await page.waitForFunction(()=>document.querySelector('#note')?.textContent?.includes('Confirmed in block #8 '));
+        const confirmNext=async(height:number)=>{
+          await page.click('#review');
+          await page.click('#send');
+          await page.waitForFunction(h=>document.querySelector('#note')?.textContent?.includes('Confirmed in block #'+h+' '),height);
+        };
+        await page.selectOption('#operation','approveToken');
+        await page.fill('#symbol','STUDIO');
+        await page.fill('#op-spender',to);
+        await page.fill('#amount','0.5');
+        await page.fill('#op-expected','0');
+        const expiry=new Date(Date.now()+3600000);
+        await page.fill('#op-expiresAt',new Date(expiry.getTime()-expiry.getTimezoneOffset()*60000).toISOString().slice(0,16));
+        await confirmNext(9);
+        await page.selectOption('#operation','revokeToken');
+        await page.fill('#symbol','STUDIO');
+        await page.fill('#op-spender',to);
+        await page.fill('#op-expected','1');
+        await confirmNext(10);
+        await page.selectOption('#operation','sealedNote');
+        await page.fill('#to',to);
+        await page.fill('#op-message','Disposable encrypted test message');
+        await page.click('#review');
+        const noteKey=await page.locator('#secret').innerText();
+        await page.click('#send');
+        await page.waitForFunction(()=>document.querySelector('#note')?.textContent?.includes('Confirmed in block #11 '));
+        assert(!sent.at(-1)?.includes('Disposable encrypted test message'));
+        assert(!sent.at(-1)?.includes(noteKey));
+        assert.equal(await page.locator('#secret').textContent(),'');
+        const {openMemo}=await import('../web/portable.js');
+        assert.equal(await openMemo(noteKey,JSON.parse(sent.at(-1)!)[1][0]),'Disposable encrypted test message');
+        const createPool=async(symbol:string,token:string,block:number)=>{
+          await page.selectOption('#operation','createPool');
+          await page.fill('#symbol',symbol);
+          await page.fill('#op-oth','100');
+          await page.fill('#op-token',token);
+          await confirmNext(block);
+        };
+        const buy=async(symbol:string,tiered:boolean,block:number)=>{
+          await page.selectOption('#operation','swap');
+          await page.fill('#symbol',symbol);
+          await page.selectOption('#op-side','buy');
+          await page.fill('#amount','1');
+          await page.fill('#op-minOut','0.000001');
+          await page.selectOption('#op-swapMode',tiered?'tiered':'fixed');
+          assert.equal(await page.locator('#op-maxCreatorFeeMilliPct').isVisible(),tiered);
+          if(tiered)await page.fill('#op-maxCreatorFeeMilliPct','950');
+          await page.fill('#op-expiresAt',new Date(expiry.getTime()-expiry.getTimezoneOffset()*60000).toISOString().slice(0,16));
+          await confirmNext(block);
+          const action=JSON.parse(sent.at(-1)!)[1][0].action;
+          assert.equal(action.maxCreatorFeeMilliPct,tiered?950:undefined);
+        };
+        await createPool('STUDIO','1',12);
+        await buy('STUDIO',false,13);
+        await page.selectOption('#operation','createToken');
+        await page.fill('#asset-name','Tiered Example');
+        await page.fill('#symbol','TIERED');
+        await page.fill('#amount','1000');
+        await page.selectOption('#op-tiered','tiered');
+        await confirmNext(14);
+        await createPool('TIERED','500',15);
+        await buy('TIERED',true,16);
+        assert.equal(simulated.length,14);
+        assert.deepEqual(sent,simulated.filter((_,i)=>i!==2));
+        console.log(JSON.stringify({walletForms:actions.length,swapModes:['fixed','tiered'],signedRpcBeforeApproval:0,signedSimulations:simulated.length,confirmed:sent.length,rejectedBeforeSubmit:1}));
         await page.click('#lock');
         assert.equal(await page.locator('#address').textContent(),'Open an encrypted wallet to continue.');
         console.log(JSON.stringify({wallet:true,issued:'2.5 STUDIO',transferred:'0.75 STUDIO',locked:true}));
@@ -143,7 +313,7 @@ async function check(){
         assert.equal((await get('/api/overview')).head.tip,receipt.head.tip);
         console.log(JSON.stringify({actions:actions.length,simulation:true,staleRejected:true,tampered:4,finalized:3}));
         if(process.argv.includes('--browser')){
-          await browserCheck(origin,address=>{fundOnce(home,address,'2',password)},to);
+          await browserCheck(origin,address=>{fundOnce(home,address,'2',password)},to,actions);
           const portfolio=await get('/api/portfolio/'+to);
           assert.equal(portfolio.tokens.rows.find((token:{symbol:string})=>token.symbol==='STUDIO')?.balance,750000);
         }

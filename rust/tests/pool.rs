@@ -116,7 +116,8 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     let claimant = HybridSigningKey::generate()?;
     let from = claimant.address()?;
     let payout = HybridSigningKey::generate()?.address()?;
-    let cfg = json!({"format":"OTH-NATIVE-POOL-1","genesis":pin,"from":from,"operatorSha256":digest(&operator),
+    let enrollment_id = random()?;
+    let cfg = json!({"enrollment":enrollment_id.as_str(),"format":"OTH-NATIVE-POOL-1","genesis":pin,"from":from,"operatorSha256":digest(&operator),
         "workers":[{"name":"cpu","tokenSha256":digest(&worker),"payout":payout,"shareBits":14}]});
     fs::write(dir.0.join("pool.json"), serde_json::to_vec(&cfg)?)?;
     let mut pool = launch(
@@ -181,7 +182,31 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     call(&worker, json!({"method":"orders"}), 400)?;
     call(&operator, json!({"method":"job"}), 400)?;
     let first = call(&worker, json!({"method":"job"}), 200)?;
+    let new_key = HybridSigningKey::generate()?;
+    let credential = random()?;
+    let join = orethium_local::pool::worker_registration(
+        &new_key,
+        pin,
+        &from,
+        &enrollment_id,
+        &digest(&credential),
+        13,
+    )?;
+    call(&random()?[..], join.clone(), 403)?;
+    let mut modified = join.clone();
+    modified["registration"]["shareBits"] = json!(16);
+    call(&credential, modified, 403)?;
+    let membership = call(&credential, join.clone(), 200)?;
+    assert_eq!(membership["payout"], new_key.address()?);
+    call(&credential, join, 400)?;
+    call(&credential, json!({"method":"orders"}), 400)?;
+    let independent = call(&credential, json!({"method":"job"}), 200)?;
+    assert_ne!(independent["start"], first["start"]);
     pool = restart(pool)?;
+    assert_eq!(
+        independent,
+        call(&credential, json!({"method":"job"}), 200)?
+    );
     assert_eq!(first, call(&worker, json!({"method":"job"}), 200)?);
     let mut solved = false;
     for _ in 0..128 {

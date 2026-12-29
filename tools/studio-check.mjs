@@ -15,12 +15,12 @@ const checks=[],errors=[];
 try{
  browser=await chromium.launch({headless:true,channel:'chrome'});
  page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce'});
- const p=page,L=q=>p.locator(q).first(),wait=q=>L(q).waitFor(),act=id=>L('[data-do="'+id+'"]').click();
+ const p=page,L=(q)=>p.locator(q).first(),wait=(q)=>L(q).waitFor(),act=(id)=>L('[data-do="'+id+'"]').click();
  const rpc=new Orethium(app.url),state=()=>rpc.request('state'),password=randomBytes(18).toString('hex');
  p.setDefaultTimeout(6000);
  p.on('pageerror',e=>errors.push(e.message));p.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/'))errors.push('Unexpected external network request')});
  await p.goto(app.url);await wait('h1');
- const visit=async path=>{await p.evaluate(x=>{history.pushState({},'',x);window.dispatchEvent(new PopStateEvent('popstate'))},path);await wait('h1')};
+ const visit=async (path)=>{await p.evaluate(x=>{history.pushState({},'',x);window.dispatchEvent(new PopStateEvent('popstate'))},path);await wait('h1')};
  async function fill(op,values={},submit=true){
    const f=L('form[data-op="'+op+'"]');
    for(const [k,v] of Object.entries(values)){
@@ -43,9 +43,9 @@ try{
  }
  const a=await create(),b=await create(),c=generateWallet().address;
  assert.notEqual(a,b);
- const snap=async name=>{if(process.env.OTH_QA_OUT){await p.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});await p.waitForTimeout(5200);await p.screenshot({path:join(process.env.OTH_QA_OUT,name+'.png'),fullPage:true})}};
+ const snap=async (name)=>{if(process.env.OTH_QA_OUT){await p.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});await p.waitForTimeout(5200);await p.screenshot({path:join(process.env.OTH_QA_OUT,name+'.png'),fullPage:true})}};
  await visit('/tokens');
- const file=async k=>{await L('[data-file='+k+']').setInputFiles(k==='logo'?'web/assets/horizon.png':'web/assets/studio.png');await wait('[data-upload='+k+'] img')};
+ const file=async (k)=>{await L('[data-file='+k+']').setInputFiles(k==='logo'?'web/assets/horizon.png':'web/assets/studio.png');await wait('[data-upload='+k+'] img')};
  await L('[data-file=logo]').setInputFiles({name:'invalid.png',mimeType:'image/png',buffer:Buffer.from('incorrect')});
  await wait('.inlineerror:not(:empty)');await file('logo');
  await L('[data-remove=logo]').click();assert.equal(await p.locator('[data-upload=logo] img').count(),0);await file('logo');await file('banner');
@@ -89,7 +89,7 @@ try{
  const prior=(await state()).accounts[c].balance;
  await fill('batchPay',{recipients:c+' 1\n'+b+' 2'});await confirm();assert.equal((await state()).accounts[c].balance-prior,1000000);
  checks.push('Distinct batch recipients, duplicate refusal, atomic settlement');
- const local=ms=>new Date(ms-60000*new Date(ms).getTimezoneOffset()).toISOString().slice(0,19);
+ const local=(ms)=>new Date(ms-60000*new Date(ms).getTimezoneOffset()).toISOString().slice(0,19);
  await visit('/payments/escrow');
  const startTime=Date.now()+4500;
  await fill('createEscrow',{to:b,amount:'2',unlockAt:local(startTime),expiresAt:local(startTime+90000)});await confirm();

@@ -12,7 +12,7 @@ import { startGateway } from '../tools/gateway.mjs'
 if (!process.argv[2]) throw new Error('Pass the path to the compiled oth executable')
 const cli = resolve(process.argv[2])
 const run = promisify(execFile)
-const command = port => async (...args) => (await run(cli, args, {
+const command = (port) => async (...args) => (await run(cli, args, {
   env: { ...process.env, OTH_PORT: String(port) }, windowsHide: true,
 })).stdout
 
@@ -72,7 +72,7 @@ try {
   const { genesis, pin, network } = await enroll(sender.address)
   await Promise.all(peers.map(start))
   await converge(0)
-  const payment = nonce => signTx(sender, nonce, { type: 'transfer', network, to, amount: UNIT })
+  const payment = (nonce) => signTx(sender, nonce, { type: 'transfer', network, to, amount: UNIT })
   await query(peers[0], '/submit', [payment(1)])
   await converge(1)
   const first = await query(peers[0], '/block/1')
@@ -98,7 +98,7 @@ try {
   assert.equal((await cmd('account', sender.address, genesis)).trim(), hidden)
   assert.equal((await cmd('account', unused)).trim(), hidden)
   await assert.rejects(cmd('account', '--show', to, genesis), /interactive terminal/)
-  const read = async address => {
+  const read = async (address) => {
     const response = await fetch(gateway.url + '/api/account/' + address)
     assert.equal(response.status, 200)
     return response.json()

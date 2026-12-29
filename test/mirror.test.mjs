@@ -25,12 +25,12 @@ test('credit caches drop pruned blocks and settlements with pruned ancestors',as
   try{
     const client=new Orethium(writer.url),payer=generateFastWallet(),to=generateFastWallet().address;
     const {genesis:pin}=await client.network();
-    const pay=amount=>({type:/** @type {const} */('transfer'),amount,to});
+    const pay=(amount)=>({type:/** @type {const} */('transfer'),amount,to});
     await client.faucet(payer.address);
     const first=await client.send(payer,pay(184));
     mirror=await startMirror({dir:join(dir.path,'pruned'),pin,mode:'pruned',retain:2,port:0,pollMs:60000,sources:[writer.url]});
     const reader=new Orethium(mirror.url);
-    const credits=height=>reader.rpc('oth_credits',{height}).then(x=>x.items.map(r=>r.amount));
+    const credits=(height)=>reader.rpc('oth_credits',{height}).then(x=>x.items.map(r=>r.amount));
     assert.deepEqual(await credits(first.height),[184]);
     const [,end]=await client.streamTransfers(payer,[pay(100),pay(200)],{batchSize:1,pin});
     await mirror.sync();
@@ -163,7 +163,7 @@ test('pruning evicts old blocks and address rows, verifies a certified restart a
     assert.equal(app.block(0).hash,pin);
     assert.equal(app.block(2),undefined);
     assert.equal(app.block(snapshot().blocks[2].hash),undefined);
-    assert.deepEqual(app.activity(to).items.map(i=>i.height),[4,3]);
+    assert.deepEqual(app.activity(to).items.map((i)=>i.height),[4,3]);
     assert.throws(()=>app.snapshot(),/Pruned/);
   }finally{await app.close()}
   const replica=await startMirror(options);

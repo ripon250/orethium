@@ -32,7 +32,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
   /** @type {{id:number,dir:string,password:string,port?:number,apiPort?:number,url?:string,pin?:string,job?:ReturnType<typeof launch> | null}[]} */
   const peers=ids.map(id=>({id,dir:join(base,'server-'+id),password:randomBytes(32).toString('base64url')}));
   const held=[],active=new Set();
-  const read=path=>JSON.parse(readFileSync(path,'utf8'));
+  const read=(path)=>JSON.parse(readFileSync(path,'utf8'));
   const host='127.0.0.1';
   function assertDual(encoded) {
     const bytes=Buffer.from(encoded,'base64');

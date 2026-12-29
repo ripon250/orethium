@@ -41,10 +41,11 @@ test('source records are ordered, scoped and checked against local files', () =>
     'rust/src/mesh.rs','rust/src/journal.rs','rust/src/vault.rs','rust/src/node.rs',
     'rust/src/http.rs','rust/src/gpu.rs','rust/src/wallet.rs','rust/mobile/bridge.rs',
     'rust/node-interop.mjs','docs/BUILD-17.md',
+    'companion/release-apk.ps1','tools/review-evidence.mts','tools/gateway-check.mts','tooling/tools/native-rate.mts',
     'tools/devnet.mts','network/runtime.mts','rust/src/query.rs','rust/src/frames.rs','rust/src/recovery.rs',
     'rust/operator-interop.mjs','rust/src/checkpoint.rs','typescript/sdk/index.mts','tools/typescript.mjs',
     'tools/backend.mts','backend/ledger/signatures.mts','backend/network/native.mts','rust/src/reader.rs',
-    'backend/records.mts','tools/field-evidence.mts','docs/BUILD-19.md','docs/BUILD-20.md','rust/src/recent.rs','rust/src/views.rs',
+    'backend/records.mts','tools/field-evidence.mts','docs/BUILD-19.md','docs/BUILD-20.md','docs/BUILD-21.md','rust/src/recent.rs','rust/src/views.rs',
     'network/native.mjs','rust/src/execution.rs','rust/src/validator.rs','rust/src/miner.rs',
     'rust/src/rpc.rs','services/native-rpc.mjs','sdk/native.ts',
     'sdk/index.mjs','services/gateway.mjs','web/app.js','web/operations.js',
@@ -104,7 +105,7 @@ test('every advisory approval requires a canonical suite 04 envelope and both va
   assert.equal(grant.proposal.suite,FAST);
   const signature = Buffer.from(grant.votes[0].signature,'base64');
   assert.equal(signature.length,signatureSize(FAST));
-  const reject = signature => {
+  const reject = (signature) => {
     const votes = [{...grant.votes[0],signature}, ...grant.votes.slice(1)];
     assert.throws(() => verifyBallot({...grant,votes},context),/signature/);
   };
@@ -124,7 +125,7 @@ test('advisory signatures bind terms, panel, network, source and validity window
   const trial = makeTrial(testGenesis().network,manifest().sha256,2);
   const {context,grant,upgrade} = trial;
   assert.equal(verifyTrial(trial,context).grantVotes,3);
-  const verify = changes => verifyBallot({...grant, ...changes},context);
+  const verify = (changes) => verifyBallot({...grant, ...changes},context);
   assert.throws(() => verify({votes:grant.votes.slice(1)}),/quorum/);
   assert.throws(() => verify({votes:[...grant.votes, grant.votes[0]]}),/duplicate/);
   assert.throws(() => verify({votes:upgrade.votes}),/signature/);

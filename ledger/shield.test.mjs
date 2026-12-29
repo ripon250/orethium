@@ -19,7 +19,7 @@ const send = (s,w,a,time=s.timestamp+1) => applyBlock(s,[tx(s,w,a)],s.height+1,t
 const pay = (w,n=20) => ({type:'transfer', to:w.address, amount:n});
 const funded = send(genesis,bank,pay(owner,10_000));
 const reserve = {type:'shieldSend',to:recipient.address,amount:200,delayMs:30_000};
-const first = map => Object.values(map)[0];
+const first = (map) => Object.values(map)[0];
 const contact = {type:'shieldAdd',to:recipient.address};
 const trust = {type:'shieldTrusted',mode:'enable'};
 const getRole = s => acc(s).shield.standby;
@@ -28,7 +28,7 @@ const roleAction = (s,type) => ({type,owner:owner.address,id:
 const nominate = {type:'shieldNominate',backup:backup.address};
 const setup = send(funded,owner,nominate);
 const enroll = send(setup,backup,roleAction(setup,'shieldEnroll'));
-const freeze = s => send(s,backup,roleAction(s,'shieldFreeze'),getRole(s).readyAt);
+const freeze = (s) => send(s,backup,roleAction(s,'shieldFreeze'),getRole(s).readyAt);
 const guardSet = (...keys) => ({type:'guardians',guardians:keys.map(k=>k.address),threshold:2});
 const vote = (target, key) => ({type:'recover',owner:target.address,newKey:key.address});
 const handoff = (s, from, key, accepting=key) => send(send(s,from,{type:'rotate',newKey:key.address}),accepting,
@@ -93,7 +93,7 @@ test('a handed-off seat never revives after rotation back, and losing a seat nev
 
 test('guardian and standby claims retire affected guardian seats and pending ballots in other accounts',()=>{
   const voteForBank=vote(bank,agent);
-  const protectBank=s=>send(send(s,bank,guardSet(owner,recipient)),owner,voteForBank);
+  const protectBank=(s)=>send(send(s,bank,guardSet(owner,recipient)),owner,voteForBank);
   const approve=vote(owner,backup);
   const guarded=send(protectBank(funded),owner,guardSet(stranger,agent));
   const ready=send(send(guarded,stranger,approve),agent,approve);

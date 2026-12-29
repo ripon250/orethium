@@ -20,12 +20,12 @@ try {
   p.setDefaultTimeout(16000);
   p.on('pageerror',e=>errors.push(e.message));
   p.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/'))errors.push('External request')});
-  const L=q=>p.locator(q).first(),wait=q=>L(q).waitFor(),act=id=>L('[data-do="'+id+'"]').click();
-  const visit=async path=>{
+  const L=(q)=>p.locator(q).first(),wait=(q)=>L(q).waitFor(),act=(id)=>L('[data-do="'+id+'"]').click();
+  const visit=async (path)=>{
     await p.evaluate(x=>{history.pushState({},'',x);window.dispatchEvent(new PopStateEvent('popstate'));window.scrollTo(0,0)},path);
     await wait('h1');
   };
-  const snap=async name=>{
+  const snap=async (name)=>{
     if(!screenshots)return;
     await p.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});
     await p.waitForTimeout(450);

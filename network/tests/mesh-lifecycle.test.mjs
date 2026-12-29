@@ -35,7 +35,7 @@ if (process.argv[2]==='--disposable-owner' && process.send) {
       await waitFor(()=>net.status().every(v=>v.id===lost.id?!v.online:v.links.length===2));
       const block=await net.propose([]);
       assert.equal(block.votes.length,3);
-      assert(block.votes.every(v=>v.id!==lost.id));
+      assert(block.votes.every((v)=>v.id!==lost.id));
       await net.start(lost.id);
       const restored=net.status()[lost.id-1];
       assert(restored.online);
@@ -56,7 +56,7 @@ if (process.argv[2]==='--disposable-owner' && process.send) {
       const stopped=once(child,'exit');
       child.kill('SIGKILL');
       await stopped;
-      await waitFor(()=>pids.every(pid=>{
+      await waitFor(()=>pids.every((pid)=>{
         try {process.kill(pid,0);return false;}
         catch(e) {if (e.code==='ESRCH') return true;throw e;}
       }));

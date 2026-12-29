@@ -30,11 +30,11 @@ try {
   page.on('request',r=>{
     if (/^https?:/.test(r.url()) && !r.url().startsWith(rpc.url+'/')) errors.push('External request');
   });
-  const el = selector=>page.locator(selector);
-  const click = selector=>el(selector).click();
-  const act = key=>click('[data-do="'+key+'"]');
-  const visit = async path => {
-    await page.evaluate(path=>{
+  const el = (selector)=>page.locator(selector);
+  const click = (selector)=>el(selector).click();
+  const act = (key)=>click('[data-do="'+key+'"]');
+  const visit = async (path) => {
+    await page.evaluate((path)=>{
       history.pushState({},'',path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     },path);
@@ -55,7 +55,7 @@ try {
     await el('dialog .done').waitFor();
     await click('dialog .btn.primary[data-do="close"]');
   };
-  const capture = async name => {
+  const capture = async (name) => {
     if(!process.env.OTH_QA_OUT)return;
     await el('#toast.show').waitFor({state:'detached'});
     await page.evaluate(()=>{ window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready; });
@@ -83,6 +83,7 @@ try {
   await el('dialog[open]').waitFor({state:'hidden'});
   await el('[data-do=send]').waitFor();
   const owner = await el('.balancecard [title]').getAttribute('title');
+  assert(owner && owner.startsWith('OTH'));
   const issuer = generateFastWallet();
   await rpc.faucet(issuer.address);
   await rpc.send(issuer,

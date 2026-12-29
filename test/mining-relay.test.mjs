@@ -15,7 +15,7 @@ const from = 'OTHWwI4cOsWgJp7KsWr5PxUyIfYo4JyX64sUnYhFuErC7fKy7WuAuNqHsRbLg';
 const sample = {format:'OTH-WORK-1',network:'1'.repeat(64),from,nonce:1,epoch:0};
 const proof = {nonce:1,epoch:0,solution:173415};
 const open = Object.freeze({op:'open',from});
-const poll = id => ({op:'poll',id,claims:0,earned:0});
+const poll = (id) => ({op:'poll',id,claims:0,earned:0});
 
 function fixture(t) {
   const startedAt = 1_000_000;
@@ -24,12 +24,12 @@ function fixture(t) {
   let clock = startedAt, tip = 0, nonce = 0;
   const relay = miningRelay({
     tipHash:()=>String(tip),state:()=>structuredClone(state),
-    account:address=>{assert.equal(address,from);return {nonce}},
+    account:(address)=>{assert.equal(address,from);return {nonce}},
   },undefined,()=>clock);
   t.after(relay.close);
   return {
     ...relay,state,
-    advance:ms=>{ clock+=ms; return clock; },
+    advance:(ms)=>{ clock+=ms; return clock; },
     block:(next=nonce)=>{tip++;nonce=next}
   };
 }

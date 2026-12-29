@@ -8,7 +8,7 @@ try{
   console.log(JSON.stringify({
     scope:'Pinned genesis and certified historical block. No balance, freshness or state replay assertion.',
     network,origin,retries,height:block.height,hash:block.hash,previous:block.prevHash,
-    votes:block.votes.map(v=>v.id),transactions:block.txs.map(tx=>tx.id),
+    votes:block.votes.map((v)=>v.id),transactions:block.txs.map((tx)=>tx.id),
     jsonBytes,wireBytes,savedPercent:Number((100*(1-wireBytes/jsonBytes)).toFixed(2))
   },null,2));
-}catch(error){console.error(error.message);process.exitCode=1}
+}catch(error){console.error(error instanceof Error?error.message:String(error));process.exitCode=1}

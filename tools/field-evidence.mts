@@ -24,7 +24,7 @@ function fields(v: unknown, names: string): asserts v is Row {
 
 // Read bounded regular files only. Artifacts are streamed into the digest and
 // never interpreted as executable programs. A changed file invalidates the run.
-function read(file: string, limit: number, digest = false): string {
+export function read(file: string, limit: number, digest = false): string {
   const initial = lstatSync(file);
   requireField(initial.isFile() && initial.size > 0 && initial.size <= limit, 'Invalid evidence file or size');
   const fd = openSync(file, 'r');
@@ -50,7 +50,7 @@ function read(file: string, limit: number, digest = false): string {
       .decode(Buffer.concat(chunks)).replace(/\r?\n$/, '');
   } finally { closeSync(fd); }
 }
-function document(file: string, max: number): unknown {
+export function document(file: string, max: number): unknown {
   const raw = read(file, max);
   const data: unknown = JSON.parse(raw);
   requireField(JSON.stringify(data) === raw, 'Supply compact, unambiguous JSON');
@@ -60,7 +60,7 @@ function document(file: string, max: number): unknown {
 function trial(context: unknown, block: unknown) {
   fields(context, 'format build manifestSHA256 challenge expiresAt network prevHash height transaction committee reviewers');
   const now = Date.now();
-  requireField(context.format === 'OTH-FIELD-1' && context.build === 20
+  requireField(context.format === 'OTH-FIELD-1' && context.build === 21
     && context.manifestSHA256 === manifest().sha256 && hex(context.challenge)
     && hex(context.network) && hex(context.prevHash)
     && typeof context.transaction === 'string' && /^[A-F0-9]{64}$/.test(context.transaction)

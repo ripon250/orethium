@@ -19,7 +19,7 @@ const size = Number(values.size);
 assert(Number.isInteger(batches) && batches>=1 && batches<=200,'--batches must be 1 to 200');
 assert(Number.isInteger(size) && size>=4 && size<=256 && size%4===0,'--size must be 4 to 256, a multiple of 4');
 assert(batches*size<=8192,'Limit this local benchmark to 8192 measured transfers');
-const round = n => Math.round(n*1000)/1000;
+const round = (n) => Math.round(n*1000)/1000;
 function timing(series) {
   const sorted = [...series].sort((a,b)=>a-b);
   const total = series.reduce((sum,value)=>sum+value,0);

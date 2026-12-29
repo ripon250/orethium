@@ -75,9 +75,9 @@ test('a two-thirds stake vote lifts the 512-recipient testnet limit in the block
   assert.equal(state.payoutUpgrade,undefined);
 
   const payments=Array.from({length:2048},()=>({to:generateFastWallet().address,amount:1}));
-  const payout=n=>({type:'multiTransfer',payments:payments.slice(0,n)});
+  const payout=(n)=>({type:'multiTransfer',payments:payments.slice(0,n)});
   const chunks=[payout(513),{type:'multiTransfer',payments:payments.slice(513,514)}];
-  const atomic=i=>({type:'atomicPayout',payments:chunks[i].payments,plan:planDigest(chunks),
+  const atomic=(i)=>({type:'atomicPayout',payments:chunks[i].payments,plan:planDigest(chunks),
     part:i,parts:2,until:at+100,prevHeight:0});
   for(const action of [payout(513),atomic(0)])assert.throws(()=>step([send(bank,7,action)]),/512/);
   state=step([send(bank,7,payout(512))]);
@@ -114,7 +114,7 @@ test('seat seven earns its bond share, accepts delegations, rotates and can be p
   assert.equal(state.economy.validators[6].active,1000*UNIT);
   assert(state.accounts[bank.address].rewards>0);
   const signer=envelopeSigner(FAST,keys[6],members[6].privateKey);
-  const record=timestamp=>{
+  const record=(timestamp)=>{
     const {block}=buildBlock(first,genesis,[],timestamp,applyBlock);
     return JSON.stringify({...block,votes:[{id:7,signature:validatorSignature(signer,voteBytes(7,block.hash))}]});
   };

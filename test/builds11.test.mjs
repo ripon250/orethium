@@ -8,13 +8,13 @@ import {artifacts,validateCatalog,readCatalog,verifiedFile,catalogBytes,manifest
 import {envelopeSigner,generateBundle,FAST} from '../ledger/envelope.mjs';
 import {generateFastWallet,validAddress} from '../ledger/index.mjs';
 import {lockStatement,readStatement} from '../web/statements11.js';
-const hash=x=>createHash('sha256').update(x).digest('hex');
+const hash=(x)=>createHash('sha256').update(x).digest('hex');
 test('signed distribution refuses an unpinned key, either invalid component, paths and changed bytes',async()=>{
   const temp=mkdtempDisposableSync(join(tmpdir(),'build-test-'));
   try{
     const kp=generateBundle(FAST),pin=hash(Buffer.from(kp.publicKey,'base64'));
     const items=Object.entries(artifacts).map(([id,a])=>({id,name:a.name,size:id.length,sha256:hash(id)}));
-    const sign=items=>({pub:kp.publicKey,items,signature:envelopeSigner(FAST,kp.publicKey,kp.privateKey).sign(catalogBytes(items))});
+    const sign=(items)=>({pub:kp.publicKey,items,signature:envelopeSigner(FAST,kp.publicKey,kp.privateKey).sign(catalogBytes(items))});
     const catalog=sign(items);
     assert.throws(()=>validateCatalog(catalog));
     assert.deepEqual(validateCatalog(catalog,pin),items);

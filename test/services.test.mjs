@@ -239,7 +239,7 @@ test('standalone miner downloads check installed bytes even without a sibling ca
     await serve('/api/miner-download',{
       writeHead(status,headers){Object.assign(result,{status,headers})},
       end(body){result.body=body}
-    }, status=>{result.status=status},head);
+    }, (status)=>{result.status=status},head);
     return result;
   }
   assert.equal((await request()).status,404);
@@ -272,7 +272,7 @@ test('concurrent HTTP shutdown drains once and releases the original mesh and po
 });
 
 test('writer and reader count token and name deliveries, exclude activity outside the time window and close cleanly',async()=>{
-  const block=timestamp=>({timestamp,votes:[1,2,3],txs:[{action:{type:'transferFromToken',symbol:'ORB'}}]});
+  const block=(timestamp)=>({timestamp,votes:[1,2,3],txs:[{action:{type:'transferFromToken',symbol:'ORB'}}]});
   const rows=[{},block(10000),block(10001),block(70000),block(70001)];
   assert.deepEqual(recentPerformance(rows,70000),
     {endMs:70000,periodSeconds:60,transactions:2,credits:2,blocks:2,votes:6,tps:2/60});

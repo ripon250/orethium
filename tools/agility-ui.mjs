@@ -23,10 +23,10 @@ try {
   page.on('response',r=>{if(r.status()>=400) errors.push(r.url())});
   await page.goto(app.url+'/security/agility');
   await page.locator('#ag-issue').click();
-  const state=async s=>page.locator('.ag-result[data-state='+s+']').waitFor();
+  const state=async (s)=>page.locator('.ag-result[data-state='+s+']').waitFor();
   await state('pass');
   const expected=await page.locator('#ag-fingerprint').inputValue();
-  const download=async field=>{
+  const download=async (field)=>{
     const [result]=await Promise.all([
       page.waitForEvent('download'), page.locator('#ag-'+field+'-save').click()
     ]);

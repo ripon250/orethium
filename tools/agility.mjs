@@ -7,7 +7,7 @@ import {readPublicJson, rehearse, verifyRotation} from '../web/agility-crypto.js
 import {verifySnapshot} from '../services/snapshot.mjs';
 
 const files = ['trusted-pin.json','rotation.json'];
-const json = value => JSON.stringify(value,null,2)+'\n';
+const json = (value) => JSON.stringify(value,null,2)+'\n';
 const evidence = new URL('../evidence/agility.json',import.meta.url);
 /** @type {Map<string,'ml-dsa-65'|'slh-dsa-sha2-128s'>} */
 const PublicKeyType = new Map([
@@ -36,7 +36,7 @@ export function fromSnapshot(snapshot, trustedGenesis) {
   return {pin,receipt,replay,result:check(pin,receipt,result.previous)};
 }
 function rejectChecks({pin,receipt,result}) {
-  const change = hex => (hex[0] === 'a'?'b':'a') + hex.slice(1);
+  const change = (hex) => (hex[0] === 'a'?'b':'a') + hex.slice(1);
   /** @type {Array<[string, (copy: typeof receipt) => void]>} */
   const edits = [
     ['different network',r=>{ r.successor.anchor.network=change(r.successor.anchor.network); }],

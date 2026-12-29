@@ -17,8 +17,8 @@ const dir=mkdtempDisposableSync(join(tmpdir(),'oth-identity-ui-'));
 const widths=[1440,390,320,768,1024];
 const errors=[],requests=[];
 let app,browser,page,node,address,network,layouts=0;
-const el=q=>page.locator(q).first();
-const action=name=>el('[data-identity="'+name+'"]');
+const el=(q)=>page.locator(q).first();
+const action=(name)=>el('[data-identity="'+name+'"]');
 const wallet=()=>el('#header .right a[href="/wallet"]').click();
 async function security() {
   await el('#main a[href="/security"]').click();
@@ -88,8 +88,8 @@ async function approve(c) {
   assert.equal(checked.scope,'identity:read');
   await page.getByText('Session verified.',{exact:true}).waitFor();
   // Check only for the test handle. Do not copy browser storage to the runner.
-  assert.equal(await page.evaluate(token=>{
-    const stored=s=>Object.values(s).some(value=>value.includes(token));
+  assert.equal(await page.evaluate((token)=>{
+    const stored=(s)=>Object.values(s).some(value=>value.includes(token));
     return stored(localStorage)||stored(sessionStorage)||document.body.innerText.includes(token);
   },result.session),false);
   return result.session;
@@ -183,4 +183,3 @@ try {
   await app?.close();
   dir.remove();
 }
-

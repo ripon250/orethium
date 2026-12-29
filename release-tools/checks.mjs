@@ -5,6 +5,9 @@ import {canonical, committee, check, genesisBlock, validatorSignature, verifyVal
 import {FAST, generateBundle, envelopeSigner} from '../ledger/envelope.mjs';
 import {checkSupply, createDevGenesis, generateFastWallet, validAddress, UNIT} from '../ledger/index.mjs';
 
+
+
+
 export const version = '0.11.0';
 export const scope = 'Local suite 04 rehearsal only. Disposable validators, synthetic reviewers and advisory votes.';
 export const blockers = Object.freeze([
@@ -13,15 +16,182 @@ export const blockers = Object.freeze([
   'Public genesis, funding and upgrade authority remain unapproved.',
   'This local toolkit cannot authorize a public deployment.'
 ]);
-const digest = data => createHash('sha256').update(data).digest('hex');
-const pin = value => digest(canonical(value));
+const digest = (data) => createHash('sha256').update(data).digest('hex');
+const pin = (value) => digest(canonical(value));
 const exact = (item, fields) => check(item && Object.getPrototypeOf(item) === Object.prototype &&
   canonical(Object.keys(item).sort()) === canonical(fields.split(' ').sort()), 'Unexpected or missing fields');
-const hex = value => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
-const positive = n => Number.isSafeInteger(n) && n > 0;
+const hex = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+const positive = (n) => Number.isSafeInteger(n) && n > 0;
 // Generated reports (including web/results.js) consume the manifest and must stay outside it.
 const files = [
   '.gitattributes',
+  'tooling/network/tests/disagreement.mts',
+  'tooling/network/tests/owner.mts',
+  'tooling/network/tests/transition.mts',
+  'tooling/cases/agility.case.mts',
+  'tooling/cases/app-audit.case.mts',
+  'tooling/cases/app.case.mts',
+  'tooling/cases/blind-jobs.case.mts',
+  'tooling/cases/builds11.case.mts',
+  'tooling/cases/committee-handoff.case.mts',
+  'tooling/cases/committee.case.mts',
+  'tooling/cases/community.case.mts',
+  'tooling/cases/continuity.case.mts',
+  'tooling/cases/history.case.mts',
+  'tooling/cases/integration08.case.mts',
+  'tooling/cases/mining-relay.case.mts',
+  'tooling/cases/mirror.case.mts',
+  'tooling/cases/portable-handoff.case.mts',
+  'tooling/cases/portable.case.mts',
+  'tooling/cases/preview.case.mts',
+  'tooling/cases/qr-bundle.case.mts',
+  'tooling/cases/services.case.mts',
+  'tooling/cases/settlements.case.mts',
+  'tooling/cases/testnet-bridge.case.mts',
+  'tooling/cases/upgrade07.case.mts',
+  'tooling/cases/vault.case.mts',
+  'tooling/cases/wallet-recovery.case.mts',
+  'tooling/exchange/index.case.mts',
+  'tooling/exchange/notify.case.mts',
+  'tooling/ledger/addresses.case.mts',
+  'tooling/ledger/asset-rules.case.mts',
+  'tooling/ledger/atomic.case.mts',
+  'tooling/ledger/batch.case.mts',
+  'tooling/ledger/commerce.case.mts',
+  'tooling/ledger/economy.case.mts',
+  'tooling/ledger/envelope.case.mts',
+  'tooling/ledger/escrow.case.mts',
+  'tooling/ledger/fast.case.mts',
+  'tooling/ledger/fee-policy.case.mts',
+  'tooling/ledger/invoices.case.mts',
+  'tooling/ledger/ledger.case.mts',
+  'tooling/ledger/markets11.case.mts',
+  'tooling/ledger/mining.case.mts',
+  'tooling/ledger/parallel-benchmark.mts',
+  'tooling/ledger/parallel.case.mts',
+  'tooling/ledger/participation.case.mts',
+  'tooling/ledger/protected.case.mts',
+  'tooling/ledger/registry.case.mts',
+  'tooling/ledger/shield.case.mts',
+  'tooling/ledger/token-profile.case.mts',
+  'tooling/miners/build.mts',
+  'tooling/miners/check.mts',
+  'tooling/miners/proof.case.mts',
+  'tooling/network/mesh-check.mts',
+  'tooling/network/operator-check.mts',
+  'tooling/network/server-check.mts',
+  'tooling/network/server-drill.mts',
+  'tooling/network/tests/handoff.case.mts',
+  'tooling/network/tests/mesh-lifecycle.case.mts',
+  'tooling/network/tests/mesh-transport.case.mts',
+  'tooling/network/tests/mesh.case.mts',
+  'tooling/network/tests/network.case.mts',
+  'tooling/network/tests/operator-reader.case.mts',
+  'tooling/network/tests/parallel-vote.case.mts',
+  'tooling/network/tests/participation.case.mts',
+  'tooling/network/tests/private-hosts.case.mts',
+  'tooling/network/tests/servers.case.mts',
+  'tooling/network/tests/throughput11.case.mts',
+  'tooling/pool/dashboard-ui.mts',
+  'tooling/pool/dashboard.case.mts',
+  'tooling/pool/pool.case.mts',
+  'tooling/pool/tls.case.mts',
+  'tooling/pool/work10.case.mts',
+  'tooling/release-tools/checks.mts',
+  'tooling/release-tools/cli.mts',
+  'tooling/release-tools/rehearse.mts',
+  'tooling/release-tools/release.case.mts',
+  'tooling/runtime/runtime.case.mts',
+  'tooling/rust/envelope-check.mts',
+  'tooling/rust/execution-interop.mts',
+  'tooling/rust/interop.mts',
+  'tooling/rust/miner-interop.mts',
+  'tooling/rust/mobile/tests/gpu.mts',
+  'tooling/rust/mobile/tests/handoff.mts',
+  'tooling/rust/mobile/tests/verify.mts',
+  'tooling/rust/node-interop.mts',
+  'tooling/rust/operator-interop.mts',
+  'tooling/rust/rpc-interop.mts',
+  'tooling/rust/testnet-interop.mts',
+  'tooling/rust/validator-interop.mts',
+  'tooling/sdk/light10.case.mts',
+  'tooling/shared.d.ts',
+  'tooling/staking/scenario.mts',
+  'tooling/staking/staking.case.mts',
+  'tooling/strict.json',
+  'tooling/tools/agility-ui.mts',
+  'tooling/tools/agility.mts',
+  'tooling/tools/assets-ui.mts',
+  'tooling/tools/benchmark.mts',
+  'tooling/tools/browser-smoke.mts',
+  'tooling/tools/commerce-ui.mts',
+  'tooling/tools/committee-pilot.mts',
+  'tooling/tools/continuity-ui.mts',
+  'tooling/tools/continuity.mts',
+  'tooling/tools/demo.mts',
+  'tooling/tools/desk-ui.mts',
+  'tooling/tools/economic-simulation.mts',
+  'tooling/tools/emission-simulation.mts',
+  'tooling/tools/explorer-ui.mts',
+  'tooling/tools/field-check.mts',
+  'tooling/tools/field-evidence.case.mts',
+  'tooling/tools/flows-regression.mts',
+  'tooling/tools/gateway.mts',
+  'tooling/tools/gpu-check.mts',
+  'tooling/tools/guides-check.mts',
+  'tooling/tools/hybrid-benchmark.mts',
+  'tooling/tools/hybrid-ui.mts',
+  'tooling/tools/icons.mts',
+  'tooling/tools/identity-ui.mts',
+  'tooling/tools/layout-check.mts',
+  'tooling/tools/light10.mts',
+  'tooling/tools/lint-assets.mts',
+  'tooling/tools/media-ui.mts',
+  'tooling/tools/mirror-ui.mts',
+  'tooling/tools/mirror.mts',
+  'tooling/tools/monitor.mts',
+  'tooling/tools/motion-check.mts',
+  'tooling/tools/native-check.mts',
+  'tooling/tools/native-rate.mts',
+  'tooling/tools/native-rpc.mts',
+  'tooling/tools/payouts-ui.mts',
+  'tooling/tools/performance.mts',
+  'tooling/tools/polish-ui.mts',
+  'tooling/tools/portfolio-check.mts',
+  'tooling/tools/preview.mts',
+  'tooling/tools/qr-bundle.mts',
+  'tooling/tools/release10.case.mts',
+  'tooling/tools/release10.mts',
+  'tooling/tools/report.mts',
+  'tooling/tools/review.mts',
+  'tooling/tools/shield-ui.mts',
+  'tooling/tools/snapshot.mts',
+  'tooling/tools/source-bundle.mts',
+  'tooling/tools/studio-check.mts',
+  'tooling/tools/suite-ui.mts',
+  'tooling/tools/sustained.mts',
+  'tooling/tools/testnet-preview.mts',
+  'tooling/tools/throughput.mts',
+  'tooling/tools/upgrade-check.mts',
+  'tooling/tools/verify-downloads.mts',
+  'tooling/tools/verify.mts',
+  'tooling/tools/wallet-ui.mts',
+  'tooling/transport/demo.mts',
+  'tooling/transport/qkd.case.mts',
+  'tooling/transport/transport.case.mts',
+  'tooling/tsconfig.json',
+  'tooling/wallets/build.mts',
+  'tooling/wallets/platform.d.ts',
+  'tooling/wallets/smoke.mts',
+  'tools/typecheck.mts',
+  'tools/typescript.mts',
+  'tools/tooling.mts',
+  'tools/gateway-check.mts',
+  'tools/review-evidence.mts',
+  'docs/REVIEW-21.md',
+  'test/transfer04.test.mts',
+  'test/review-evidence.test.mts',
+  'companion/release-apk.ps1',
   '.github/workflows/codeql.yml',
   '.github/workflows/local.yml',
   'network/native.mjs', 'services/native-rpc.mjs', 'tools/native-rpc.mjs', 'sdk/native.ts',
@@ -234,6 +404,9 @@ const files = [
   'backend/transport/receiver.mts',
   'backend/transport/session.mts',
   'backend/tsconfig.json',
+  'docs/BUILD-21.md',
+  'docs/NATIVE-21.md',
+  'docs/OPERATORS-21.md',
   'docs/BUILD-20.md',
   'docs/NATIVE-20.md',
   'docs/OPERATORS-20.md',
@@ -486,7 +659,7 @@ export function testGenesis() {
 
 function requireFastRoster(roster) {
   const keys = committee(roster);
-  check(keys.every(k => k.tag === FAST), 'Release check requires suite 04 for every member');
+  check(keys.every((k) => k.tag === FAST), 'Release check requires suite 04 for every member');
   return keys;
 }
 
@@ -512,7 +685,7 @@ export function validateGenesis(genesis) {
 
 export function inspectGenesis(input) {
   let state = input;
-  if (input && Object.hasOwn(input,'genesis')) {
+  if (input && Object.hasOwn(input,'genesis') && 'genesis' in input) {
     if (Object.hasOwn(input,'pin')) {
       const hasGeneration = Object.hasOwn(input,'generation');
       exact(input,'keys genesis pin validatorSuite' + (hasGeneration ? ' generation' : ''));
@@ -524,7 +697,7 @@ export function inspectGenesis(input) {
     } else exact(input,'keys genesis');
     state = input.genesis;
     check(canonical(input.keys) === canonical(state.validatorKeys), 'Committee envelope key mismatch');
-  } else if (input && Object.hasOwn(input,'publicKeys')) {
+  } else if (input && Object.hasOwn(input,'publicKeys') && 'publicKeys' in input) {
     exact(input,'publicKeys treasury network hash');
     state = createDevGenesis(input.treasury,input.publicKeys);
     check(input.network === state.network && input.hash === genesisBlock(state,input.publicKeys).hash,

@@ -62,7 +62,7 @@ function read(path, expected) {
 }
 
 const peers = [1,2,3,4];
-const isHash = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const isHash = (x) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
 function describe(status) {
   const {chainId,network,tip,supply,issued,emission,epoch,height,quorum,validators} = status;
   if (chainId !== 'orethium-local-1' || !isHash(network) || !isHash(tip) ||

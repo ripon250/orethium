@@ -28,7 +28,7 @@ test('bounded block windows, cold receipts and incremental recovery across check
   try {
     const list=Array.from({length:20},(_,i)=>signTx(bank,i+1,{type:'transfer',amount:1,to,network:net.state().network}));
     const all=[net.tip(),await net.propose(list)];
-    const add=async n=>{for(let i=0;i<n;i++) all.push(await net.propose([]));};
+    const add=async (n)=>{for(let i=0;i<n;i++) all.push(await net.propose([]));};
     await add(2);
     assert.deepEqual(net.historyStats().validators.map(v=>v.checkpointHeight),[0,0,3,3]);
     await net.stop(1);

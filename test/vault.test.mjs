@@ -7,7 +7,7 @@ import {mkdtempDisposableSync,readFileSync,writeFileSync,existsSync} from 'node:
 import {start} from '../server.mjs';
 import {Orethium,generateWallet} from '../sdk/index.mjs';
 import {openVault,protect,unprotect} from '../services/vault.mjs';
-const fresh=t=>{const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-seal-'));t.after(()=>tmp.remove());return tmp.path}
+const fresh=(t)=>{const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-seal-'));t.after(()=>tmp.remove());return tmp.path}
  test('Node keystore • authenticated storage, wrong password, altered ciphertext, role separation',t=>{
     const path=fresh(t),password=randomBytes(24).toString('base64url')
     const vault=openVault(path,password)

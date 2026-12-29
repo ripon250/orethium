@@ -10,7 +10,7 @@ import {manifest,verifyManifest} from '../release-tools/checks.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const versions=JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
-const roots=new Set('.github client companion desktop exchange pool ledger miners network release-tools runtime rust sdk services staking test tools transport wallets web'.split(' '));
+const roots=new Set('.github backend tooling typescript client companion desktop exchange pool ledger miners network release-tools runtime rust sdk services staking test tools transport wallets web'.split(' '));
 const extensions=new Set('mjs cjs js mts ts rs java swift gradle wat html css json xml pbxproj plist cmd cs ps1 toml lock php py svg gitignore gitattributes yml'.split(' '));
 const sources=[],types={},areas={};
 let js=0,json=0,lines=0;

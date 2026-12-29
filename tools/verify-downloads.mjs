@@ -5,7 +5,7 @@ import {BUILD_PIN} from '../services/build-pin.mjs';
 const dir=resolve(process.argv[2]??'..');
 const files=await readCatalog(dir);
 const only=process.argv[3];
-if(only&&!files.some(x=>x.name===only))throw Error('Unknown artifact');
+if(only&&!files.some((x)=>x.name===only))throw Error('Unknown artifact');
 for(const item of files){
   if(only&&item.name!==only)continue;
   await verifiedFile(dir,item);

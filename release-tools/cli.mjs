@@ -4,7 +4,7 @@ import {manifest, verifyManifest, verifyArtifacts, testGenesis, inspectGenesis, 
 import {fixture, gate, rehearse} from './rehearse.mjs';
 
 const reportFile = new URL('../evidence/readiness.json',import.meta.url);
-const json = obj => JSON.stringify(obj,null,2) + '\n';
+const json = (obj) => JSON.stringify(obj,null,2) + '\n';
 function read(path) {
   check(path,'Missing JSON input path');
   const info = statSync(path);
@@ -61,6 +61,6 @@ async function run(argv) {
 try {
   process.stdout.write(json(await run(process.argv.slice(2))));
 } catch (e) {
-  process.stderr.write(json({localPassed:false,publicLaunch:false,error:e.message}));
+  process.stderr.write(json({localPassed:false,publicLaunch:false,error:e instanceof Error?e.message:String(e)}));
   process.exitCode = 1;
 }

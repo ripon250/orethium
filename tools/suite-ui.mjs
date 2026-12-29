@@ -61,7 +61,7 @@ try {
 const {p,address:owner}=await create();
   const {p:other,address:backup}=await create();
   const go=async(p,key)=>{
-    await p.evaluate(key=>{history.pushState({},'','/'+key);window.dispatchEvent(new PopStateEvent('popstate'))},key);
+    await p.evaluate((key)=>{history.pushState({},'','/'+key);window.dispatchEvent(new PopStateEvent('popstate'))},key);
     await p.locator('.suite10').waitFor();
   };
   const shot=async(p,key)=>{
@@ -69,7 +69,7 @@ const {p,address:owner}=await create();
       await p.setViewportSize({width,height:930});
       await p.evaluate(()=>document.fonts.ready);
       if(key==='pulse'){
-        const cards=await p.locator('.s-tile').evaluateAll(nodes=>nodes.map(n=>({
+        const cards=await p.locator('.s-tile').evaluateAll(nodes=>nodes.map((n)=>({
           path:n.getAttribute('href'),height:n.querySelector('h3').getBoundingClientRect().height,
         })));
         assert.deepEqual(cards.map(x=>x.path).sort(),[

@@ -88,7 +88,7 @@ test('mesh • TLS split prevents a 2+2 commit, majority makes progress and heal
   await net.partition([[1],[2,3,4]]);
   assert.equal(leader(net),2);
   const block=await net.propose([]);
-  assert.deepEqual(block.votes.map(v=>v.id),[2,3,4]);
+  assert.deepEqual(block.votes.map((v)=>v.id),[2,3,4]);
   assert.equal(net.status()[0].height,0);
   await net.heal();
   complete(net);
@@ -213,7 +213,7 @@ test('mesh • a certified majority catches up a lone offline lock without signi
   } finally {journal.close();}
   const block=await net.propose([]);
   assert.notEqual(block.hash,proposal.hash);
-  assert.deepEqual(block.votes.map(v=>v.id),[1,2,3]);
+  assert.deepEqual(block.votes.map((v)=>v.id),[1,2,3]);
   await net.start(4);
   complete(net);
   const db=new DatabaseSync(file,{readOnly:true});

@@ -93,7 +93,7 @@ test('Two simulated payments race through raw submit, one settles and the other 
     assert(rejected?.status === 'rejected');
     assert.match(rejected.reason.message, /Already paid/);
     const winning = txs[1 - lost][0], losing = txs[lost][0];
-    const verify = async node => {
+    const verify = async (node) => {
       const [receipt] = await node.request('gateway?id=' + invoice.id);
       assert.equal(receipt.status, 'paid');
       assert.deepEqual(receipt.payments.map(x => x.id), [winning.id]);

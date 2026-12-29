@@ -13,7 +13,7 @@ const genesis = createDevGenesis(treasury.address, Array.from({length:4}, () => 
 const {network} = genesis;
 const payment = (recipient, amount = UNIT) => ({type:'transfer', to:recipient.address, amount, network});
 const prior = applyBlock(genesis, wallets.map((w,i) => signTx(treasury,i+1,payment(w,5*UNIT))),1,1);
-const ring = count => Array.from({length:count}, (_,i) => ({
+const ring = (count) => Array.from({length:count}, (_,i) => ({
   wallet:wallets[i%4], nonce:1+Math.floor(i/4), action:payment(wallets[(i+1)%4]),
 }));
 

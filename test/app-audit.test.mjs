@@ -70,10 +70,10 @@ test('SDK rejects malformed or unaffordable transfer plans before committing the
   const before=await client.status();
   for(const bad of [{memo:'   '},{memo:42},{memo:'a'.repeat(121)},{memo:'\n'},{memo:'\uD800'},
       {memo:undefined},{amount:1000*UNIT}]) {
-    await assert.rejects(client.streamTransfers(payer,[transfer,{...transfer,...bad}],{batchSize:1}));
+    await assert.rejects(Reflect.apply(client.streamTransfers,client,[payer,[transfer,{...transfer,...bad}],{batchSize:1}]));
     assert.equal((await client.status()).tip,before.tip);
   }
-  await assert.rejects(client.streamTransfers(payer,[transfer],{onBlock:42}));
+  await assert.rejects(Reflect.apply(client.streamTransfers,client,[payer,[transfer],{onBlock:42}]));
   assert.equal((await client.account(payer.address)).nonce,0);
   await client.send(payer,{type:'limit',amount:1});
   await assert.rejects(client.streamTransfers(payer,[transfer,transfer],{batchSize:1}),/limit/i);

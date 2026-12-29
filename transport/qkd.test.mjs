@@ -34,7 +34,7 @@ async function fixture(t,count=4) {
   const saes=Array.from({length:count},(_,i)=>'sae-'+(i+1));
   const temp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-qkd-'));
   const root=temp.path;
-  const files=name=>readFileSync(join(root,name));
+  const files=(name)=>readFileSync(join(root,name));
   const registry=new Map();
   const log={enc:0,dec:0,status:0,ids:new Set(),mismatched:new Map(),matched:new Set()};
   let fault='';
@@ -114,12 +114,12 @@ async function fixture(t,count=4) {
     send({},400);
   });
   const endpoint='https://'+host+':'+await listen(kme);
-  return {endpoint,root,children,ports,log,provision,setFault:name=>{fault=name;}};
+  return {endpoint,root,children,ports,log,provision,setFault:(name)=>{fault=name;}};
 }
 
 test('ETSI QKD 014 mTLS client validates identity, rejects invalid records and remembers consumed keys',async t=>{
   const f=await fixture(t);
-  const config=id=>({id,dir:f.provision(join(f.root,'client'+id),id),endpoint:f.endpoint});
+  const config=(id)=>({id,dir:f.provision(join(f.root,'client'+id),id),endpoint:f.endpoint});
   const first=config(1),second=config(2);
   assert.throws(()=>openQKD({...first,endpoint:f.endpoint.replace('https:','http:')}),/HTTPS/);
   const bad=openQKD({id:1,endpoint:f.endpoint,dir:f.provision(join(f.root,'bad-pin'),1,'f'.repeat(64))});
@@ -150,7 +150,7 @@ test('ETSI QKD 014 mTLS client validates identity, rejects invalid records and r
 
 test('seven-seat SAE roster rejects a four-seat configuration and authenticates test client 7',async t=>{
   const f=await fixture(t,7);
-  const config=id=>({id,dir:f.provision(join(f.root,'client'+id),id),endpoint:f.endpoint,validatorCount:7});
+  const config=(id)=>({id,dir:f.provision(join(f.root,'client'+id),id),endpoint:f.endpoint,validatorCount:7});
   const second=config(2),last=config(7);
   assert.throws(()=>openQKD({...second,validatorCount:4}),/SAE roster/);
   assert.throws(()=>openQKD({...last,id:8}),/SAE roster/);
@@ -177,7 +177,7 @@ async function enroll(f) {
     peers.push({id,dir,port,password,job:null,url:'http://'+host+':'+apiPort});
   }
   const treasury=generateEnvelopeWallet(FAST),path=join(f.root,'plan.json');
-  const files=name=>peers.map(p=>join(p.dir,name+'.json'));
+  const files=(name)=>peers.map(p=>join(p.dir,name+'.json'));
   const {pin,network}=plan(treasury.address,path,files('enrollment'));
   for(const p of peers)approve(p.dir,path,pin,Buffer.from(p.password));
   for(const p of peers){install(p.dir,files('approval'));f.provision(p.dir,p.id);}

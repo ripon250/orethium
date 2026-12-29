@@ -37,9 +37,9 @@ async function test(count) {
   const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-seats-'))
   const pass=secret()
   const dir=join(tmp.path,'chain')
-  const seat=id=>join(dir,'seat-'+id)
+  const seat=(id)=>join(dir,'seat-'+id)
   const base=await choosePorts(count)
-  const port=id=>base+9+id
+  const port=(id)=>base+9+id
   const command=(args,deny=false,input=pass,id=1)=>{
     const proc=spawnSync(binary,args.map(String),{input,windowsHide:true,encoding:'utf8',timeout:45000,
       env:{...process.env,OTH_PORT:String(port(id))}})
@@ -49,7 +49,7 @@ async function test(count) {
   }
   const node=(...args)=>JSON.parse(command(['node',...args]))
   const children=new Map()
-  const stop=async id=>{
+  const stop=async (id)=>{
     const child=children.get(id)
     if (!child) return
     if (child.exitCode===null && child.signalCode===null) {
@@ -70,13 +70,13 @@ async function test(count) {
     assert.equal(Boolean(answer.error),deny,method+' on seat '+id+' '+JSON.stringify(answer.error))
     return answer.result
   }
-  const head=async id=>(await request(id,'oth_getHead')).head
+  const head=async (id)=>(await request(id,'oth_getHead')).head
   try {
     const {genesis,commitment,treasury,network}=node('init',dir,count,base)
     const inspect=['node','inspect',seat(1),commitment]
     command(inspect,true,secret())
     command([...inspect.slice(0,-1),'0'.repeat(64)],true)
-    const start=async id=>{
+    const start=async (id)=>{
       const child=spawn(binary,['node','serve',seat(id),commitment],{windowsHide:true})
       children.set(id,child)
       child.stdin.on('error',()=>{})
@@ -98,11 +98,11 @@ async function test(count) {
     command(inspect,true)
     const wallet=generateFastWallet()
     const {address}=wallet
-    const pay=n=>node('sign',join(dir,'treasury'),commitment,n,address,n*10000)
+    const pay=(n)=>node('sign',join(dir,'treasury'),commitment,n,address,n*10000)
     const first=pay(1)
     assert.equal(first.from,treasury)
     verifyTx(first)
-    const read=id=>command(['validate',genesis],false,'',id)
+    const read=(id)=>command(['validate',genesis],false,'',id)
     assert.equal(JSON.parse(read(1)).height,0)
     const bad=await fetch('http://127.0.0.1:'+port(1)+'/api/status',{headers:{origin:'https://invalid.example'}})
     assert.equal(bad.status,400)

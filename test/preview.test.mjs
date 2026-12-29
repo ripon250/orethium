@@ -8,7 +8,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {startPreview} from '../tools/preview.mjs';
 import {Orethium,generateFastWallet} from '../sdk/index.mjs';
 
-const endpoint=port=>'http://127.0.0.1:'+port;
+const endpoint=(port)=>'http://127.0.0.1:'+port;
 function isolated(dir){
   return {dir:join(dir,'node'),port:0,poolDir:join(dir,'pool'),readerPort:0,dashboardPort:0,
     password:randomBytes(24).toString('hex'),poolPassword:randomBytes(24).toString('hex')};

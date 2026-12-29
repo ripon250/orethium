@@ -38,10 +38,10 @@ test('main wallet uses a pinned disposable pilot, with independent sessions and 
     assert.equal(await testnetBridge(testnetPort,'0'.repeat(64))(statusURL,responseCode),503);
     app=await start({dir:join(net.base,'devnet'),password:randomBytes(20).toString('hex'),
       port:0,hybridValidators:4,testnetPort});
-    const dev=async path=>(await fetch(app.url+'/api/'+path)).json();
+    const dev=async (path)=>(await fetch(app.url+'/api/'+path)).json();
     const before=await dev('status'),{token}=await dev('session');
     const call=(route,options={})=>fetch(app.url+'/api/testnet/'+route,options);
-    const read=async route=>{
+    const read=async (route)=>{
       const res=await call(route);
       assert.equal(res.status,200);
       return res.json();

@@ -36,7 +36,7 @@ try {
     return p;
   }
   const web=await client(new URL('/wallet',app.url));
-  const click=k=>web.locator('[data-do="'+k+'"]:visible').first().click();
+  const click=(k)=>web.locator('[data-do="'+k+'"]:visible').first().click();
   const fill=async(op,data)=>{
     const form=web.locator('form[data-op="'+op+'"]');
     for(const [name,value] of Object.entries(data))await form.locator('[name="'+name+'"]').fill(value);
@@ -129,12 +129,12 @@ try {
   assert.equal(await address(),from);
   const clean=async p=>assert(await p.evaluate(values=>{
     const store=JSON.stringify([localStorage,sessionStorage]);
-    return values.every(v=>!store.includes(v));
+    return values.every((v)=>!store.includes(v));
   },secrets));
   await clean(web);
   for(const [type,value] of [['recover',phrase],['private',secret]]){
     const portable=await client(new URL('../wallets/extension/ui/index.html',import.meta.url));
-    const press=id=>portable.locator('#'+id).click();
+    const press=(id)=>portable.locator('#'+id).click();
     const write=(id,val)=>portable.locator('#'+id).fill(val);
     const submit=()=>portable.locator('[type=submit]').click();
     await press(type);

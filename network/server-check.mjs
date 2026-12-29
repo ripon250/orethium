@@ -17,8 +17,8 @@ const handoff=options.length===1 && options[0]==='--handoff';
 const privateMode=handoff || (options.length===1 && options[0]==='--private-rehearsal');
 assert(privateMode || !options.length,'Use --private-rehearsal, --handoff or no arguments');
 const {peers,base,source,host,expectedScope,assertDual,command,start,stop,query,converge,enroll,close}=standaloneDrill({privateMode});
-const read=path=>JSON.parse(readFileSync(path,'utf8'));
-const round=n=>Math.round(n*1000)/1000;
+const read=(path)=>JSON.parse(readFileSync(path,'utf8'));
+const round=(n)=>Math.round(n*1000)/1000;
 const suiteName='ML-DSA-65 + SLH-DSA-SHA2-192f';
 const wallet=()=>generateEnvelopeWallet(FAST);
 
@@ -27,7 +27,7 @@ const wallet=()=>generateEnvelopeWallet(FAST);
 async function rollover(config,oldBlock,senders,shops,state) {
   const {startOperatorReader}=await import('./operator-reader.mjs');
   const {replayArchive}=await import('./operator-handoff.mjs');
-  const output=name=>join(base,name+'.json');
+  const output=(name)=>join(base,name+'.json');
   const exported=output('checkpoint');
   const old=peers.map(p=>({...p}));
   const height=oldBlock.height;
@@ -43,7 +43,7 @@ async function rollover(config,oldBlock,senders,shops,state) {
     p.password=randomBytes(32).toString('base64url');
   }
   await Promise.all(peers.map(p=>command(['init-private',p.dir,String(p.id),host,String(p.port),String(p.apiPort)],p.password)));
-  const publicCopies=name=>peers.map(p=>{
+  const publicCopies=(name)=>peers.map(p=>{
     const copy=output(name+p.id);
     copyFileSync(join(p.dir,name+'.json'),copy);
     return copy;
@@ -156,7 +156,7 @@ async function rollover(config,oldBlock,senders,shops,state) {
   assert.equal(replayed.state.issued,state.issued);
   assert.deepEqual(replayed.state.validatorKeys,read(proposal).members.map(m=>m.publicKey));
   assert.deepEqual(replayed.state.pastCommittees,[{lastHeight:height,keys:state.validatorKeys}]);
-  assert.deepEqual(replayed.state.economy.validators.map(v=>v.address),state.economy.validators.map(v=>v.address));
+  assert.deepEqual(replayed.state.economy.validators.map((v)=>v.address),state.economy.validators.map((v)=>v.address));
   const voters=committee(state.validatorKeys);
   assert.throws(()=>verifyCertificate(voters,snapshot.blocks[height]),/Invalid hybrid/);
   assert.throws(()=>verifyCertificate(replayed.keys,oldBlock),/Invalid hybrid/);
@@ -244,7 +244,7 @@ async function experiment() {
   const outage=await query(peers[fallbackLeader-1],'/block/2');
   assert.equal(outage.votes.length,3);
   assert.equal(outage.votes[0].id,fallbackLeader);
-  assert(outage.votes.every(v=>v.id!==stoppedLeader));
+  assert(outage.votes.every((v)=>v.id!==stoppedLeader));
   await start(failed);
   const healed=await converge(2);
   const returned=healed[stoppedLeader-1];

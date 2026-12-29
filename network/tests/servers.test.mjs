@@ -11,8 +11,8 @@ import {FAST,HYBRID} from '../../ledger/envelope.mjs';
 import {initialize,plan,approve,install,unlockServer} from '../server-ceremony.mjs';
 import {committee,ids,validatorSignature,verifyValidator} from '../protocol.mjs';
 
-const read=file=>JSON.parse(readFileSync(file,'utf8'));
-const flip=encoded=>(encoded[0]==='A'?'B':'A')+encoded.slice(1);
+const read=(file)=>JSON.parse(readFileSync(file,'utf8'));
+const flip=(encoded)=>(encoded[0]==='A'?'B':'A')+encoded.slice(1);
 function changed(encoded,index){
   const bytes=Buffer.from(encoded,'base64');
   bytes[index]^=1;

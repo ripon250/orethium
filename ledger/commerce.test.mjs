@@ -22,10 +22,10 @@ const milestone = {type:'fundMilestone',amount:101,stages:3,to:worker.address,
 const issue = (symbol,extra={}) => ({type:'createToken',symbol,supply:1000*UNIT,name:'Test '+symbol,...extra});
 const trade = {type:'swapRoute',symbol:'RED',outputSymbol:'BLUE',amount:5*UNIT,
   minBridge:1,minOut:1,sellFeeCap:2000,buyFeeCap:950,expiresAt:200};
-const pool = symbol => ({type:'createPool',symbol,oth:100*UNIT,token:500*UNIT});
+const pool = (symbol) => ({type:'createPool',symbol,oth:100*UNIT,token:500*UNIT});
 const release = (id,stage) => ({type:'releaseMilestone',id,stage});
-const claim = id => ({type:'claimStream',id});
-const refund = id => ({type:'refundMilestone',id});
+const claim = (id) => ({type:'claimStream',id});
+const refund = (id) => ({type:'refundMilestone',id});
 
 function chain() {
   const blocks = [];

@@ -17,14 +17,14 @@ const role='software-attestation-v1';
 const h=3600;
 const format='OTH-LOCAL-RELEASE-1';
 const now=()=>Math.floor(Date.now()/1000);
-const hex=s=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
-const positive=n=>Number.isSafeInteger(n)&&n>0;
+const hex=(s)=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
+const positive=(n)=>Number.isSafeInteger(n)&&n>0;
 const bytes=(tag,item)=>Buffer.from('ORETHIUM/SOFTWARE/1/'+tag+'\0'+canonical(item));
 const digest=(tag,item)=>createHash('sha3-256').update(bytes(tag,item)).digest('hex');
 const exact=(value,fields)=>check(value&&Object.getPrototypeOf(value)===Object.prototype&&
   Object.keys(value).sort().join(' ')===fields,'Unexpected attestation fields');
 const cmp=(a,b)=>a.name===b.name?0:a.name<b.name?-1:1;
-const filename=name=>typeof name==='string'&&/^Orethium-[a-zA-Z0-9._-]{1,128}\.(?:apk|zip|html|txt|pdf|json|exe)$/.test(name);
+const filename=(name)=>typeof name==='string'&&/^Orethium-[a-zA-Z0-9._-]{1,128}\.(?:apk|zip|html|txt|pdf|json|exe)$/.test(name);
 const proposalId=p=>digest('PROPOSAL',p);
 const memberBytes=(position,p)=>bytes('APPROVAL',[position,p]);
 
@@ -111,7 +111,7 @@ export function createPanel(cards){
 async function scan(directory,names){
   check(lstatSync(directory).isDirectory(),'Use a regular release folder');
   check(names.length>=1&&names.length<=64&&names.every(filename)&&
-    new Set(names.map(n=>n.toLowerCase())).size===names.length,'Invalid or duplicate artifact names');
+    new Set(names.map((n)=>n.toLowerCase())).size===names.length,'Invalid or duplicate artifact names');
   const result=[];
   for(const name of names){
     const path=join(directory,name);

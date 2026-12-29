@@ -6,7 +6,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = realpathSync(fileURLToPath(new URL('../node_modules', import.meta.url)));
-const hash = bytes => createHash('sha256').update(bytes).digest('hex');
+const hash = (bytes) => createHash('sha256').update(bytes).digest('hex');
 
 // Playwright Core 1.66.1. Only untagged string/template literals in this
 // revision contain these bytes. Escapes preserve the YAML and terminal tokens.
@@ -53,7 +53,7 @@ const assets = [
     before: '20be824a82832b62cc04642d31da3c609fd280b23f1cdcb1e622c4f40aac5ab8',
     after: '040f57eec5d21a7c75bc4234f496bf27c1d5fab95fdf6c62ac9cfe6227f39705',
     // Omitted endpoints use the cursor's underlying color, as empty ones do.
-    change: css => css.replace('@keyframes blink{0%{}50%{background-color:#0000}to{}}',
+    change: (css) => css.replace('@keyframes blink{0%{}50%{background-color:#0000}to{}}',
       '@keyframes blink{50%{background-color:#0000}}'),
   })),
   {
@@ -61,7 +61,7 @@ const assets = [
     path: 'qrcode/node_modules/pngjs/coverage/lcov-report/base.css',
     before: '5ba8f9c44e5eb2dc31a9f280c9dfa27e03f65a96459aa5e1a18b937bacb0e9da',
     after: '28166d39b0aa49fabd21ceaad0b9058a6f56a7cbd00874fe930c4df1daab0312',
-    change: css => css.replace('.coverage-summary th.pct {\n}\n', '')
+    change: (css) => css.replace('.coverage-summary th.pct {\n}\n', '')
       .replace('.coverage-summary tfoot td {\n}\n', ''),
   },
 ];

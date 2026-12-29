@@ -12,10 +12,10 @@ export const executable = fileURLToPath(new URL(
 export function verifyRuntime(expected: string | undefined = process.env.OTH_RUST_SHA256 ??
   (process.platform === 'win32' && process.arch === 'x64' ? windowsPin : undefined)): string {
   if (!expected || !/^[a-f0-9]{64}$/.test(expected))
-    throw Error('A trusted OTH_RUST_SHA256 is required. See docs/BUILD-20.md.');
+    throw Error('A trusted OTH_RUST_SHA256 is required. See docs/BUILD-21.md.');
   const details = lstatSync(executable, { throwIfNoEntry: false });
   if (!details?.isFile() || details.size > 128 * 1024 * 1024)
-    throw Error('Install the verified Rust executable in rust/target/release. See docs/BUILD-20.md.');
+    throw Error('Install the verified Rust executable in rust/target/release. See docs/BUILD-21.md.');
   if (createHash('sha256').update(readFileSync(executable)).digest('hex') !== expected)
     throw Error('Native executable mismatch. Check the trusted release or local build pin.');
   return expected;

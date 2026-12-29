@@ -16,7 +16,7 @@ import { start } from '../server.mjs';
 import { Orethium } from '../sdk/index.mjs';
 import { verifySnapshot } from '../services/snapshot.mjs';
 
-const decode = encoded => Buffer.from(encoded, 'base64');
+const decode = (encoded) => Buffer.from(encoded, 'base64');
 const encode = bytes => Buffer.from(bytes).toString('base64');
 function changed(encoded, index) {
   const bytes = decode(encoded);
@@ -166,7 +166,7 @@ test('multiTransfer uses one nonce and cumulative daily debit and rolls back a f
   assert.deepEqual(previous, before);
   const tomorrow = applyBlock(after, [extra], after.height + 1, DAY);
   assert.equal(tomorrow.accounts[owner.address].spentToday, 1);
-  const tooMuch = amount => list([{ to: first, amount: 1 }, { to: second, amount }]);
+  const tooMuch = (amount) => list([{ to: first, amount: 1 }, { to: second, amount }]);
   assert.throws(() => send(previous, owner, tooMuch(80)), /Daily spending limit/);
   assert.throws(() => send(funded, owner, tooMuch(10_000)), /Insufficient OTH balance/);
   assert.throws(() => send(funded, owner, tooMuch(SUPPLY)), /Combined payout/);

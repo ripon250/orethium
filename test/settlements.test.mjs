@@ -76,7 +76,7 @@ test('staged payments settle once across invoice, replica and exchange pages aft
     const cursor={height:middle.height,hash:middle.hash};
     for(const mode of ['vote','body','gap']){
       const bad=Object.create(reader);
-      bad.block=async height=>{
+      bad.block=async (height)=>{
         const block=await reader.block(height);
         if(mode==='vote'&&height===first.height)block.votes.length=2;
         if(mode==='body'&&height===first.height){

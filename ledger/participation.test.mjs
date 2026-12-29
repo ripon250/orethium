@@ -10,7 +10,7 @@ import {stakingRewards,evidenceReport} from '../web/routing.js';
 
 const bank=generateFastWallet(), owner=generateFastWallet();
 const seats=Array.from({length:7},generateFastWallet);
-const genesis=n=>createDevGenesis(bank.address,seats.slice(0,n).map(v=>v.publicKey));
+const genesis=(n)=>createDevGenesis(bank.address,seats.slice(0,n).map(v=>v.publicKey));
 const tx=(s,w,a)=>signTx(w,(s.accounts[w.address]?.nonce??0)+1,{...a,network:s.network});
 const signIn=(s,id)=>tx(s,seats[id-1],participationAction(s,id));
 const block=(s,...txs)=>applyBlock(s,txs,s.height+1,s.timestamp+1);

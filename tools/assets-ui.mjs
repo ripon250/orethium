@@ -32,12 +32,12 @@ try {
   p.on('request',r=>{
     if (/^https?:/.test(r.url()) && !r.url().startsWith(app.url+'/')) errors.push('External request');
   });
-  const el = selector => p.locator(selector).first();
-  const click = selector => el(selector).click();
-  const act = key => click('[data-do="'+key+'"]');
-  const choose = type => click('[data-asset-mode="'+type+'"]');
-  const visit = async path => {
-    await p.evaluate(path=>{
+  const el = (selector) => p.locator(selector).first();
+  const click = (selector) => el(selector).click();
+  const act = (key) => click('[data-do="'+key+'"]');
+  const choose = (type) => click('[data-asset-mode="'+type+'"]');
+  const visit = async (path) => {
+    await p.evaluate((path)=>{
       history.pushState({},'',path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     },path);
@@ -66,14 +66,14 @@ try {
     await el('[data-do=send]').waitFor();
     return el('.balancecard [title]').getAttribute('title');
   };
-  const switchWallet = async address => {
+  const switchWallet = async (address) => {
     await visit('/wallet');
     await el('[name=wallet]').selectOption(address);
     await fill('form[data-op=unlock]',{password});
     await el('[data-do=send]').waitFor();
     await visit('/tokens/controls?asset=LUME');
   };
-  const capture = async name => {
+  const capture = async (name) => {
     if (!process.env.OTH_QA_OUT) return;
     await p.locator('#toast.show').waitFor({state:'detached'});
     await p.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'}); return document.fonts.ready;});

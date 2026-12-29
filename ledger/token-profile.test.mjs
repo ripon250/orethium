@@ -80,7 +80,7 @@ test('consensus validates signed profile, UTF-16 length, HTTPS domain and social
 });
 
 test('only bounded static WebP containers may be signed as profile images', () => {
-  const damaged = fn => {
+  const damaged = (fn) => {
     const bytes = Buffer.from(webp.slice(prefix.length),'base64');
     fn(bytes);
     return prefix + bytes.toString('base64');
@@ -93,9 +93,9 @@ test('only bounded static WebP containers may be signed as profile images', () =
   for (const logo of [
     'https://example.org/logo.webp','data:image/svg+xml;base64,PHN2Zy8+',prefix+'YWJj',
     webp.slice(0,-1), webp+'\n', webp+'AA==', prefix+'A'.repeat(32772), wide,
-    damaged(b=>{ b[20]|=2; }), damaged(b=>b.write('ANIM',12)), damaged(b=>b[24]++),
-    damaged(b=>b[4]++), damaged(b=>{ b[0]=0; }), damaged(b=>b.write('EXIF',30)),
-    damaged(b=>{ b[b.indexOf('VP8 ') + 11]=0; }),
+    damaged((b)=>{ b[20]|=2; }), damaged(b=>b.write('ANIM',12)), damaged((b)=>b[24]++),
+    damaged((b)=>b[4]++), damaged((b)=>{ b[0]=0; }), damaged(b=>b.write('EXIF',30)),
+    damaged((b)=>{ b[b.indexOf('VP8 ') + 11]=0; }),
   ]) assert.throws(() => tokenProfile({logo}),/WebP/);
   const bytes = action => signingBytes(creator.address,1,action,creator.publicKey);
   const max = {logo:prefix+'A'.repeat(32768), banner:prefix+'A'.repeat(98304)};

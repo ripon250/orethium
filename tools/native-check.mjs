@@ -58,3 +58,6 @@ try {
   await app?.close();
   temp.remove();
 }
+
+// Exercise the opt-in relay after the original restoration test.
+await import('./gateway-check.mts');

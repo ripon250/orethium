@@ -7,7 +7,9 @@ import { mkdtempDisposableSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
-import { generateFastWallet, signTx } from '../ledger/index.mjs'
+import { generateFastWallet, signTx, signTransfers04 } from '../sdk/index.mjs'
+const serial=process.argv[4]==='--serial'
+if(process.argv.length>5||process.argv[4]&&!serial) throw Error('Optional fourth argument must be --serial')
 
 
 if (!process.argv[2]) throw Error('Pass the compiled oth path')
@@ -30,7 +32,7 @@ async function choosePorts(count) {
       }
       return base
     } catch (error) {
-      if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error
+      if (!(error instanceof Error) || !('code' in error) || error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error
     } finally {
       for (const server of servers) server.close()
     }
@@ -41,9 +43,9 @@ async function test(count) {
   const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-seats-'))
   const pass=secret()
   const dir=join(tmp.path,'chain')
-  const seat=id=>join(dir,'seat-'+id)
+  const seat=(id)=>join(dir,'seat-'+id)
   const base=await choosePorts(count)
-  const port=id=>base+9+id
+  const port=(id)=>base+9+id
   const command=(args,deny=false,input=pass,id=1)=>{
     const proc=spawnSync(binary,args.map(String),{input,windowsHide:true,encoding:'utf8',timeout:45000,
       env:{...process.env,OTH_PORT:String(port(id))}})
@@ -53,7 +55,7 @@ async function test(count) {
   }
   const node=(...args)=>JSON.parse(command(['node',...args]))
   const children=new Map()
-  const stop=async id=>{
+  const stop=async (id)=>{
     const child=children.get(id)
     if (!child) return
     if (child.exitCode===null && child.signalCode===null) {
@@ -74,13 +76,13 @@ async function test(count) {
     assert.equal(Boolean(answer.error),deny,method+' on seat '+id+' '+JSON.stringify(answer.error))
     return answer.result
   }
-  const head=async id=>(await request(id,'oth_getHead')).head
+  const head=async (id)=>(await request(id,'oth_getHead')).head
   try {
     const {genesis,commitment,treasury,network}=node('init',dir,count,base)
     const inspect=['node','inspect',seat(1),commitment]
     command(inspect,true,secret())
     command([...inspect.slice(0,-1),'0'.repeat(64)],true)
-    const start=async id=>{
+    const start=async (id)=>{
       const child=spawn(binary,['node','serve',seat(id),commitment],{windowsHide:true})
       children.set(id,child)
       child.stdin.on('error',()=>{})
@@ -111,14 +113,20 @@ async function test(count) {
     for(let i=0;i<=trials;i++){
       const first=(await head(1)).leaderOrder[0]
       const begin=performance.now()
-      const batch=Array.from({length:size},(_,k)=>signTx(wallet,i*size+k+1,{type:'transfer',to:dest,amount:1000,network}))
+      const batch=serial?Array.from({length:size},(_,k)=>signTx(wallet,i*size+k+1,{type:'transfer',to:dest,amount:1000,network}))
+        :await signTransfers04(wallet,network,i*size+1,Array.from({length:size},()=>({to:dest,amount:1000})))
       const signed=performance.now()
       receipt=await request(first,'oth_submit',[batch])
       const done=performance.now()
+      assert.equal(new Set(batch.map(tx=>tx.id)).size,size)
+      for(const tx of batch){
+        assert.equal(Buffer.from(tx.signature,'base64')[0],4)
+        assert.equal(Buffer.from(tx.publicKey,'base64')[0],4)
+      }
       assert.equal(receipt.votes.length,count)
       assert.deepEqual(receipt.txs,batch)
       assert.equal(receipt.height,i+2)
-      assert.equal(new Set(receipt.votes.map(v=>v.id)).size,count)
+      assert.equal(new Set(receipt.votes.map((v)=>v.id)).size,count)
       for(const id of all) {
         const row=await request(id,'oth_getAccount',[dest])
         assert.equal(row.head.tip,receipt.hash)
@@ -128,12 +136,12 @@ async function test(count) {
       if(i) runs.push({height:i+2,leader:first,bytes:Buffer.byteLength(JSON.stringify(receipt)),signingMs:signed-begin,receiptMs:done-signed,totalMs:done-begin,finalizedTps:rate(done-begin),presignedTps:rate(done-signed)})
     }
     for(const id of all) assert.equal(JSON.parse(command(['validate',genesis],false,'',id)).tip,receipt.hash)
-    const median=field=>percentile(runs.map(r=>r[field]),0.5)
+    const median=(field)=>percentile(runs.map(r=>r[field]),0.5)
     const journalBytes=usage().map((n,i)=>n-initial[i])
     const stats={transactions:trials*size,medianSigningMs:median('signingMs'),p95ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.95),
       blockBytes:runs.reduce((n,row)=>n+row.bytes,0),journalBytes,
       processingMs:runs.reduce((n,row)=>n+row.totalMs,0)}
-    console.log(JSON.stringify({stats,seats:count,verifiedNodes:all.length,transactionsPerBlock:size,warmupBlocks:1,runs,medianFinalized:median('finalizedTps'),medianPresigned:median('presignedTps')}))
+    console.log(JSON.stringify({signing:serial?"serial":"parallel",stats,seats:count,verifiedNodes:all.length,transactionsPerBlock:size,warmupBlocks:1,runs,medianFinalized:median('finalizedTps'),medianPresigned:median('presignedTps')}))
   } finally {
     await Promise.all(Array.from(children.keys(),stop))
     tmp.remove()

@@ -40,7 +40,7 @@ function simulate({id, targets, expected}) {
     assert.equal(s.economy.mined, 0);
     assert.deepEqual(s.validatorKeys, keys);
     assert.deepEqual(s.economy.validators.map(v => v.id), ids);
-    assert.deepEqual(s.economy.validators.map(v => v.address), validators.map(w => w.address));
+    assert.deepEqual(s.economy.validators.map((v) => v.address), validators.map(w => w.address));
     const e = s.economy;
     assert.equal(e.epoch, Math.floor(s.height / EPOCH_LENGTH));
     assert.equal(e.reserve + e.distributed, REWARD_RESERVE);
@@ -118,7 +118,7 @@ function simulate({id, targets, expected}) {
     assert.equal(account(accountKey).balance,grant + expectedDelegatorClaims/4);
   }
   return {
-    id, delegatedByValidatorOth:ids.map(i=>targets.filter(v=>v===i).length*principal/UNIT),
+    id, delegatedByValidatorOth:ids.map(i=>targets.filter((v)=>v===i).length*principal/UNIT),
     proposalsDuringActiveWindow:measured, proposerSharePct:measured.map(n=>n*100/sum(measured)),
     proposalsAllBlocks:all, delegatorClaimsOth:delegationRewards/UNIT,
     validatorClaimsOth:sumOf(validators,'balance')/UNIT,

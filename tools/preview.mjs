@@ -10,7 +10,7 @@ import {initialize} from '../pool/coordinator.mjs';
 
 function requireValue(ok,reason){if(!ok)throw Error(reason)}
 const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
-const portNumber=n=>Number.isSafeInteger(n)&&n>=0&&n<=65535;
+const portNumber=(n)=>Number.isSafeInteger(n)&&n>=0&&n<=65535;
 const childEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([k])=>
   /^(systemroot|windir|temp|tmp|lang|tz)$/i.test(k)));
 const worker=new URL('../services/preview-child.mjs',import.meta.url);
@@ -75,7 +75,7 @@ export async function startPreview({
   }
   if(poolDir) {
     poolDir=resolve(poolDir);
-    const canonical=path=>existsSync(path)?realpathSync.native(path):path;
+    const canonical=(path)=>existsSync(path)?realpathSync.native(path):path;
     requireValue(relative(canonical(dir),canonical(poolDir))!=='','Use an independent pool directory');
     if(!existsSync(join(poolDir,'pool.sqlite'))&&process.platform!=='win32')
       requireValue(typeof poolPassword==='string'&&poolPassword.length>=16,'Set OTH_POOL_PASSWORD before initializing a pool');
@@ -123,4 +123,3 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   console.log('No mining active. Press Ctrl+C to stop all preview services.');
   for(const name of ['SIGINT','SIGTERM'])process.once(name,()=>service.close());
 }
-

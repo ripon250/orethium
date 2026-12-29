@@ -62,7 +62,7 @@ try {
   }
   await p.goto(app.url + '/developers');
   await p.locator('.tryit form button').click();
-  const nodeStatus = JSON.parse(await p.locator('.response pre code').textContent());
+  const nodeStatus = JSON.parse((await p.locator('.response pre code').textContent()));
   assert.equal(nodeStatus.supply, 1e15);
   assert.equal(nodeStatus.validators.length, 4);
   await p.locator('[data-do=jump]').last().click();

@@ -19,7 +19,7 @@ const send = (s,w,a,at) => run(s,[signed(s,w,a)],at);
 const funded = () => send(fresh(),bank,{type:'transfer',to:sender.address,amount:10*UNIT});
 const lock = {type:'createEscrow',to:recipient.address,amount:7*UNIT,unlockAt:1000,expiresAt:2000};
 const claim = id => ({type:'claimEscrow',id});
-const refund = id => ({type:'refundEscrow',id});
+const refund = (id) => ({type:'refundEscrow',id});
 const open = () => {
   const s = funded(), tx = signed(s,sender,lock);
   return {s:run(s,[tx]),id:tx.id};

@@ -14,7 +14,7 @@ const baseline=JSON.parse(readFileSync(new URL('../evidence/hybrid-benchmark.jso
 const median=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
 const rate=(count,ms)=>Math.round(count*1e6/ms)/1000;
 const elapsed=(begin)=>performance.now()-begin;
-const makeTargets=n=>Array.from({length:n},()=>generateFastWallet().address);
+const makeTargets=(n)=>Array.from({length:n},()=>generateFastWallet().address);
 const payees=makeTargets(4096);
 assert.equal(new Set(payees).size,4096);
 const cases=[

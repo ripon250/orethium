@@ -34,7 +34,7 @@ export const qrBundle = {
 }
 
 if (import.meta.main) {
-  const projectFile = path => fileURLToPath(new URL('../' + path, import.meta.url))
+  const projectFile = (path) => fileURLToPath(new URL('../' + path, import.meta.url))
   await build({
     entryPoints: [projectFile('client/browser.js')],
     bundle: true, format: 'esm', minify: true, plugins: [qrBundle],

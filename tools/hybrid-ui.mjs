@@ -21,9 +21,9 @@ let app;
 /** @type {import('playwright-core').Page | undefined} */
 let page;
 let browser,layouts=0;
-const L=q=>page.locator(q).first();
-const wait=q=>L(q).waitFor();
-const act=id=>L('[data-do="'+id+'"]').click();
+const L=(q)=>page.locator(q).first();
+const wait=(q)=>L(q).waitFor();
+const act=(id)=>L('[data-do="'+id+'"]').click();
 
 async function freshWalletPage() {
   // Each restore starts in its own fresh storage partition.
@@ -45,6 +45,7 @@ async function fill(op,values) {
   for(const [k,v] of Object.entries(values)) {
     const el=f.locator('[name="'+k+'"]');
     if(k==='file')await el.setInputFiles(v);
+    else if(typeof v!=='string')throw Error('Expected a text field');
     else if(k==='algorithm')await el.selectOption(v);
     else await el.fill(v);
   }

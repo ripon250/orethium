@@ -37,7 +37,7 @@ const asset = market || Object.keys(state.tokens || {})[0];
 const encode = encodeURIComponent;
 const accountPath = '/explorer/account/' + encode(txs[0]?.from || state.treasury);
 const tokenPath = '/explorer/token/' + encode(asset);
-const tabs = (base, names) => [base, ...names.map(t => base + '?tab=' + t)];
+const tabs = (base, names) => [base, ...names.map((t) => base + '?tab=' + t)];
 const explorer = [...new Set([
   '/explorer', '/explorer/tokens', '/explorer/popular', '/explorer/blocks', '/explorer/transactions',
   '/explorer/accounts', '/explorer/watchlist', '/explorer/block/0', '/explorer/block/' + encode(state.height),
@@ -57,14 +57,14 @@ const routes = [...new Set([
   '/commerce?tab=milestone','/commerce?tab=swap','/tokens?asset=UNKNOWN-ASSET', '/swap?market=UNKNOWN-ASSET',
   ...phases.map((_, i) => '/roadmap/' + (i + 1)), ...articles.map(a => '/developers/' + a.slug), '/',
 ])];
-const redact = route => route.replace(/\/[A-Za-z0-9]{55,}/g, '/:id');
+const redact = (route) => route.replace(/\/[A-Za-z0-9]{55,}/g, '/:id');
 const issues = [], summaries = [];
 
 // Executed in a disposable browser tab, returning dimensions and selectors only.
 function measure() {
   const visible = el => el.offsetWidth && el.offsetHeight &&
     getComputedStyle(el).visibility !== 'hidden' && !el.closest('details:not([open])>:not(summary)');
-  const all = selector => [...document.querySelectorAll(selector)].filter(visible);
+  const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
   const id = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
     (el.className ? '.' + String(el.className).trim().replace(/\s+/g, '.') : '');
   const describe = el => id(el.parentElement) + '>' + id(el);
@@ -107,7 +107,7 @@ function measure() {
 }
 
 async function variants(page, path, test) {
-  const one = selector => page.locator(selector).first();
+  const one = (selector) => page.locator(selector).first();
   if (path.startsWith('/swap?market=')) {
     const ticker = new URL(path, origin).searchParams.get('market');
     const pool = one('form[data-op=swap] select[name=symbol]');
@@ -222,7 +222,7 @@ async function scan(browser, target, width, paths, surface) {
     issues.push({ surface, width, path: redact(current), message: redact(message) });
   }
   page.setDefaultTimeout(6000);
-  await context.route('**/*', route => {
+  await context.route('**/*', (route) => {
     const req = route.request();
     if (req.method() === 'GET' && new URL(req.url()).origin === target) return route.continue();
     issue('Blocked request ' + req.method());
@@ -246,7 +246,7 @@ async function scan(browser, target, width, paths, surface) {
     for (const [i, path] of paths.entries()) {
       current = path;
       try {
-        await page.evaluate(route => {
+        await page.evaluate((route) => {
           history.replaceState({}, '', route);
           dispatchEvent(new PopStateEvent('popstate'));
           scrollTo({ top: 0, left: 0, behavior: 'instant' });
@@ -313,4 +313,3 @@ if (process.argv.includes('--save')) {
 console.log({ routes: routes.length, guides: articles.length, readerRoutes: report.readerRoutes.length,
   errors: issues.length, samples: issues.slice(0, 10) });
 if (issues.length) process.exitCode = 1;
-

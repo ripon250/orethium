@@ -73,7 +73,7 @@ export async function runCommitteePilot({onFounderOffline=undefined}={}) {
     });
     let height=(await query(peers[6],'/status')).height;
     await converge(height);
-    const payment=nonce=>signTx(payer,nonce,{type:'transfer',network,to:recipient,amount:UNIT});
+    const payment=(nonce)=>signTx(payer,nonce,{type:'transfer',network,to:recipient,amount:UNIT});
     const pay=async tx=>{
       const result=await submit([tx]);
       assert.equal(result.height,++height);

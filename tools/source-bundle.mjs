@@ -7,8 +7,8 @@ import {FAST,HybridVerifier,parseEnvelope} from '../ledger/envelope.mjs';
 import {manifest} from '../release-tools/checks.mjs';
 import {BUILD_PIN} from '../services/build-pin.mjs';
 
-const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
-const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const hash=(bytes)=>createHash('sha256').update(bytes).digest('hex');
+const digest=(value)=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 export function reviewBytes(subject,report){
   check(digest(subject)&&digest(report),'Expected two SHA-256 digests');
   return Buffer.from('OTH/OFFLINE-REVIEW/1\0'+canonical({subject,report}));

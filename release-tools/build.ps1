@@ -31,6 +31,24 @@ if (Test-Path -LiteralPath $destination) {
 
 # Reviewed source inventory. No recursive wildcard from the project root.
 $approved = [ordered]@{
+    'tooling' = 'shared.d.ts strict.json tsconfig.json'
+    'tooling/cases' = 'agility.case.mts app-audit.case.mts app.case.mts blind-jobs.case.mts builds11.case.mts committee-handoff.case.mts committee.case.mts community.case.mts continuity.case.mts history.case.mts integration08.case.mts mining-relay.case.mts mirror.case.mts portable-handoff.case.mts portable.case.mts preview.case.mts qr-bundle.case.mts services.case.mts settlements.case.mts testnet-bridge.case.mts upgrade07.case.mts vault.case.mts wallet-recovery.case.mts'
+    'tooling/exchange' = 'index.case.mts notify.case.mts'
+    'tooling/ledger' = 'addresses.case.mts asset-rules.case.mts atomic.case.mts batch.case.mts commerce.case.mts economy.case.mts envelope.case.mts escrow.case.mts fast.case.mts fee-policy.case.mts invoices.case.mts ledger.case.mts markets11.case.mts mining.case.mts parallel-benchmark.mts parallel.case.mts participation.case.mts protected.case.mts registry.case.mts shield.case.mts token-profile.case.mts'
+    'tooling/miners' = 'build.mts check.mts proof.case.mts'
+    'tooling/network' = 'mesh-check.mts operator-check.mts server-check.mts server-drill.mts'
+    'tooling/network/tests' = 'disagreement.mts owner.mts transition.mts handoff.case.mts mesh-lifecycle.case.mts mesh-transport.case.mts mesh.case.mts network.case.mts operator-reader.case.mts parallel-vote.case.mts participation.case.mts private-hosts.case.mts servers.case.mts throughput11.case.mts'
+    'tooling/pool' = 'dashboard-ui.mts dashboard.case.mts pool.case.mts tls.case.mts work10.case.mts'
+    'tooling/release-tools' = 'checks.mts cli.mts rehearse.mts release.case.mts'
+    'tooling/runtime' = 'runtime.case.mts'
+    'tooling/rust' = 'envelope-check.mts execution-interop.mts interop.mts miner-interop.mts node-interop.mts operator-interop.mts rpc-interop.mts testnet-interop.mts validator-interop.mts'
+    'tooling/rust/mobile' = ''
+    'tooling/rust/mobile/tests' = 'gpu.mts handoff.mts verify.mts'
+    'tooling/sdk' = 'light10.case.mts'
+    'tooling/staking' = 'scenario.mts staking.case.mts'
+    'tooling/tools' = 'agility-ui.mts agility.mts assets-ui.mts benchmark.mts browser-smoke.mts commerce-ui.mts committee-pilot.mts continuity-ui.mts continuity.mts demo.mts desk-ui.mts economic-simulation.mts emission-simulation.mts explorer-ui.mts field-check.mts field-evidence.case.mts flows-regression.mts gateway.mts gpu-check.mts guides-check.mts hybrid-benchmark.mts hybrid-ui.mts icons.mts identity-ui.mts layout-check.mts light10.mts lint-assets.mts media-ui.mts mirror-ui.mts mirror.mts monitor.mts motion-check.mts native-check.mts native-rate.mts native-rpc.mts payouts-ui.mts performance.mts polish-ui.mts portfolio-check.mts preview.mts qr-bundle.mts release10.case.mts release10.mts report.mts review.mts shield-ui.mts snapshot.mts source-bundle.mts studio-check.mts suite-ui.mts sustained.mts testnet-preview.mts throughput.mts upgrade-check.mts verify-downloads.mts verify.mts wallet-ui.mts'
+    'tooling/transport' = 'demo.mts qkd.case.mts transport.case.mts'
+    'tooling/wallets' = 'build.mts platform.d.ts smoke.mts'
     'backend/transport' = 'mesh.mts qkd.mts receiver.mts session.mts'
     'backend/staking' = 'cli.mts index.mts'
     'backend/services' = 'blind-jobs.mts catalog.mts community.mts compact10.mts connect.mts dispatch.mts downloads.mts drill.mts gateway.mts http.mts identity.mts mining-relay.mts mirror-source.mts mirror-store.mts mirror.mts native-rpc.mts openapi.mts performance.mts preview-child.mts reader.mts rpc.mts settlements.mts snapshot.mts stream.mts testnet-bridge.mts vault.mts'
@@ -50,9 +68,9 @@ $approved = [ordered]@{
     '' = 'CONTRIBUTING.md LICENSE NOTICE SECURITY.md NETWORK-20.md .gitattributes FEATURES-11.md FEATURES-10.md .gitignore AGILITY.md API.md ARTWORK.md COMPARISON.md LOCAL-NETWORK.md package-lock.json package.json PERFORMANCE.md README.md RESEARCH.md REVIEW.md server.mjs Start-Orethium.cmd THIRD-PARTY.txt INTEGRATION.md Start-Preview.cmd'
     '.github' = ''
     '.github/workflows' = 'codeql.yml local.yml README.md'
-    'docs' = 'BUILD-20.md NATIVE-20.md OPERATORS-20.md BUILD-19.md NATIVE-19.md OPERATORS-19.md BUILD-18.md COMPONENTS.md NATIVE-18.md TYPESCRIPT.md BUILD-17.md BUILD-16.md BUILD-14.md BUILD-15.md QUANTUM-SECURITY.md'
+    'docs' = 'REVIEW-21.md BUILD-21.md NATIVE-21.md OPERATORS-21.md BUILD-20.md NATIVE-20.md OPERATORS-20.md BUILD-19.md NATIVE-19.md OPERATORS-19.md BUILD-18.md COMPONENTS.md NATIVE-18.md TYPESCRIPT.md BUILD-17.md BUILD-16.md BUILD-14.md BUILD-15.md QUANTUM-SECURITY.md'
     'client' = 'agility.js browser.js pow.js safe-crypto.js'
-    'companion' = 'build.gradle settings.gradle README.md'
+    'companion' = 'release-apk.ps1 build.gradle settings.gradle README.md'
     'companion/app' = 'build.gradle'
     'companion/app/src' = ''
     'companion/app/src/main' = 'AndroidManifest.xml'
@@ -99,8 +117,8 @@ $approved = [ordered]@{
     'sdk' = 'native.ts CLIENTS.md connect.mjs light10.mjs light10.test.mjs orethium.php orethium.py index.d.mts index.mjs proofs.mjs exchange.d.mts exchange.mjs'
     'services' = 'native-rpc.mjs testnet-bridge.mjs dispatch.mjs mirror.mjs mirror-store.mjs mirror-source.mjs settlements.mjs build-pin.mjs downloads.mjs compact10.mjs blind-jobs.mjs catalog.mjs community.mjs drill.mjs gateway.mjs identity.mjs mining-relay.mjs openapi.mjs performance.mjs rpc.mjs snapshot.mjs stream.mjs vault.mjs websocket.cjs connect.mjs http.mjs reader.mjs preview-child.mjs'
     'staking' = 'cli.mjs example-results.json index.mjs README.md scenario.mjs staking.test.mjs'
-    'test' = 'portable-handoff.test.mjs qr-bundle.test.mjs testnet-bridge.test.mjs committee-handoff.test.mjs committee.test.mjs continuity.test.mjs history.test.mjs mirror.test.mjs settlements.test.mjs app-audit.test.mjs builds11.test.mjs portable.test.mjs agility.test.mjs app.test.mjs blind-jobs.test.mjs community.test.mjs mining-relay.test.mjs services.test.mjs upgrade07.test.mjs vault.test.mjs integration08.test.mjs wallet-recovery.test.mjs preview.test.mjs'
-    'tools' = 'backend.mts field-evidence.mts field-evidence.test.mjs devnet.mts install-native.mts native-check.mjs native-rate.mjs typescript.mjs native-rpc.mjs portfolio-check.mjs qr-bundle.mjs committee-pilot.mjs continuity-ui.mjs continuity.mjs gateway.mjs mirror-ui.mjs mirror.mjs source-bundle.mjs testnet-preview.mjs typecheck.mjs lint-assets.mjs flows-regression.mjs desk-ui.mjs verify-downloads.mjs ATTESTATIONS.md commerce-ui.mjs light10.mjs release10.mjs release10.test.mjs shield-ui.mjs suite-ui.mjs agility-ui.mjs agility.mjs assets-ui.mjs benchmark.mjs browser-smoke.mjs demo.mjs economic-simulation.mjs emission-simulation.mjs explorer-ui.mjs field-check.mjs gpu-check.mjs guides-check.mjs hybrid-benchmark.mjs hybrid-ui.mjs icons.mjs identity-ui.mjs media-ui.mjs monitor.mjs motion-check.mjs payouts-ui.mjs performance.mjs polish-ui.mjs report.mjs review.mjs snapshot.mjs studio-check.mjs sustained.mjs throughput.mjs upgrade-check.mjs verify.mjs layout-check.mjs wallet-ui.mjs preview.mjs'
+    'test' = 'transfer04.test.mts review-evidence.test.mts portable-handoff.test.mjs qr-bundle.test.mjs testnet-bridge.test.mjs committee-handoff.test.mjs committee.test.mjs continuity.test.mjs history.test.mjs mirror.test.mjs settlements.test.mjs app-audit.test.mjs builds11.test.mjs portable.test.mjs agility.test.mjs app.test.mjs blind-jobs.test.mjs community.test.mjs mining-relay.test.mjs services.test.mjs upgrade07.test.mjs vault.test.mjs integration08.test.mjs wallet-recovery.test.mjs preview.test.mjs'
+    'tools' = 'typecheck.mts typescript.mts tooling.mts gateway-check.mts review-evidence.mts backend.mts field-evidence.mts field-evidence.test.mjs devnet.mts install-native.mts native-check.mjs native-rate.mjs typescript.mjs native-rpc.mjs portfolio-check.mjs qr-bundle.mjs committee-pilot.mjs continuity-ui.mjs continuity.mjs gateway.mjs mirror-ui.mjs mirror.mjs source-bundle.mjs testnet-preview.mjs typecheck.mjs lint-assets.mjs flows-regression.mjs desk-ui.mjs verify-downloads.mjs ATTESTATIONS.md commerce-ui.mjs light10.mjs release10.mjs release10.test.mjs shield-ui.mjs suite-ui.mjs agility-ui.mjs agility.mjs assets-ui.mjs benchmark.mjs browser-smoke.mjs demo.mjs economic-simulation.mjs emission-simulation.mjs explorer-ui.mjs field-check.mjs gpu-check.mjs guides-check.mjs hybrid-benchmark.mjs hybrid-ui.mjs icons.mjs identity-ui.mjs media-ui.mjs monitor.mjs motion-check.mjs payouts-ui.mjs performance.mjs polish-ui.mjs report.mjs review.mjs snapshot.mjs studio-check.mjs sustained.mjs throughput.mjs upgrade-check.mjs verify.mjs layout-check.mjs wallet-ui.mjs preview.mjs'
     'transport' = 'demo.mjs mesh.mjs qkd-test-certs.ps1 QKD.md qkd.mjs qkd.test.mjs README.md receiver.mjs session.mjs transport.test.mjs'
     'wallets' = 'platform.d.ts app.js build.mjs README.md smoke.mjs'
     'wallets/android' = 'build.gradle settings.gradle'
@@ -125,7 +143,7 @@ $approved = [ordered]@{
     'web/assets' = 'gems.png horizon.png mark.svg oth.png regions.png studio.png'
     'web/fonts' = 'OFL.txt plex-400.woff2 plex-500.woff2 plex-600.woff2 plex-700.woff2'
 }
-$excluded = '(?i)(?:^|/)(?:node_modules|target|\.git|\.env(?:\..*)?|data(?!_rules\.xml$)(?:[-_][^/]*)?|wallet|secrets?|logs?|private(?!-endpoints\.m[jt]s$|-hosts\.test\.mjs$|-hosts\.md$)(?:[-_].*)?|keys?)(?:/|$)|(?:\.sqlite[^/]*|\.db|\.wallet\.json|\.oth|\.vault|\.pk8|\.jks|\.pem|\.key|\.pfx|\.p12|\.log(?:\.\d+)?|\.exe|\.dll|\.bak|\.tmp)$'
+$excluded = '(?i)(?:^|/)(?:node_modules|target|\.git|\.env(?:\..*)?|data(?!_rules\.xml$)(?:[-_][^/]*)?|wallet|secrets?|logs?|private(?!-endpoints\.m[jt]s$|-hosts\.test\.mjs$|-hosts\.case\.mts$|-hosts\.md$)(?:[-_].*)?|keys?)(?:/|$)|(?:\.sqlite[^/]*|\.db|\.wallet\.json|\.oth|\.vault|\.pk8|\.jks|\.pem|\.key|\.pfx|\.p12|\.log(?:\.\d+)?|\.exe|\.dll|\.bak|\.tmp)$'
 $sensitive = '(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|["''](?:private[_-]?key|secret[_-]?key|seed|mnemonic|passphrase|x-oth-local|password|token|psk)["'']\s*:\s*["''][^"'']{8,}["'']|[A-Za-z0-9+/]{512,}={0,2}'
 $records = [ordered]@{}
 foreach ($folder in $approved.Keys) {
@@ -179,7 +197,7 @@ foreach ($folder in $approved.Keys) {
                     $text = $text.Replace("data:font/woff2;base64,$font64",'checked-local-font')
                 }
             }
-            if ($relative -ceq 'ledger/token-profile.test.mjs') {
+            if ($relative -cin @('ledger/token-profile.test.mjs','tooling/ledger/token-profile.case.mts')) {
                 # One fixed 16px canvas WebP regression fixture. Do not allow
                 # other Base64 payloads or exempt the remainder of the test.
                 $images = [regex]::Matches($text, "const webp = prefix \+ '([A-Za-z0-9+/]{819}=)';")

@@ -21,7 +21,7 @@ try {
   server = await start({ dir: temp.path, port: 0 })
   const env = { ...process.env, OTH_PORT: new URL(server.url).port }
   const cmd = async (...args) => (await run(cli, args, { env, windowsHide: true })).stdout
-  const get = async path => (await fetch(server.url + '/api/' + path)).json()
+  const get = async (path) => (await fetch(server.url + '/api/' + path)).json()
   const { token, network } = await get('state')
   const submit = async (path, obj) => {
     const r = await fetch(server.url + '/api/' + path, {
@@ -53,7 +53,7 @@ try {
     assert.match(await cmd('address', addr), /VALID OTH/)
     const wrongPrefix = 'oth' + addr.slice(3)
     const wrongBody = 'OTH' + addr.slice(3, 55).toUpperCase() + addr.slice(55)
-    const wrongCheck = addr.slice(0, 55) + addr.slice(55).replace(/[A-Z]/, x => x.toLowerCase())
+    const wrongCheck = addr.slice(0, 55) + addr.slice(55).replace(/[A-Z]/, (x) => x.toLowerCase())
     for (const changed of new Set([wrongPrefix, wrongBody, wrongCheck, addr.toUpperCase()])) {
       if (changed === addr) continue // A checksum can consist entirely of digits.
       assert.equal(validAddress(changed), false)

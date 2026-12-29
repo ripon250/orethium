@@ -5,7 +5,7 @@ import {generateFastWallet,createDevGenesis,checkSupply,applyBlock,signTx,UNIT,D
 import {FAST,envelopeSigner} from '../ledger/envelope.mjs';
 import {reviewBytes,verifyReviews} from '../tools/source-bundle.mjs';
 import {gatewayProfile} from '../services/dispatch.mjs';
-const hash=bytes=>createHash('sha256').update(bytes).digest('hex');
+const hash=(bytes)=>createHash('sha256').update(bytes).digest('hex');
 const digest=()=>randomBytes(32).toString('hex');
 
 test('profile rejects a mainnet override, unpinned or ambiguous endpoints',()=>{

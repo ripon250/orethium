@@ -6,7 +6,7 @@ import {readPublicJson,pinId,verifyRotation,rehearse} from '../web/agility-crypt
 
 const {pin,receipt,result}=readPublicJson(readFileSync(new URL('../evidence/agility.json',import.meta.url),'utf8'));
 const trusted=result.previous;
-const change=hex=>(hex[0]==='a'?'b':'a')+hex.slice(1);
+const change=(hex)=>(hex[0]==='a'?'b':'a')+hex.slice(1);
 
 test('dual-family checkpoint confirms the recorded pin and threshold',()=>{
   assert.equal(pinId(pin),trusted);
@@ -56,11 +56,11 @@ test('network, genesis, height, tip and external pin are mandatory',()=>{
 });
 test('fixed policy rejects unknown fields, duplicate keys, unrotated keys and downgrades',()=>{
   for(const mutate of [
-    p=>{ p.algorithm='unknown'; }, p=>{ p.generation=1; }, p=>{ p.threshold=1; },
-    p=>{ p.signers[1]=p.signers[0]; }, p=>{ p.signers[0]=pin.signers[0]; },
-    p=>{ p.signers[1].publicKey=change(p.signers[1].publicKey); },
-    p=>{ p.signers[0].algorithm='fallback'; }, p=>p.signers.reverse(),
-    p=>{ p.signers[0].id=change(p.signers[0].id); },
+    (p)=>{ p.algorithm='unknown'; }, (p)=>{ p.generation=1; }, (p)=>{ p.threshold=1; },
+    (p)=>{ p.signers[1]=p.signers[0]; }, (p)=>{ p.signers[0]=pin.signers[0]; },
+    (p)=>{ p.signers[1].publicKey=change(p.signers[1].publicKey); },
+    (p)=>{ p.signers[0].algorithm='fallback'; }, (p)=>p.signers.reverse(),
+    (p)=>{ p.signers[0].id=change(p.signers[0].id); },
   ]) {
     const changed=structuredClone(receipt);
     mutate(changed.successor);

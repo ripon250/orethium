@@ -20,11 +20,11 @@ const seats=process.argv.includes('--seven')?7:4
 const quorum=seats===7?5:3
 const ids=Array.from({length:seats},(_,i)=>i+1)
 const secrets=new Map()
-const ip=id=>'127.0.0.'+id
+const ip=(id)=>'127.0.0.'+id
 const path=(gen,id)=>join(root,(gen==='mixed'&&id!==seats?'next':gen)+'-'+id)
-const roster=gen=>path(gen,'roster')
-const password=dir=>secrets.get(dir)
-const reader=id=>ports.get(id)
+const roster=(gen)=>path(gen,'roster')
+const password=(dir)=>secrets.get(dir)
+const reader=(id)=>ports.get(id)
 let watch
 
 function run(args,{dir='',deny=false,port=19748,text=false}={}){
@@ -142,7 +142,7 @@ try{
   assert.equal(next.genesis,old.genesis)
   assert.notEqual(target,pin)
   for(const id of ids)cli(path('next',id),'enroll',[roster('next'),target])
-  const pay=n=>cli(dir0,'sign',[pin,n,address,150+n])
+  const pay=(n)=>cli(dir0,'sign',[pin,n,address,150+n])
   await start('first',old)
   const ws='ws://127.0.0.1:'+reader(4)+'/ws'
   const browser=new WebSocket(ws,{origin:'https://invalid.example'})

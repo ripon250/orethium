@@ -48,7 +48,7 @@ test('four processes, deterministic validation, certified transfer, partition, c
     assert.throws(()=>verifyCertificate(trusted,{...first, hash:'0'.repeat(64)}),/Invalid ML/);
     await network.stop(2);
     const second = await network.propose([{value:4}]);
-    assert.deepEqual(second.votes.map(v=>v.id),[1,3,4]);
+    assert.deepEqual(second.votes.map((v)=>v.id),[1,3,4]);
     assert.equal(network.status()[1].height,1);
     await network.stop(4);
     await assert.rejects(network.propose([{value:1}]),/quorum/);
@@ -139,7 +139,7 @@ test('all four workers exit on coordinator death and the durable journal can reo
       await stopped;
     }
   }
-  const alive = pid => {
+  const alive = (pid) => {
     try {process.kill(pid,0); return true;}
     catch(e) {if (e.code === 'ESRCH') return false; throw e;}
   };

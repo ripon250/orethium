@@ -43,7 +43,7 @@ function fixtures(count) {
   const prepare = data => command('prepare', {proposer:1, eligible:ids, block, ...data})
   const commit = data => command('commit', {block:data})
   const certify = (body, voters) => ({
-    ...body, votes:voters.map(id => ({
+    ...body, votes:voters.map((id) => ({
       id, signature:signers[id-1].sign(voteBytes(id, body.hash)),
     })),
   })
@@ -71,7 +71,7 @@ function fixtures(count) {
   const wrongState = recertify({stateRoot:pin.stateRoot})
   rejected.push(commit(wrongState))
   for (const at of [1, 3310]) {
-    const altered = encoded => {
+    const altered = (encoded) => {
       const bytes = Buffer.from(encoded, 'base64')
       bytes[at] ^= 1
       return bytes.toString('base64')
@@ -110,7 +110,7 @@ function fixtures(count) {
   }
   assert.equal(send('0'.repeat(64), [init])[0].ok, false)
   const replies = send(pin.hash, session)
-  const check = ok => {
+  const check = (ok) => {
     const reply = replies.shift()
     assert.equal(reply.ok, ok, reply.error)
     return reply

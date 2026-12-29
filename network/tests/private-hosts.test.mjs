@@ -16,7 +16,7 @@ import {PRIVATE_PROTOCOL,endpointScope,privateRoutes} from '../private-endpoints
 
 const hosts=['10.20.30.11','172.16.0.12','172.31.42.13','192.168.1.14'];
 const members=()=>ids.map((id,i)=>({id,peerHost:hosts[i],peerPort:28100+id}));
-const read=path=>JSON.parse(readFileSync(path,'utf8'));
+const read=(path)=>JSON.parse(readFileSync(path,'utf8'));
 
 test('private validators require four ordered private IPv4 addresses or an entirely loopback rehearsal',()=>{
   for(const ip of [...hosts,'10.0.0.1','192.168.0.254']) assert.equal(endpointScope(ip),'private');

@@ -28,7 +28,7 @@ async function waitFor(read,accept) {
   }
   throw Error('No terminal job state');
 }
-const terminal=state=>!['queued','running','verifying'].includes(state);
+const terminal=(state)=>!['queued','running','verifying'].includes(state);
 
 // The only mock implementation. No private material or real encryption. Each
 // test writes this fixture into its own disposable, non-served directory.
@@ -173,7 +173,7 @@ test('queue enforces capacity, cancellation, timeouts, expiration and shutdown',
     await pause(300);
     assert.throws(()=>q.dispatch(methods.get,a),/expired/);
     const c={jobId:q.dispatch(methods.submit,job(3)).jobId};
-    await waitFor(()=>q.dispatch(methods.get,c),s=>s==='running');
+    await waitFor(()=>q.dispatch(methods.get,c),(s)=>s==='running');
     assert.equal(q.dispatch(methods.cancel,c).status,'cancelled');
     await q.close();
     assert.throws(()=>q.dispatch(methods.submit,job(4)),/unavailable/);

@@ -33,7 +33,7 @@ async function fixture(fn) {
         {windowsHide:true,timeout:20000,env:{...process.env,OTH_EXCHANGE_READER:replica.url}});
       return JSON.parse(stdout);
     }
-    const edit=sql=>{
+    const edit=(sql)=>{
       const db=new DatabaseSync(file);
       try { db.exec(sql) } finally { db.close() }
     };
@@ -80,7 +80,7 @@ test('deposit CLI uses verified read-only history, counts each leg, excludes int
     assert.equal(totals.length,3);
     assert.equal(totals.find(e=>e.address===a&&e.symbol==='OTH').inbound,'10000000');
     assert.equal(totals.find(e=>e.address===a&&e.symbol==='ORB').inbound,'3000000');
-    assert.deepEqual(totals.find(e=>e.address===b),{address:b,symbol:'OTH',inbound:'120',internal:'30'});
+    assert.deepEqual(totals.find((e)=>e.address===b),{address:b,symbol:'OTH',inbound:'120',internal:'30'});
     assert.deepEqual(await run('verify'),{network:config.network,verified:true,cursor:result.cursor,deliveries:4});
   });
 });
@@ -157,7 +157,7 @@ test('deposit checkpoint and credit legs roll back together on an interrupted bl
     const repaired=openIndex(file,config,{readOnly:true});
     try {
       assert.equal(repaired.history().items[0].amount,10);
-      assert.equal(repaired.balances().items.find(x=>x.address===a).inbound,'10');
+      assert.equal(repaired.balances().items.find((x)=>x.address===a).inbound,'10');
       assert.equal((await repaired.verify(reader)).deliveries,2);
     } finally { repaired.close() }
     edit('DELETE FROM events WHERE seq=1');

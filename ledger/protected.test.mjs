@@ -31,7 +31,7 @@ const locked=apply(funded,creation);
 const release={type:'withdrawSafe',id,to:receiver.address,amount:7*UNIT};
 const approval=approved(locked,release);
 const withdrawal=tx(locked,owner,approval);
-const changed=x=>(x[0]==='a'?'b':'a')+x.slice(1);
+const changed=(x)=>(x[0]==='a'?'b':'a')+x.slice(1);
 
 test('browser SLH proofs match native verification and both balances conserve supply',async()=>{
   assert.equal(pair.key,safePublicKey(pair.secret));
@@ -75,7 +75,7 @@ test('strict receipt encoding, registration proof, account ownership and exact w
   assert.throws(()=>send(locked,owner,{...approval,key:pair.key}),/Unexpected/);
   assert.throws(()=>send(locked,owner,{...approval,amount:amount+1}),/Insufficient locked/);
   const edited=structuredClone(withdrawal);
-  edited.signature=edited.signature.replace(/^./,c=>c==='A'?'B':'A');
+  edited.signature=edited.signature.replace(/^./,(c)=>c==='A'?'B':'A');
   assert.throws(()=>apply(locked,edited),/ML-DSA/);
   assert.equal(locked.safes[id].balance,amount);
   assert.equal(locked.accounts[receiver.address],undefined);

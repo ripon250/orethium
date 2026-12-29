@@ -18,12 +18,12 @@ const launched = () => commit(base(),alice,issue);
 const balance = (s,w) => token(s).balances[w.address] ?? 0;
 const approve = (expected=0, amount=300*UNIT, spender=bob) =>
   ({type:'approveToken',symbol,spender:spender.address,expected,amount,expiresAt:500});
-const revoke = expected => ({type:'revokeToken',symbol,spender:bob.address,expected});
+const revoke = (expected) => ({type:'revokeToken',symbol,spender:bob.address,expected});
 const spend = (expected=1,amount=50*UNIT,to=carol) =>
   ({type:'transferFromToken',symbol,owner:alice.address,to:to.address,expected,amount});
-const burn = amount => ({type:'burnToken',symbol,amount});
+const burn = (amount) => ({type:'burnToken',symbol,amount});
 const lock = (amount,unlockAt=300) => ({type:'lockToken',symbol,amount,unlockAt});
-const release = id => ({type:'unlockToken',symbol,id});
+const release = (id) => ({type:'unlockToken',symbol,id});
 const grant = (s,w=bob) => token(s).allowances[alice.address][w.address];
 const move = (w,amount) => ({type:'sendToken',symbol,to:w.address,amount});
 

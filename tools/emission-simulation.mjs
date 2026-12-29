@@ -5,7 +5,7 @@ import {
 } from '../ledger/emission.mjs';
 
 const startedAt = Date.parse(process.argv[2] ?? '2026-12-28T00:00:00.000Z');
-const iso = value => new Date(value).toISOString();
+const iso = (value) => new Date(value).toISOString();
 const eras = emissionSchedule(startedAt);
 const endsAt = eras.at(-1).endsAt;
 const report = [];

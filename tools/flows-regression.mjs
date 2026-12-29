@@ -20,9 +20,9 @@ try{
   page=await (await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'})).newPage();
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(9000);
-  const el=q=>page.locator(q);
-  const visit=async path=>{
-    await page.evaluate(path=>{history.pushState(null,'',path);window.dispatchEvent(new PopStateEvent('popstate'))},path);
+  const el=(q)=>page.locator(q);
+  const visit=async (path)=>{
+    await page.evaluate((path)=>{history.pushState(null,'',path);window.dispatchEvent(new PopStateEvent('popstate'))},path);
     await el('h1').waitFor();
   };
   const submit=async(q,values={})=>{
@@ -30,7 +30,7 @@ try{
     for(const [k,v] of Object.entries(values))await form.locator('[name='+k+']').fill(v);
     await form.locator('button:not([type=button])').first().click();
   };
-  const act=k=>el('[data-do='+k+']:visible').first().click();
+  const act=(k)=>el('[data-do='+k+']:visible').first().click();
   const confirm=async()=>{
     await act('confirm');
     await el('dialog .done').waitFor();
@@ -105,7 +105,7 @@ try{
   await upload(Buffer.from([0xff,0xff]));
   await el('[data-payout-preview]').filter({hasText:'Import failed'}).waitFor();
   assert.equal(await el('[name=recipients]').inputValue(),'');
-  assert.equal(await el('[data-op=batchPay]').evaluate(f=>f.checkValidity()),false);
+  assert.equal(await el('[data-op=batchPay]').evaluate(f=>{if(!(f instanceof HTMLFormElement))throw Error('Expected a payment form');return f.checkValidity()}),false);
   checks.push('failed CSV replacement clears previous payable rows');
   const advance=async()=>{
     const updated=page.waitForResponse(r=>r.url()===app.url+'/api/state');
@@ -377,5 +377,3 @@ try{
 } finally {
   await browser?.close();await app?.close();temp.remove();
 }
-
-

@@ -13,8 +13,8 @@ try{
   page.setDefaultTimeout(5500);
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{if(/^https?:/.test(r.url())&&(!r.url().startsWith(origin+'/')||r.method()!=='GET'))errors.push('Unexpected request')});
-  const L=s=>page.locator(s).first();
-  const visit=async path=>{
+  const L=(s)=>page.locator(s).first();
+  const visit=async (path)=>{
     await page.goto(origin+path);
     await L(path==='/'?'.hero .heroText h1':'.ex-header h1').waitFor();
     await page.evaluate(()=>document.fonts.ready);
@@ -33,7 +33,7 @@ try{
       await visit(path);
       const output=await page.evaluate(()=>{
         const head=document.querySelector('#main .hero, #main .ex-header');
-        const visible=s=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length>0);
+        const visible=(s)=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length>0);
         const links=visible('a.textlink,a.ex-go,a.btn,.walkfoot button');
         const over=visible('body,main,.heroText,.hero .actions,.ex-header,.article,.guide-copy,.docsearch,.walkfoot,.walktext,.question-list,.fact-note,.learnpanel,.sectionline,.booknav,.rowtitle,a.btn,.textlink,.ex-go,.foot')
           .filter(el=>el.clientWidth>0&&el.scrollWidth>el.clientWidth+3).map(el=>[el.className,el.scrollWidth-el.clientWidth]);

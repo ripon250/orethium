@@ -14,9 +14,9 @@ import {verifyArchive,verifyHandoff} from '../sdk/light10.mjs';
 
 test('seven-seat operator rotation needs five outgoing signatures and preserves the original seven-seat history',async()=>{
   using tmp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-seven-handoff-'));
-  const path=name=>join(tmp.path,name+'.json');
+  const path=(name)=>join(tmp.path,name+'.json');
   const bank=generateFastWallet();
-  const enroll=label=>{
+  const enroll=(label)=>{
     const members=committeeIds(7).map(id=>{
       const dir=join(tmp.path,label+id),pass=randomBytes(32);
       initialize(dir,id,30100+id,30200+id,pass,7);
@@ -24,7 +24,7 @@ test('seven-seat operator rotation needs five outgoing signatures and preserves 
     });
     const cards=members.map(m=>join(m.dir,'enrollment.json'));
     const approvals=members.map(m=>join(m.dir,'approval.json'));
-    const confirm=pin=>members.forEach(m=>approve(m.dir,path(label),pin,m.pass));
+    const confirm=(pin)=>members.forEach(m=>approve(m.dir,path(label),pin,m.pass));
     return {members,cards,approvals,confirm};
   };
   const first=enroll('origin'),next=enroll('successor');
@@ -87,7 +87,7 @@ test('seven-seat operator rotation needs five outgoing signatures and preserves 
     const options={dir:join(tmp.path,'mirror'),pin:planRecord.genesisHash,mode:'full',retain:128};
     const signal=new AbortController().signal;
     const provider={genesis,keys:publicKeys,activeKeys:publicKeys,height:10,tip:tip.hash,
-      generation:0,planPin:pin,block:async h=>blocks[h-1]};
+      generation:0,planPin:pin,block:async (h)=>blocks[h-1]};
     const handoff={generation:1,planPin:newPin,lineage,until:10};
     const rotated={...provider,generation:1,activeKeys:enrolled.publicKeys,planPin:newPin,handoff:async()=>handoff};
     const mirror=mirrorStore(options);

@@ -149,4 +149,3 @@ test('approved target activation is epoch-bound, bounded and checked determinist
   assert.equal(s.difficulty.bits,18);
   for(const bits of [17,23,NaN,19.1])assert.equal(validProof('0'.repeat(64),0,bits),false);
 })
-

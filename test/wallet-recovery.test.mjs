@@ -58,4 +58,3 @@ test('Private seed migration preserves each hybrid suite, requires fresh authent
     result.wallet.secretKey.fill(0);wallet.secretKey.fill(0);
   }
 });
-

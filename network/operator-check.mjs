@@ -111,7 +111,7 @@ try {
   for (let height=1;height<=3;height++) {
     const block=await restored.request('block '+height);
     verifyCertificate(keys,block);
-    if (height===2) assert(!block.votes.some(v=>v.id===offline));
+    if (height===2) assert(!block.votes.some((v)=>v.id===offline));
     state=execute(previous,state,block,applyBlock);
     previous=block;
     voteCounts.push(block.votes.length);

@@ -22,7 +22,7 @@ export async function restartDrill(hash) {
     const recipient = generateFastWallet();
     const password = randomBytes(32).toString('hex');
     const dir = join(temp.path,'network');
-    const params = {dir,hybridValidators:FAST,genesis:keys => createDevGenesis(treasury.address,keys)};
+    const params = {dir,hybridValidators:FAST,genesis:(keys) => createDevGenesis(treasury.address,keys)};
     vault = openVault(temp.path,password);
     net = await openMesh({...params,vault});
     const initial = net.genesis();
@@ -31,9 +31,10 @@ export async function restartDrill(hash) {
     const encryptedValidators = ids.filter(id => files.includes('validator-' + id + '.oth')).length;
     check(encryptedValidators === 4 && !files.some(f => f.endsWith('.pk8')), 'Expected four sealed validator keys');
     const healthy = () => {
-      const status = net.status();
+      const current = net;
+      const status = current.status();
       return status.length === 4 && new Set(status.map(v => v.pid)).size === 4 &&
-        status.every(v => v.online && v.links.length === 3 && v.height === net.tip().height);
+        status.every(v => v.online && v.links.length === 3 && v.height === current.tip().height);
     };
     check(healthy(),'Incomplete initial mesh');
     const tx = signTx(treasury,1,{type:'transfer',network:initial.network,to:recipient.address,amount:UNIT,memo:'Recovery drill'});

@@ -15,18 +15,18 @@ import {matchPublication} from '../web/publication.js';
 const dir=mkdtempDisposableSync(join(tmpdir(),'oth-media-ui-'));
 const random=()=>randomBytes(28).toString('hex');
 const widths=[1440,390,320,768,1024];
-const sha=buffer=>createHash('sha256').update(buffer).digest('hex');
+const sha=(buffer)=>createHash('sha256').update(buffer).digest('hex');
 const errors=[],posts=[],publicationReads=[],publications=[],proofs=[];
 const out=process.env.OTH_QA_OUT;
 let app,page,browser,node,layouts=0,account,recipient;
-const select=q=>page.locator(q).first();
-const click=q=>select(q).click();
+const select=(q)=>page.locator(q).first();
+const click=(q)=>select(q).click();
 const wait=(q,timeout=12000)=>select(q).waitFor({timeout});
-const command=operation=>click('[data-do="'+operation+'"]');
-const mode=name=>click('[data-md-mode="'+name+'"]');
+const command=(operation)=>click('[data-do="'+operation+'"]');
+const mode=(name)=>click('[data-md-mode="'+name+'"]');
 const field=(name,suffix='')=>select('#md-compose [name="'+name+'"]'+suffix);
 const upload=(form,name,file)=>select('#md-'+form+' input[name="'+name+'"]').setInputFiles(file??[]);
-const visit=async path=>{
+const visit=async (path)=>{
   // Navigate in the same wallet session from any route.
   await page.evaluate(next=>{
     history.pushState({},'',next);
@@ -132,7 +132,7 @@ async function fixtures() {
       URL.revokeObjectURL(source);
     }
     const url=await new Promise((ok,bad)=>{
-      const reader=new FileReader();reader.onload=()=>ok(reader.result);reader.onerror=bad;
+      const reader=new FileReader();reader.onload=()=>typeof reader.result==='string'?ok(reader.result):bad(Error('Expected a data URL'));reader.onerror=bad;
       reader.readAsDataURL(clip);
     });
     return {image,video:url.split(',')[1]};
@@ -382,4 +382,3 @@ try {
   await app?.close();
   dir.remove();
 }
-

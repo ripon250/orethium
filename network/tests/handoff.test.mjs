@@ -11,7 +11,7 @@ import {initialize,plan,approve,install,unlockServer} from '../server-ceremony.m
 import {Journal} from '../journal.mjs';
 import {adopt,auditArchive,exportArchive,mandate,replayArchive,retire,successor} from '../operator-handoff.mjs';
 
-const read=path=>JSON.parse(readFileSync(path,'utf8'));
+const read=(path)=>JSON.parse(readFileSync(path,'utf8'));
 function alter(encoded,index) {
   const bytes=Buffer.from(encoded,'base64');
   bytes[index]^=1;
@@ -20,8 +20,8 @@ function alter(encoded,index) {
 
 test('committee change retains stake, checks historical votes and rejects rollback, reused keys or malformed handoffs',()=>{
   using temp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-roll-'));
-  const file=name=>join(temp.path,name+'.json');
-  const cohort=label=>{
+  const file=(name)=>join(temp.path,name+'.json');
+  const cohort=(label)=>{
     const homes=ids.map(id=>({dir:join(temp.path,label+id),pass:randomBytes(32),id}));
     for (const p of homes) initialize(p.dir,p.id,35000+p.id,36000+p.id,p.pass);
     const cards=homes.map(p=>join(p.dir,'enrollment.json'));

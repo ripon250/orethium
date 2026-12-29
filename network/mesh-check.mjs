@@ -32,7 +32,7 @@ try {
   assert.notEqual(fallback,scheduled);
   const second=await net.propose([transfer(alice,bob,7)]);
   assert.equal(second.votes.length,3);
-  assert(!second.votes.some(v=>v.id===scheduled));
+  assert(!second.votes.some((v)=>v.id===scheduled));
   await net.start(scheduled);
   assert(ready());
   const pulled=net.status()[scheduled-1].traffic.pulled;

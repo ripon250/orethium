@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Exercise browser wallets against disposable validators. Keep encrypted
 // downloads in memory and emit only aggregate, reproducible public results.
 import {start} from '../server.mjs';
@@ -20,25 +21,26 @@ const widths=[1440,390],errors=[],post=[];
 let app;
 /** @type {import('playwright-core').Page | undefined} */
 let page;
+function activePage(){if (!page) throw Error('Wallet page is closed');return page;}
 let browser,layouts=0;
-const L=(q)=>page.locator(q).first();
+const L=(q)=>activePage().locator(q).first();
 const wait=(q)=>L(q).waitFor();
 const act=(id)=>L('[data-do="'+id+'"]').click();
 
 async function freshWalletPage() {
   // Each restore starts in its own fresh storage partition.
   await page?.close();
-  page=await browser.newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',acceptDownloads:true});
-  page.setDefaultTimeout(12000);
-  page.on('pageerror',e=>errors.push(e.message));
-  page.on('request',r=>{
-    if(/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/'))errors.push('Unexpected external request');
+  page=await fixtureValue(browser).newPage({viewport:{width:1440,height:900},reducedMotion:'reduce',acceptDownloads:true});
+  activePage().setDefaultTimeout(12000);
+  activePage().on('pageerror',e=>errors.push(e.message));
+  activePage().on('request',r=>{
+    if(/^https?:/.test(r.url())&&!r.url().startsWith(fixtureValue(app).url+'/'))errors.push('Unexpected external request');
     if(r.method()==='POST')post.push(r.postData()??'');
   });
-  page.on('response',r=>{if(r.status()>=400)errors.push('HTTP '+r.status())});
-  await page.goto(app.url+'/wallet');
+  activePage().on('response',r=>{if(r.status()>=400)errors.push('HTTP '+r.status())});
+  await activePage().goto(fixtureValue(app).url+'/wallet');
   await wait('[data-do=create]');
-  assert.equal(await page.locator('form[data-op=unlock]').count(),0);
+  assert.equal(await activePage().locator('form[data-op=unlock]').count(),0);
 }
 async function fill(op,values) {
   const f=L('form[data-op="'+op+'"]');
@@ -53,50 +55,50 @@ async function fill(op,values) {
 }
 async function checkWidths(name) {
   for(const width of widths) {
-    await page.setViewportSize({width,height:width===390?844:900});
-    await page.evaluate(()=>document.fonts.ready);
-    const over=await page.evaluate(()=>Array.from(document.querySelectorAll(
+    await activePage().setViewportSize({width,height:width===390?844:900});
+    await activePage().evaluate(()=>document.fonts.ready);
+    const over=await activePage().evaluate(()=>Array.from(document.querySelectorAll(
       'body, .panel, .balancecard, .top, dialog[open], dialog[open] form, .actions, .chainproof, .ag-intro, .ag-hero'
     )).filter(x=>x.clientWidth>0&&x.scrollWidth>x.clientWidth+3)
       .map(x=>[x.className,x.clientWidth,x.scrollWidth]));
     assert.deepEqual(over,[],name+' at '+width+' px '+JSON.stringify(over));
     layouts++;
   }
-  await page.setViewportSize({width:1440,height:900});
+  await activePage().setViewportSize({width:1440,height:900});
 }
 async function snap(name) {
   if(!process.env.OTH_QA_OUT)return;
-  await page.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});
-  await page.locator('#toast.show').waitFor({state:'hidden'});
-  await page.screenshot({path:join(process.env.OTH_QA_OUT,name+'.png'),fullPage:name==='HybridAccount'});
+  await activePage().evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});
+  await activePage().locator('#toast.show').waitFor({state:'hidden'});
+  await activePage().screenshot({path:join(process.env.OTH_QA_OUT,name+'.png'),fullPage:name==='HybridAccount'});
 }
 async function done() {
   await L('dialog[open] .done').waitFor({timeout:90000});
-  assert.match(await L('dialog[open]').textContent(),/4\s*\/\s*4/);
+  assert.match(fixtureValue(await L('dialog[open]').textContent()),/4\s*\/\s*4/);
   await act('close');
 }
 async function walletAddress() {
   await L('dialog[open]').waitFor({state:'hidden',timeout:60000});
   await wait('[data-do=send]');
-  const address=await L('.balancecard [title]').getAttribute('title');
+  const address=fixtureValue(await L('.balancecard [title]').getAttribute('title'));
   assert(validAddress(address));
   return address;
 }
 async function checkCommittee(block) {
   await L('a[href="/security"]:visible').click();
   await wait('[data-do=verifyTip]');
-  assert.match(await L('.chainproof').textContent(),/Two signatures per vote/i);
-  assert.match(await L('.chainproof').textContent(),/192f/i);
+  assert.match(fixtureValue(await L('.chainproof').textContent()),/Two signatures per vote/i);
+  assert.match(fixtureValue(await L('.chainproof').textContent()),/192f/i);
   await checkWidths('committee');
   await snap('Committee');
   // Include both key families and the action below the fold in the preview.
   // checkWidths separately exercises the 390 × 844 mobile viewport.
-  await page.setViewportSize({width:390,height:1130});
+  await activePage().setViewportSize({width:390,height:1130});
   await snap('CommitteeMobile');
-  await page.setViewportSize({width:1440,height:900});
+  await activePage().setViewportSize({width:1440,height:900});
   await act('verifyTip');
   await wait('dialog[open] .done');
-  const popup=await L('dialog[open]').textContent();
+  const popup=fixtureValue(await L('dialog[open]').textContent());
   assert.match(popup,/Certificate checked/i);
   assert.equal(await L('dialog[open] .done b').textContent(),'8 valid signatures');
   assert.match(popup,/4\s*\/\s*4/);
@@ -120,7 +122,7 @@ async function runCommittee(validatorTag,tags) {
   const options={dir:join(dir.path,'committee-'+validatorTag),port:0,password:rand(),
     hybridValidators:validatorTag===3?true:validatorTag};
   app=await start(options);
-  const rpc=new Orethium(app.url);
+  const rpc=new Orethium(fixtureValue(app).url);
   const genesis=(await rpc.block(0)).hash;
   const recipient=generateEnvelopeWallet(validatorTag).address;
   for(const tag of tags) {
@@ -138,7 +140,7 @@ async function runCommittee(validatorTag,tags) {
     await act('claimFaucet');
     await done();
     assert.equal((await rpc.account(address)).balance,1_000_000_000);
-    const downloading=page.waitForEvent('download');
+    const downloading=activePage().waitForEvent('download');
     await act('backup');
     const stream=await (await downloading).createReadStream(),chunks=[];
     for await(const part of stream)chunks.push(part);
@@ -152,21 +154,21 @@ async function runCommittee(validatorTag,tags) {
     const file={name:'budget.wallet.json',mimeType:'application/json',buffer};
     await fill('restore',{file,password:rand()});
     await wait('dialog .dialogerror:not(:empty)');
-    assert.match(await L('dialog .dialogerror').textContent(),/wrong password/i);
-    assert.equal(await page.locator('[data-do=send]').count(),0);
+    assert.match(fixtureValue(await L('dialog .dialogerror').textContent()),/wrong password/i);
+    assert.equal(await activePage().locator('[data-do=send]').count(),0);
     await fill('restore',{file,password});
     assert.equal(await walletAddress(),address);
     await act('send');
     await fill('transfer',{to:recipient,amount:'4.230001',memo:'Wallet test '+tag});
     await wait('dialog[open] [data-do=confirm]');
-    assert.match(await L('dialog[open]').textContent(),/4\.230001/);
+    assert.match(fixtureValue(await L('dialog[open]').textContent()),/4\.230001/);
     await checkWidths('review');
     const requests=[];
-    const observe=r=>requests.push(new URL(r.url()).pathname);
-    page.on('request',observe);
+    const observe=(r)=>requests.push(new URL(r.url()).pathname);
+    activePage().on('request',observe);
     await act('confirm');
     await done();
-    page.off('request',observe);
+    activePage().off('request',observe);
     const simulate=requests.indexOf('/api/simulate');
     for(const path of ['/api/committee','/api/block/'+(suites.length*2+1)])
       assert(requests.indexOf(path)>=0&&requests.indexOf(path)<simulate,'Certificate fetch before simulation');
@@ -175,7 +177,7 @@ async function runCommittee(validatorTag,tags) {
     if(tag===2) {
       await L('a[href="/security/safe"]').click();
       await wait('#safeDesk .safelocked');
-      assert.equal(await page.locator('#safeKeyForm').count(),0);
+      assert.equal(await activePage().locator('#safeKeyForm').count(),0);
       await checkWidths('SLH-only wallet cannot use savings');
     }
     const st=await rpc.state();
@@ -192,11 +194,11 @@ async function runCommittee(validatorTag,tags) {
     assert.equal(sig[0],tag);
     assert.equal(keys.length,keyBytes);
     assert.equal(sig.length,signatureBytes);
-    assert.equal(st.accounts[address].balance,995_769_999);
-    assert.equal(st.accounts[recipient].balance,4_230_001*(suites.length+1));
-    if(tag>=3)assert.equal(st.accounts[address].requireHybrid,true);
+    assert.equal(fixtureValue(st.accounts[address]).balance,995_769_999);
+    assert.equal(fixtureValue(st.accounts[recipient]).balance,4_230_001*(suites.length+1));
+    if(tag>=3)assert.equal(fixtureValue(st.accounts[address]).requireHybrid,true);
     if(tag===4) {
-      assert.equal(st.accounts[address].requireFast,true);
+      assert.equal(fixtureValue(st.accounts[address]).requireFast,true);
       certificate=await checkCommittee(block);
     }
     for(const i of tag>=3?[1,3310]:[1]) {
@@ -204,7 +206,7 @@ async function runCommittee(validatorTag,tags) {
       altered[i]^=1;
       assert(!verifyTx({...tx,signature:altered.toString('base64')}));
     }
-    const storage=await page.evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
+    const storage=await activePage().evaluate(()=>JSON.stringify([localStorage,sessionStorage]));
     assert(!storage.includes(password));
     assert(post.every(body=>!body.includes(password)&&!body.includes(backup.data)));
     assert.equal(post.filter(body=>body.includes(tx.id)).length,2);
@@ -226,15 +228,15 @@ async function runCommittee(validatorTag,tags) {
   const proof=verifySnapshot(snapshot,genesis);
   assert.equal(proof.transactions,tags.length*2);
   assert.equal(proof.votes,tags.length*8);
-  await page.close();page=undefined;
+  await activePage().close();page=undefined;
   await app.close();app=undefined;
   app=await start(options);
-  const replay=await new Orethium(app.url).request('snapshot');
+  const replay=await new Orethium(fixtureValue(app).url).request('snapshot');
   assert.deepEqual(replay.state,snapshot.state);
   assert.equal(replay.tip,snapshot.tip);
   if(process.env.OTH_QA_RUST) {
     const {stdout}=await promisify(execFile)(resolve(process.env.OTH_QA_RUST),['verify',genesis],
-      {env:{...process.env,OTH_PORT:new URL(app.url).port},windowsHide:true});
+      {env:{...process.env,OTH_PORT:new URL(fixtureValue(app).url).port},windowsHide:true});
     assert.match(stdout,/PINNED GENESIS/);
     assert(stdout.includes(replay.tip));
     assert.match(stdout,new RegExp('TX SIGS\\s+'+proof.transactions+'\\b'));
@@ -246,7 +248,7 @@ async function runCommittee(validatorTag,tags) {
     noPasswordsOrEncryptedBackupsInRequests:true,rustPinnedHistoryVerified:!!process.env.OTH_QA_RUST};
 }
 async function finish(){await browser?.close();await app?.close()}
-async function logFailure(){if(page&&!page.isClosed())console.error(await page.locator('#toast,dialog .dialogerror').allTextContents())}
+async function logFailure(){if(page&&!activePage().isClosed())console.error(await activePage().locator('#toast,dialog .dialogerror').allTextContents())}
 try {
   browser=await chromium.launch({headless:true,channel:'chrome'});
   const fast=await runCommittee(4,[4,3]);

@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 import { start } from '../server.mjs';
 import { generateWallet, validAddress } from '../ledger/index.mjs';
 import { legacyAddress } from '../ledger/signatures.mjs';
@@ -22,10 +23,10 @@ try {
   p.on('pageerror', (e) => errors.push(e.message));
   // Capture writes in this disposable page. Never touch the host clipboard.
   await p.addInitScript(() => {
-    const writes = [];
+    const writes:string[] = [];
     Object.defineProperty(navigator, 'clipboard', {
       value: {
-        writeText: async (value) => {
+        writeText: async (value:string) => {
           writes.push(value);
         },
       },
@@ -34,7 +35,7 @@ try {
   });
   const pass = randomBytes(20).toString('base64');
   const act = (name: string) => p.locator(`[data-do="${name}"]`).first().click();
-  const filled = async (op: string, body = {}) => {
+  const filled = async (op: string, body:Record<string,string> = {}) => {
     const form = p.locator(`form[data-op="${op}"]`).first();
     for (const [name, value] of Object.entries(body)) {
       const el = form.locator(`[name="${name}"]`);
@@ -65,15 +66,15 @@ try {
     await act('confirm');
     await done();
   };
-  const send = async (op: string, body) => {
+  const send = async (op: string, body:Record<string,string>) => {
     await filled(op, body);
     await confirm();
   };
   const snapshot = async () => fetch(app.url + '/api/state').then((r) => r.json());
-  const assertQr = async (expected) => {
+  const assertQr = async (expected:string) => {
     const img = p.locator('dialog[open] img.qr');
     await img.waitFor();
-    const src = await img.getAttribute('src');
+    const src = fixtureValue(await img.getAttribute('src'));
     assert.ok(src.startsWith('data:image/png;base64,'));
     const png = PNG.sync.read(Buffer.from(src.split(',')[1], 'base64'));
     const result = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
@@ -98,7 +99,7 @@ try {
     await filled('create', { algorithm:'1', password: pass, repeat: pass });
     await p.locator('dialog[open]').waitFor({ state: 'hidden' });
     await p.locator('[data-do=backup]').waitFor();
-    const a = await p.locator('.balancecard [title]').first().getAttribute('title');
+    const a = fixtureValue(await p.locator('.balancecard [title]').first().getAttribute('title'));
     assert.match(a, /^OTH[A-Za-z2-7]{58}$/);
     assert.match(a.slice(3), /[A-Z]/);
     assert.match(a.slice(3), /[a-z]/);
@@ -165,7 +166,7 @@ try {
     await visit('/payments');
     await filled('invoice', { amount: '2', memo: 'INV' });
     await p.locator('.qr').waitFor();
-    const payLink = await p.locator('dialog .kv .pair [title]').getAttribute('title');
+    const payLink = fixtureValue(await p.locator('dialog .kv .pair [title]').getAttribute('title'));
     assert.equal(new URL(payLink).searchParams.get('to'), b);
     await assertQr(payLink);
     await act('close');
@@ -198,7 +199,7 @@ try {
     await p.waitForURL(app.url + '/explorer/account/' + a);
     await assertCopy('.panel .kv .pair', a);
     const st = await snapshot();
-    assert.equal(st.validators.filter((v) => v.online && v.height === st.height).length, 4);
+    assert.equal(st.validators.filter((v:import('../sdk/index.mjs').Validator) => v.online && v.height === st.height).length, 4);
     assert.equal(st.supply, 1e15);
     await p.setViewportSize({ width: 375, height: 820 });
     await visit('/wallet');
@@ -280,7 +281,7 @@ try {
           screenChecks: routes.length * 5,
           errors,
           blocks: st.height,
-          transactions: st.blocks.flatMap((b) => b.txs).length,
+          transactions: st.blocks.flatMap((b:{txs:unknown[]}) => b.txs).length,
           validatorCount: st.validators.length,
           supplyOTH: st.supply / 1e6,
           flows:

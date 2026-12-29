@@ -1,3 +1,9 @@
+import {fixtureValue} from '../tools/fixture.mjs';
+type Fixture = {
+  status:{quorum:number,validatorSuite:number,profile:string,genesis:string}
+  committee:{keys:string[],genesis:import('../backend/records.mjs').DevState}
+  'block/2':{votes:{id:number,signature:string}[]}
+}
 // Local-only compatibility check with independent, disposable seven-seat peers.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -12,7 +18,7 @@ import { startGateway } from '../tools/gateway.mjs'
 if (!process.argv[2]) throw new Error('Pass the path to the compiled oth executable')
 const cli = resolve(process.argv[2])
 const run = promisify(execFile)
-const command = (port: string|number) => async (...args) => (await run(cli, args, {
+const command = (port: string|number) => async (...args:string[]) => (await run(cli, args, {
   env: { ...process.env, OTH_PORT: String(port) }, windowsHide: true,
 })).stdout
 
@@ -26,7 +32,7 @@ async function rejectInvalid(url: string, pin: string) {
     assert.equal(reply.status, 200)
     data.set('/api/' + path, await reply.json())
   }
-  let fixture
+  let fixture:typeof data
   const server = createServer((req, res) => {
     const row = fixture.get(req.url)
     res.writeHead(row ? 200 : 404, { 'Content-Type': 'application/json' })
@@ -38,7 +44,7 @@ async function rejectInvalid(url: string, pin: string) {
     const address = server.address()
     assert(address && typeof address !== 'string')
     const cmd = command(address.port)
-    const reject = async (path: string, change, error) => {
+    const reject = async <K extends keyof Fixture>(path: K, change:(record:Fixture[K])=>void, error:RegExp) => {
       fixture = structuredClone(data)
       change(fixture.get('/api/' + path))
       await assert.rejects(cmd('verify', pin), error)
@@ -66,7 +72,7 @@ async function rejectInvalid(url: string, pin: string) {
 
 const { base, peers, enroll, start, stop, converge, query, close } =
   standaloneDrill({ count: 7, privateMode: true })
-let gateway
+let gateway:Awaited<ReturnType<typeof startGateway>>|undefined
 try {
   const sender = generateFastWallet(), to = generateFastWallet().address
   const { genesis, pin, network } = await enroll(sender.address)
@@ -82,10 +88,10 @@ try {
   await query(peers[6], '/submit', [payment(2)])
   await converge(2)
   const second = await query(peers[6], '/block/2')
-  assert.deepEqual(second.votes.map(v => v.id).sort(), [3, 4, 5, 6, 7])
+  assert.deepEqual(second.votes.map((v:{id:number}) => v.id).sort(), [3, 4, 5, 6, 7])
   gateway = await startGateway({
     port: 0, profile: 'testnet', pin: genesis, planPin: pin,
-    dir: join(base, 'gateway'), origins: peers.map(p => p.url),
+    dir: join(base, 'gateway'), origins: peers.map(p => fixtureValue(p.url)),
   })
   const cmd = command(new URL(gateway.url).port)
   const status = await cmd('status', genesis)
@@ -99,7 +105,7 @@ try {
   assert.equal((await cmd('account', unused)).trim(), hidden)
   await assert.rejects(cmd('account', '--show', to, genesis), /interactive terminal/)
   const read = async (address: string) => {
-    const response = await fetch(gateway.url + '/api/account/' + address)
+    const response = await fetch(fixtureValue(gateway).url + '/api/account/' + address)
     assert.equal(response.status, 200)
     return response.json()
   }

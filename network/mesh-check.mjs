@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Self-contained operator check. No preview ports, persistent data or wallets.
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -12,12 +13,13 @@ let net;
 let report;
 try {
   const treasury=generateWallet(),alice=generateWallet(),bob=generateWallet();
-  const settings={dir:directory.path,genesis:keys=>createDevGenesis(treasury.address,keys)};
+  const settings={dir:directory.path,genesis:(keys)=>createDevGenesis(treasury.address,keys)};
   net=await openMesh(settings);
-  const leader=()=>net.status().find(v=>v.leader)?.id;
-  const ready=()=>net.status().every(v=>v.online && v.links.length===3 && v.height===net.tip().height);
-  const topology=()=>net.status().map(v=>v.links);
+  const leader=()=>fixtureValue(net).status().find(v=>v.leader)?.id;
+  const ready=()=>fixtureValue(net).status().every(v=>v.online && v.links.length===3 && v.height===fixtureValue(net).tip().height);
+  const topology=()=>fixtureValue(net).status().map(v=>v.links);
   const initial=net.genesis();
+  assert('network' in initial);
   const launch=net.status();
   assert.equal(new Set(launch.map(v=>v.pid)).size,4);
   assert(ready());
@@ -60,6 +62,7 @@ try {
   assert.deepEqual(net.tip(),saved);
   const keys=committee(net.publicKeys());
   let state=net.genesis();
+  assert("network" in state);
   const blocks=net.blocks();
   for (const block of blocks.slice(1)) {
     verifyCertificate(keys,block);
@@ -67,6 +70,7 @@ try {
   }
   assert.deepEqual(state,net.state());
   checkSupply(state);
+  assert("network" in state);
   assert.equal(state.accounts[alice.address].balance,43*UNIT);
   assert.equal(state.accounts[bob.address].balance,7*UNIT);
   report={

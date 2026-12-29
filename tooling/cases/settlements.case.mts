@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -24,7 +25,7 @@ test('staged payments settle once across invoice, replica and exchange pages aft
     const invoice=await node.request('gateway',{recipient:to,units:11,reference:'Staged sale'});
     const actions=[11,12,13,14,15].map((amount,i)=>({type:/** @type {const} */ ('transfer') as const,to,amount,...(i?{}:{memo:invoice.memo})}));
     const receipts=await node.streamTransfers(sender,actions,{batchSize:2,onBlock:async block=>{
-      if(block.txs.at(-1).nonce===actions.length)return;
+      if(fixtureValue(block.txs.at(-1)).nonce===actions.length)return;
       assert.equal((await node.credits(block.height)).total,0);
       const record=await node.receipt(block.txs[0].id);
       assert.equal(record.paymentStatus,'staged');
@@ -71,7 +72,7 @@ test('staged payments settle once across invoice, replica and exchange pages aft
     assert.equal((await index.sync(reader,1)).credits,0);
     assert.equal((await index.verify(reader)).deliveries,5);
     assert.equal(index.balances().items[0].inbound,'65');
-    assert.deepEqual(index.history().items.map(c=>c.eventId),credits.map(c=>c.eventId));
+    assert.deepEqual(index.history().items.map((c:{eventId:string})=>c.eventId),credits.map(c=>c.eventId));
     // An exchange must still authenticate history before its checkpoint.
     const cursor={height:middle.height,hash:middle.hash};
     for(const mode of ['vote','body','gap']){
@@ -124,15 +125,15 @@ test('payout credit projections keep per-part ids and indexes and reject inconsi
     assert.deepEqual(effectiveTransactions(finish,()=>prefix).map(t=>t.action),actions);
     assert.throws(()=>effectiveTransactions(finish),/Disconnected/);
     for(const change of [
-      b=>b.txs[0].action.payments[0].amount++,
-      b=>b.txs[0].nonce++,
-      b=>{ b.txs[0].publicKey=generateFastWallet().publicKey; },
-      b=>b.txs[1].action.parts++,
-      b=>b.txs[1].action.until--,
-      b=>{ b.txs[1].action.prevHeight=1; },
-      b=>{ b.txs[0].action.plan='0'.repeat(64); },
-      b=>b.txs.reverse(),
-      b=>{ b.hash='f'.repeat(64); },
+      (b:typeof prefix)=>{const {payments}=b.txs[0].action;assert(Array.isArray(payments));payments[0].amount++},
+      (b:typeof prefix)=>b.txs[0].nonce++,
+      (b:typeof prefix)=>{ b.txs[0].publicKey=generateFastWallet().publicKey; },
+      (b:typeof prefix)=>{const a=b.txs[1].action;assert(typeof a.parts==='number');a.parts++},
+      (b:typeof prefix)=>{const a=b.txs[1].action;assert(typeof a.until==='number');a.until--},
+      (b:typeof prefix)=>{ b.txs[1].action.prevHeight=1; },
+      (b:typeof prefix)=>{ b.txs[0].action.plan='0'.repeat(64); },
+      (b:typeof prefix)=>b.txs.reverse(),
+      (b:typeof prefix)=>{ b.hash='f'.repeat(64); },
     ]){
       const altered=structuredClone(prefix);
       change(altered);

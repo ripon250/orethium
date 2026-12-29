@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import type {Action, LedgerState} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -15,14 +16,14 @@ const seats=Array.from({length:7},generateFastWallet);
 const genesis=(n: number|undefined)=>createDevGenesis(bank.address,seats.slice(0,n).map(v=>v.publicKey));
 const tx=(s: LedgerState,w: FixtureWallet,a: Action)=>signTx(w,(s.accounts[w.address]?.nonce??0)+1,{...a,network:s.network});
 const signIn=(s: LedgerState,id: number)=>tx(s,seats[id-1],participationAction(s,id));
-const block=(s: LedgerState,...txs)=>applyBlock(s,txs,s.height+1,s.timestamp+1);
+const block=(s: LedgerState,...txs:import('../backend/records.mjs').Transaction[])=>applyBlock(s,txs,s.height+1,s.timestamp+1);
 const until=(s: LedgerState,h: number)=>{while(s.height<h)s=block(s);return s;};
 const send=(s: LedgerState,w: FixtureWallet,a: Action)=>block(s,tx(s,w,a));
 
 test('self-bond alone and combined rewards are visible and claimable for the beneficiary',()=>{
   let s=until(genesis(4),10);
   const v=seats[0];
-  assert(!Object.hasOwn(s.economy,'participation'));
+  assert(!Object.hasOwn(fixtureValue(s.economy),'participation'));
   assert.deepEqual(stakingRewards(s,v.address),{self:6_250_000,delegated:0,total:6_250_000});
   assert.equal(stakingRewards(s,null).total,0);
   s=send(s,v,{type:'claimRewards'});
@@ -111,7 +112,7 @@ test('full seven-vote blocks with four signed transactions retain the body and c
     verifyCertificate(committee(s.validatorKeys),certified);
     return certified;
   }
-  const file=b=>new Blob([JSON.stringify(b)]);
+  const file=(b:unknown)=>new Blob([JSON.stringify(b)]);
   const a=signed(1),b=signed(2);
   assert(file(a).size>EVIDENCE_BYTES);
   const report=await evidenceReport(7,file(a),file(b));

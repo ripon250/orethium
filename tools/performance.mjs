@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Performance is measured over real RPC, signed blocks and durable SQLite commits.
 // Each session has its own four encrypted validators and distinct temporary keys.
 import {start} from '../server.mjs';
@@ -11,7 +12,7 @@ import {join} from 'node:path';
 
 const rounds=3;
 const baseline=JSON.parse(readFileSync(new URL('../evidence/hybrid-benchmark.json',import.meta.url),'utf8'));
-const median=values=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
+const median=(values)=>[...values].sort((a,b)=>a-b)[Math.floor(values.length/2)];
 const rate=(count,ms)=>Math.round(count*1e6/ms)/1000;
 const elapsed=(begin)=>performance.now()-begin;
 const makeTargets=(n)=>Array.from({length:n},()=>generateFastWallet().address);
@@ -78,9 +79,9 @@ async function trial({mode,batch,blocks,recipients}){
     }
     assert.equal(ids.size,count);
     const acc=snapshot.state.accounts[wallet.address];
-    assert.equal(acc.nonce,count);assert.equal(acc.balance,1000e6-count*recipients*1000);
+    assert.equal(fixtureValue(acc).nonce,count);assert.equal(fixtureValue(acc).balance,1000e6-count*recipients*1000);
     for(const address of payees.slice(0,pinned?4096:recipients))
-      assert.equal(snapshot.state.accounts[address].balance,(pinned?blocks:count)*1000);
+      assert.equal(fixtureValue(snapshot.state.accounts[address]).balance,(pinned?blocks:count)*1000);
     const status=await rpc.status();
     assert.ok(status.validators.every(v=>v.height===blocks+1&&v.online&&v.links.length===3));
     return {elapsedMs,tps:rate(count,elapsedMs),creditsPerSecond:rate(count*recipients,elapsedMs),bodyBytes,split};

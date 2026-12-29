@@ -105,6 +105,7 @@ test('loopback RPC exposes asynchronous status without claiming encryption or ac
     assert.equal(caps.ledgerWrites,false);
     for (const fields of [{privateKey:'PRIVATE SENTINEL'},{rawWitness:'PRIVATE SENTINEL'},{balance:123},{ciphertext:'Bad'}]) {
       const result=await client.request('rpc',{jsonrpc:'2.0',method:methods.submit,id:1,params:{...req,...fields}});
+      assert(result?.error);
       assert.equal(result.error.code,-32602);
       assert.doesNotMatch(JSON.stringify(result),/SENTINEL|ciphertext|privateKey|rawWitness/);
     }

@@ -1,3 +1,11 @@
+export interface OfflineContext {
+  origins:string[]; apiPorts:number[]; genesis:import('../backend/records.mjs').DevState;
+  network:string; genesisHash:string; planPin:string;
+  wallet:ReturnType<typeof generateFastWallet>; treasury:ReturnType<typeof generateFastWallet>;
+  submit:(txs:unknown[],id?:number)=>Promise<{height:number}>;
+  converge:ReturnType<typeof standaloneDrill>['converge'];
+}
+import {fixtureValue} from './fixture.mjs';
 // A disposable single-host rehearsal. Each vote and block is produced by
 // network/server.mjs over its own signed TLS endpoint and persisted locally.
 import assert from 'node:assert/strict';
@@ -11,7 +19,7 @@ import {standaloneDrill} from '../network/server-drill.mjs';
 import {startOperatorReader} from '../network/operator-reader.mjs';
 import {packBlock,unpackBlock} from '../network/candidate11.mjs';
 
-function rejectInvalidCertificates(keys,block) {
+function rejectInvalidCertificates(keys:unknown[],block:{votes:{id:number,signature:string}[]}) {
   const votes=block.votes;
   assert.equal(votes.length,5);
   assert.throws(()=>verifyCertificate(keys,{...block,votes:votes.slice(0,4)}),/quorum/);
@@ -28,7 +36,7 @@ function rejectInvalidCertificates(keys,block) {
 
 /** The callback receives test wallets and public endpoints only. No validator
  * password, signer, or filesystem access is passed to the application. */
-export async function runCommitteePilot({onFounderOffline=undefined}={}) {
+export async function runCommitteePilot({onFounderOffline=undefined}:{onFounderOffline?:(context:OfflineContext)=>Promise<object>}={}) {
   const {peers,base,host,command,enroll,start,stop,query,converge,close}=standaloneDrill({count:7,privateMode:true});
   try {
     const treasury=generateFastWallet(),wallet=generateFastWallet(),payer=generateFastWallet();
@@ -40,12 +48,12 @@ export async function runCommitteePilot({onFounderOffline=undefined}={}) {
     const initial=await converge(0);
     const {keys,genesis}=await query(peers[6],'/committee');
     const network=genesis.network,planPin=config.pin,genesisHash=config.genesis;
-    const origins=peers.map(p=>p.url),apiPorts=peers.map(p=>p.apiPort);
+    const origins=peers.map(p=>fixtureValue(p.url)),apiPorts=peers.map(p=>fixtureValue(p.apiPort));
     const voters=committee(keys);
     assert.deepEqual(createDevGenesis(treasury.address,keys),genesis);
     assert.equal(genesis.profile,'testnet');
     assert.equal(network,config.network);
-    assert.equal(new Set(peers.map(p=>p.job.child.pid)).size,7);
+    assert.equal(new Set(peers.map(p=>fixtureValue(p.job).child.pid)).size,7);
     assert.equal(new Set(initial.map(p=>p.identity)).size,7);
     assert.equal(new Set(peers.flatMap(p=>[p.port,p.apiPort])).size,14);
     for(const [i,v] of initial.entries()){
@@ -54,12 +62,13 @@ export async function runCommitteePilot({onFounderOffline=undefined}={}) {
       assert(v.validatorSuite===FAST && v.identity===identity(keys[i]));
       assert.deepEqual(v.links,peers.map(p=>p.id).filter(id=>id!==v.id));
     }
-    const submit=(txs,id=7)=>query(peers[id-1],'/submit',txs);
+    const submit=(txs:unknown[],id=7)=>query(peers[id-1],'/submit',txs);
     const fund=signTx(treasury,1,{type:'multiTransfer',network,payments:[
       {to:wallet.address,amount:10_000*UNIT},{to:payer.address,amount:1_000*UNIT}
     ]});
     await assert.rejects(submit([{...fund,action:{...fund.action,network:'0'.repeat(64)}}]),/network/);
     const invalid=structuredClone(fund);
+    assert(Array.isArray(invalid.action.payments));
     invalid.action.payments[0].amount--;
     await assert.rejects(submit([invalid]),/signature|transaction id/i);
     await submit([fund]);
@@ -74,7 +83,7 @@ export async function runCommitteePilot({onFounderOffline=undefined}={}) {
     let height=(await query(peers[6],'/status')).height;
     await converge(height);
     const payment=(nonce: number)=>signTx(payer,nonce,{type:'transfer',network,to:recipient,amount:UNIT});
-    const pay=async tx=>{
+    const pay=async (tx:unknown)=>{
       const result=await submit([tx]);
       assert.equal(result.height,++height);
       const views=await converge(height);
@@ -88,32 +97,32 @@ export async function runCommitteePilot({onFounderOffline=undefined}={}) {
     await stop(second);
     const reduced=await converge(height);
     assert.notEqual(reduced[0].nextLeader,second.id);
-    const ingress=peers.findLast(p=>p.job);
+    const ingress=fixtureValue(peers.findLast(p=>p.job));
     const fiveTx=payment(2);
-    const result=await submit([fiveTx],ingress.id);
+    const result=await submit([fiveTx],fixtureValue(ingress).id);
     assert.equal(result.height,++height);
     const five=await converge(height);
     const smallest=await query(ingress,'/block/'+height);
     verifyCertificate(voters,smallest);
     assert.equal(smallest.votes[0].id,reduced[0].nextLeader);
-    assert.deepEqual(smallest.votes.map(v=>v.id).sort(),five.map(v=>v.id));
+    assert.deepEqual(smallest.votes.map((v:{id:number})=>v.id).sort(),five.map(v=>v.id));
     rejectInvalidCertificates(voters,smallest);
-    const observer=await startOperatorReader({apiPort:ingress.apiPort,planPin,pin:genesisHash,port:0,pollMs:60000});
+    const observer=await startOperatorReader({apiPort:fixtureValue(ingress).apiPort,planPin,pin:genesisHash,port:0,pollMs:60000});
     try {
       assert.equal(observer.status().tip,smallest.hash);
-      const third=peers.find(p=>p.job && p!==ingress);
+      const third=fixtureValue(peers.find(p=>p.job && p!==ingress));
       await stop(third);
       const four=await converge(height);
       assert(four.every(v=>!v.ready && v.nextLeader===null));
       const retry=payment(3);
-      await assert.rejects(submit([retry],ingress.id),/No quorum/i);
+      await assert.rejects(submit([retry],fixtureValue(ingress).id),/No quorum/i);
       await assert.rejects(observer.sync());
       assert.equal(observer.status().tip,smallest.hash);
       const blocked=await converge(height);
       assert(blocked.every(v=>v.hash===smallest.hash && !v.pending));
       await start(third);
       await converge(height);
-      const resumed=await submit([retry],ingress.id);
+      const resumed=await submit([retry],fixtureValue(ingress).id);
       assert.equal(resumed.height,++height);
       await converge(height);
       await observer.sync();
@@ -134,7 +143,7 @@ export async function runCommitteePilot({onFounderOffline=undefined}={}) {
       assert.deepEqual(unpackBlock(packBlock(next)),next);
       state=execute(tip,state,next,applyBlock);
       tip=next;
-      const ids=next.votes.map(v=>v.id);
+      const ids=next.votes.map((v:{id:number})=>v.id);
       if(h===1) assert.equal(ids[0],1);
       if(h===1 || h===height) assert.equal(ids.length,7);
       else assert(!ids.includes(1));

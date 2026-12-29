@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Exercise isolated operator vaults, WebSocket heads, snapshots and rotation.
 // Every key and file is disposable. No live data directory is opened.
 import assert from 'node:assert/strict'
@@ -25,16 +26,16 @@ const path=(gen: string,id: number|"roster")=>join(root,(gen==='mixed'&&id!==sea
 const roster=(gen: string)=>path(gen,'roster')
 const password=(dir: string)=>secrets.get(dir)
 const reader=(id: number)=>ports.get(id)
-let watch
+let watch:WebSocket|undefined
 
-function run(args,{dir='',deny=false,port=19748,text=false}={}){
+function run(args:(string|number)[],{dir='',deny=false,port=19748,text=false}={}){
   const r=spawnSync(exe,args.map(String),{input:dir?password(dir):'',windowsHide:true,
     env:{...process.env,OTH_PORT:String(port)},timeout:45000,encoding:'utf8'})
   if(r.error) throw r.error
   assert.equal(r.status,deny?1:0,args.slice(0,2).join(' ')+' '+r.stderr)
   return deny?undefined:text?r.stdout:JSON.parse(r.stdout)
 }
-function cli(dir: string,op: string,args,deny=false){
+function cli(dir: string,op: string,args:(string|number)[],deny=false){
   return run(['node',op,dir,...args],{dir,deny})
 }
 async function chooseBase(){
@@ -50,14 +51,14 @@ async function chooseBase(){
       }
       return n
     }catch(e){
-      if(!['EADDRINUSE','EACCES'].includes(e.code))throw e
+      if(!(e instanceof Error && 'code' in e) || !['EADDRINUSE','EACCES'].includes(String(e.code)))throw e
     }finally{
       for(const server of reserved)server.close()
     }
   }
   throw Error('No port range available')
 }
-async function rpc(id: number,method: string,params=[],deny=false){
+async function rpc(id: number,method: string,params:unknown[]=[],deny=false){
   const r=await fetch('http://127.0.0.1:'+reader(id)+'/rpc',{
     method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({jsonrpc:'2.0',id:8,method,params}),signal:AbortSignal.timeout(45000)
@@ -79,7 +80,7 @@ function prepare(gen: string){
   writeFileSync(manifest,JSON.stringify(list))
   return {manifest,list}
 }
-async function start(gen: string,enrollment,subset=ids){
+async function start(gen: string,enrollment:{genesis:string,commitment:string},subset=ids){
   await Promise.all(subset.map(async id=>{
     const dir=path(gen,id)
     const proc=spawn(exe,['node','serve',dir,enrollment.commitment],{windowsHide:true})
@@ -111,7 +112,7 @@ async function stop(subset=ids){
   }))
 }
 async function update(){
-  const [bytes]=await once(watch,'message',{signal:AbortSignal.timeout(45000)})
+  const [bytes]=await once(fixtureValue(watch),'message',{signal:AbortSignal.timeout(45000)})
   const notice=JSON.parse(bytes.toString())
   assert.equal(notice.method,'oth_head')
   return notice.params.head
@@ -270,7 +271,7 @@ try{
   await rpc(order[0],'oth_submit',[[pay(3)]],true)
   const transition=await rpc(order[0],'oth_handoff',[latest])
   assert.equal(transition.height,4)
-  assert.deepEqual(transition.votes.map(v=>v.id).sort(),signers)
+  assert.deepEqual(transition.votes.map((v:{id:number})=>v.id).sort(),signers)
   assert.deepEqual(transition.handoff.retained,kept)
   assert.equal((await rpc(1,'oth_getPeerHealth')).active,false)
   await stop()
@@ -298,11 +299,11 @@ try{
   await start('mixed',mixed,online)
   const partial=await rpc(seats,'oth_getPeerHealth')
   assert.deepEqual(partial.synced,online)
-  assert.deepEqual(partial.peers.filter(p=>p.status==='unreachable').map(p=>p.id),isolated)
+  assert.deepEqual(partial.peers.filter((p:{status:string})=>p.status==='unreachable').map((p:{id:number})=>p.id),isolated)
   await rpc(seats,'oth_submit',[[formerCheckin]],true)
   const certificate=await rpc(seats,'oth_submit',[[pay(3),newCheckin]])
   assert.equal(certificate.height,5)
-  assert.deepEqual(certificate.votes.map(v=>v.id).sort(),online)
+  assert.deepEqual(certificate.votes.map((v:{id:number})=>v.id).sort(),online)
   await start('mixed',mixed,isolated)
   const keys=[...after.list.slice(0,-1),incoming].map(row=>row.key)
   for(const id of ids){
@@ -332,7 +333,7 @@ try{
     const staker=generateFastWallet()
     const amount=50_000_000_000
     const fund=cli(dir0,'sign',[pin,treasurySequence++,staker.address,amount])
-    const signed=(nonce: number,action)=>signTx(staker,nonce,{network:old.network,...action})
+    const signed=(nonce: number,action:import("../backend/records.mjs").Action)=>signTx(staker,nonce,{network:old.network,...action})
     const bond=signed(1,{type:'stake',validator:seats,amount})
     let tip=await rpc(1,'oth_submit',[[fund,bond]])
     const position=async()=>rpc(seats,'oth_getStake',[staker.address])
@@ -357,7 +358,7 @@ try{
     const reward=Number(BigInt(earned.epochReward)*BigInt(amount)/(BigInt(seats)*BigInt(seat.selfStake)+BigInt(amount)))
     assert.equal(earned.epoch,2)
     assert.equal(earned.delegatorRewards,reward)
-    assert.ok(orderCounts.at(-1)>Math.max(...orderCounts.slice(0,-1)))
+    assert.ok(fixtureValue(orderCounts.at(-1))>Math.max(...orderCounts.slice(0,-1)))
     const claim=signed(2,{type:'claimRewards'})
     const unstake=signed(3,{type:'unstake',validator:seats,amount})
     tip=await rpc(2,'oth_submit',[[claim,unstake]])
@@ -383,7 +384,7 @@ try{
     let block=await rpc(1,'oth_submit',[[funded]])
     const count=64
     const width=16
-    const results=[]
+    const results:{peers:number,signingMs:number,consensusMs:number,totalMs:number,bytes:number}[]=[]
     let recoveredMs
     const beforeLoad=performance.now()
     for(let i=0;i<count;i++){
@@ -406,7 +407,7 @@ try{
       assert.equal(block.prevHash,parent)
       assert.equal(block.height,height+2+i)
       assert.deepEqual(block.txs,txs)
-      assert.deepEqual(block.votes.map(v=>v.id).sort(),active)
+      assert.deepEqual(block.votes.map((v:{id:number})=>v.id).sort(),active)
       for(const seat of active){
         const row=await rpc(seat,'oth_getAccount',[to])
         assert.equal(row.head.tip,block.hash)
@@ -416,8 +417,8 @@ try{
         totalMs:finalized-begin,bytes:Buffer.byteLength(JSON.stringify(block))})
     }
     const elapsed=performance.now()-beforeLoad
-    const rate=(list,ms: number)=>Math.round(100000*list.length*width/ms)/100
-    const summarize=list=>({
+    const rate=(list:typeof results,ms: number)=>Math.round(100000*list.length*width/ms)/100
+    const summarize=(list:typeof results)=>({
       blocks:list.length,
       withSigningTps:rate(list,list.reduce((n: number,r)=>n+r.totalMs,0)),
       preSignedTps:rate(list,list.reduce((n: number,r)=>n+r.consensusMs,0)),

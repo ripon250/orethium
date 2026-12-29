@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 import { start } from '../server.mjs';
 import { generateWallet, validAddress } from '../ledger/index.mjs';
 import { legacyAddress } from '../ledger/signatures.mjs';
@@ -73,7 +74,7 @@ try {
   const assertQr = async (expected) => {
     const img = p.locator('dialog[open] img.qr');
     await img.waitFor();
-    const src = await img.getAttribute('src');
+    const src = fixtureValue(await img.getAttribute('src'));
     assert.ok(src.startsWith('data:image/png;base64,'));
     const png = PNG.sync.read(Buffer.from(src.split(',')[1], 'base64'));
     const result = jsQR(new Uint8ClampedArray(png.data), png.width, png.height);
@@ -98,7 +99,7 @@ try {
     await filled('create', { algorithm:'1', password: pass, repeat: pass });
     await p.locator('dialog[open]').waitFor({ state: 'hidden' });
     await p.locator('[data-do=backup]').waitFor();
-    const a = await p.locator('.balancecard [title]').first().getAttribute('title');
+    const a = fixtureValue(await p.locator('.balancecard [title]').first().getAttribute('title'));
     assert.match(a, /^OTH[A-Za-z2-7]{58}$/);
     assert.match(a.slice(3), /[A-Z]/);
     assert.match(a.slice(3), /[a-z]/);
@@ -165,7 +166,7 @@ try {
     await visit('/payments');
     await filled('invoice', { amount: '2', memo: 'INV' });
     await p.locator('.qr').waitFor();
-    const payLink = await p.locator('dialog .kv .pair [title]').getAttribute('title');
+    const payLink = fixtureValue(await p.locator('dialog .kv .pair [title]').getAttribute('title'));
     assert.equal(new URL(payLink).searchParams.get('to'), b);
     await assertQr(payLink);
     await act('close');

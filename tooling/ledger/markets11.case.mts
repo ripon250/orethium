@@ -12,7 +12,7 @@ import {csvCell,explorerView} from '../web/explorer.js';
 
 const [bank,buyer,seller]=Array.from({length:3},generateFastWallet);
 const fresh=()=>createDevGenesis(bank.address,Array.from({length:4},()=>generateFastWallet().publicKey));
-const block=(s: LedgerState,txs=[],time=s.timestamp+1)=>applyBlock(s,txs,s.height+1,time);
+const block=(s: LedgerState,txs:object[]=[],time=s.timestamp+1)=>applyBlock(s,txs,s.height+1,time);
 function send(s: LedgerState,w: FixtureWallet,a: Action,time?:number){
   return block(s,[signTx(w,(s.accounts[w.address]?.nonce??0)+1,{network:s.network,...a})],time);
 }
@@ -55,7 +55,7 @@ test('explorer identifies delegated recipients and orders payments by actual set
   const sender=bank.address,to=buyer.address;
   const grant='A'.repeat(64);
   const transfer={type:'transfer',to,amount:UNIT};
-  const tx=(height: number,action,extra={})=>({from:sender,height,id:String(height).repeat(64),action,...extra});
+  const tx=(height: number,action:object,extra={})=>({from:sender,height,id:String(height).repeat(64),action,...extra});
   const plan={paymentStatus:'settled',settlementHeight:3};
   const txs=[
     tx(1,{...transfer,part:0,parts:2},plan),
@@ -67,7 +67,7 @@ test('explorer identifies delegated recipients and orders payments by actual set
   const render=()=>explorerView({state,transactions:()=>txs.slice().reverse(),esc:String,money:displayAmount,
     kv:(label: string,value: string)=>label+' '+value,copied:String,cut:String,pretty:String,num:String});
   const location=Object.getOwnPropertyDescriptor(globalThis,'location');
-  t.after(()=>{if(location)Object.defineProperty(globalThis,'location',location);else delete globalThis.location});
+  t.after(()=>{if(location)Object.defineProperty(globalThis,'location',location);else Reflect.deleteProperty(globalThis,'location')});
   Object.defineProperty(globalThis,'location',{configurable:true,value:new URL('http://localhost/explorer/account/'+to)});
   assert.ok(render().includes('First incoming payment <a class="ex-link" href="/explorer/tx/'+txs[1].id+'"'));
   assert.ok(render().includes('+2 OTH'));

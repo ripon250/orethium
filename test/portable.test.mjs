@@ -62,6 +62,7 @@ test('portable note authenticates network, participants and encrypted data, and 
   assert.equal(applyBlock(s,[tx],1,1).accounts[alice.address].lastNoteHeight,1);
   await assert.rejects(openMemo(key,{...tx,action:{...tx.action,network:'a'.repeat(64)}}));
   await assert.rejects(openMemo(key,{...tx,from:generateFastWallet().address}));
+  assert(typeof tx.action.ciphertext==='string');
   await assert.rejects(openMemo(key,{...tx,action:{...tx.action,ciphertext:tx.action.ciphertext.slice(1)}}));
   await assert.rejects(openMemo((await sealMemo(text,packet)).key,tx));
   await assert.rejects(sealMemo('x'.repeat(2049),packet));

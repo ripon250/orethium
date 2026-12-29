@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -9,7 +10,7 @@ import {connectExchange} from '../sdk/exchange.mjs';
 import {start} from '../server.mjs';
 import {startReader} from '../services/reader.mjs';
 
-async function withWriter(run){
+async function withWriter(run:(client:Orethium,payer:ReturnType<typeof generateFastWallet>,to:ReturnType<typeof generateFastWallet>["address"])=>Promise<void>){
   using dir=mkdtempDisposableSync(join(tmpdir(),'oth-payment-recheck-'));
   const app=await start({port:0,dir:dir.path,hybridValidators:4,password:randomBytes(32).toString('hex')});
   try{
@@ -19,9 +20,9 @@ async function withWriter(run){
   }finally{await app.close()}
 }
 
-test('a previously settled invoice in a later group cannot consume prefix nonces',()=>withWriter(async(client,payer: {address:string},to)=>{
+test('a previously settled invoice in a later group cannot consume prefix nonces',()=>withWriter(async(client,payer,to)=>{
   const {memo}=await client.request('gateway',{recipient:to,reference:'Invoice check',units:76});
-  const paid={type:'transfer',to,memo,amount:76},regular={type:'transfer',to,amount:15};
+  const paid={type:'transfer' as const,to,memo,amount:76},regular={type:'transfer' as const,to,amount:15};
   await client.send(payer,paid);
   const before=await client.status();
   await assert.rejects(client.streamTransfers(payer,[regular,paid],{batchSize:1}),/Already paid/);
@@ -31,22 +32,22 @@ test('a previously settled invoice in a later group cannot consume prefix nonces
   assert.equal((await client.status()).tip,before.tip);
   assert.equal((await client.account(to)).balance,76);
   const receipts=await client.streamTransfers(payer,[regular,{...paid,amount:75}],{batchSize:1});
-  assert.equal(receipts.at(-1).paymentStatus,'settled');
+  assert.equal(fixtureValue(receipts.at(-1)).paymentStatus,'settled');
   assert.equal((await client.account(to)).balance,166);
 }));
 
 test('interrupted submission exposes the exact signed transaction IDs for reconciliation without retry',()=>withWriter(async(client,payer,to)=>{
   const request=client.request.bind(client);
-  const ids=[];
-  client.request=async(path: string,data)=>{
-    const result=await request(path,data);
+  const ids:string[]=[];
+  Object.assign(client,{request:async(path: string,data?:Record<string,unknown>|Record<string,unknown>[])=>{
+    const result=await request<{txs:{id:string}[]}>(path,data);
     if(path==='submit'){
       ids.push(...result.txs.map(tx=>tx.id));
       throw Error('Response interrupted after submission');
     }
     return result;
-  };
-  const action={type:'transfer',to,amount:7};
+  }});
+  const action={type:'transfer' as const,to,amount:7};
   await assert.rejects(client.send(payer,action,action),error=>{
     assert(error instanceof Error && 'code' in error && 'transactionIds' in error);
     assert.equal(error.code,'OTH_SUBMISSION_UNCONFIRMED');
@@ -58,7 +59,7 @@ test('interrupted submission exposes the exact signed transaction IDs for reconc
   assert.equal((await client.account(to)).balance,14);
   const txs=await client.prepare(payer,action,action);
   const expected=txs.map(tx=>tx.id);
-  client.request=async()=>({height:4,hash:'a'.repeat(64),txs:txs.toReversed()});
+  Object.assign(client,{request:async()=>({height:4,hash:'a'.repeat(64),txs:txs.toReversed()})});
   const submitting=client.submit(txs);
   txs.length=0;
   await assert.rejects(submitting,error=>{
@@ -143,20 +144,20 @@ test('native wallet integration, independently replayed RPC, deposit cursor and 
     const event=await Promise.race([seen,new Promise<{tip:string}>((_,reject)=>setTimeout(()=>reject(Error('Missing event')),6000).unref())]);
     assert.equal(event.tip,b.hash);
     const c=await observer.credits(3,{limit:1});
-    const page=await observer.credits(3,{offset:c.nextOffset});
+    const page=await observer.credits(3,{offset:fixtureValue(c.nextOffset)});
     assert.notEqual(c.items[0].eventId,page.items[0].eventId);
     assert.equal(page.items[0].index,1);
     assert.deepEqual((await observer.rpc('oth_credits',{height:3,address:to})).items,page.items);
-    assert.equal((await observer.rpc('oth_transaction',{id:b.txs[0].id})).height,3);
+    assert.equal(fixtureValue((await observer.rpc('oth_transaction',{id:b.txs[0].id}))).height,3);
     assert.equal((await observer.receipt(b.txs[0].id)).verified,true);
     assert.equal((await observer.portfolio(to)).tokens.items[0].balance,3000000);
-    const adapter=await connectExchange(observer,pin),saved=[];
-    const commit=entry=>{saved.push(entry)};
+    const adapter=await connectExchange(observer,pin),saved:{credits:{symbol:string}[]}[]=[];
+    const commit=(entry:{credits:{symbol:string}[]})=>{saved.push(entry)};
     await assert.rejects(adapter.scan({addresses:[to],confirmations:129,commit}),/confirmation count/);
     assert.equal(saved.length,0);
     const first=await adapter.scan({addresses:[to],symbols:['OTH','ORB'],confirmations:2,commit});
     assert.equal(first.cursor.height,2);
-    assert.equal(saved.at(-1).credits[0].symbol,'ORB');
+    assert.equal(fixtureValue(saved.at(-1)).credits[0].symbol,'ORB');
     const next=await adapter.scan({addresses:[to],cursor:first.cursor,commit});
     assert.equal(next.credits,1);
     assert.equal((await adapter.scan({addresses:[to],cursor:next.cursor,commit})).credits,0);
@@ -167,7 +168,7 @@ test('native wallet integration, independently replayed RPC, deposit cursor and 
       await assert.rejects(client.request(path));
     const options=Object.freeze({side:'buy',amount:1000000,slippageBps:25});
     const q=await client.quote('ORB',options);
-    assert(q.action.minOut>=q.out*0.9975&&q.action.maxCreatorFeeMilliPct>0);
+    assert(q.action.minOut>=q.out*0.9975&&fixtureValue(q.action.maxCreatorFeeMilliPct)>0);
     await client.send(trader,q.action);
     const p=await client.portfolio(to);
     assert.equal(p.tokens.items[0].liquid,q.out+3000000);
@@ -190,7 +191,7 @@ test('native wallet integration, independently replayed RPC, deposit cursor and 
     assert.equal((await observer.portfolio(third.address)).tokens.items[0].liquid,900);
     assert.equal((await observer.status()).tip,(await client.status()).tip);
     assert.equal((await observer.request('openapi.json')).paths['/api/submit'],undefined);
-    assert.equal((await client.request('openapi.json')).paths['/api/quote/{symbol}'].get.parameters.length,5);
+    assert.equal(fixtureValue((await client.request('openapi.json')).paths['/api/quote/{symbol}'].get).parameters.length,5);
   }finally{
     if(stream)stream.close();await reader?.close();await app?.close();temp.remove();
   }

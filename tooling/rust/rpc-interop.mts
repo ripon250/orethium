@@ -49,7 +49,7 @@ async function httpChecks(url: string) {
 }
 
 const temp = mkdtempDisposableSync(join(tmpdir(), 'oth-rpc-interop-'))
-let mesh, gateway
+let mesh, gateway:Awaited<ReturnType<typeof startNativeRpc>>|undefined
 try {
   mesh = await start({dir:temp.path, port:0, testnetPort:0,
     hybridValidators:4, password:randomBytes(32).toString('hex')})
@@ -116,7 +116,7 @@ try {
   assert.equal((await reader.validators()).quorum,3)
   assert.equal((await reader.portfolio(recipient)).account.balance,UNIT+29)
   assert.deepEqual((await reader.tokens()).tokens,{rows:[],next:null})
-  const query=async(method: string,params)=>(await fetch(gateway.url,{method:'POST',headers:{'content-type':'application/json'},
+  const query=async(method: string,params:unknown)=>(await fetch(gateway!.url,{method:'POST',headers:{'content-type':'application/json'},
     body:JSON.stringify({method,id:192,jsonrpc:'2.0',params})})).json()
   assert.equal((await query('oth_getStake',[recipient])).result.seats.length,4)
   assert.deepEqual((await query('oth_listNfts',[recipient,'',10])).result.nfts.rows,[])

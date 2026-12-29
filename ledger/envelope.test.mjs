@@ -108,7 +108,8 @@ test('hybrid requires both components on the same signed intent in serial and pa
   ])
     assert.equal(verifyTx({ ...tx, signature }), false);
   const altered = structuredClone(tx);
-  altered.action.amount++;
+  assert(typeof altered.action.amount==='number');
+    altered.action.amount++;
   assert.equal(verifyTx(altered), false);
   assert.throws(() => signTx({ ...owner, privateKey: other.privateKey }, 1, intent));
   const batch = await signBatch(
@@ -253,7 +254,7 @@ test('hybrid committee, faucet and payment survive restart. Modified vote halves
     assert.equal(keyVersion(snap.blocks[1].txs[0].publicKey), 3);
     assert.equal(snap.blocks[2].votes.length, 4);
     verifySnapshot(snap, pin);
-    const checkTip=b=>verifyTip(snap,b,pin,snap.tip);
+    const checkTip=(b)=>verifyTip(snap,b,pin,snap.tip);
     assert.deepEqual(checkTip(snap.blocks[2]),{hybrid:true,votes:4,signatures:8});
     assert.throws(()=>checkTip({...snap.blocks[2],height:1}));
     assert.throws(()=>checkTip({...snap.blocks[2],votes:snap.blocks[2].votes.slice(0,2)}));

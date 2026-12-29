@@ -21,7 +21,10 @@ try{
   await net.converge(1);
   await net.stop(net.peers[0]);
   await net.converge(1);
-  const origins=net.peers.map(p=>p.url);
+  const origins=net.peers.map(p=>{
+    if(!p.url)throw Error('Missing testnet origin');
+    return p.url;
+  });
   app=await startGateway({profile:'testnet',pin,planPin,origins,dir:join(net.base,'gateway'),demoWallet,
     sitePort:Number(process.env.OTH_PORT??19748),port:Number(process.env.OTH_GATEWAY_PORT??19760)});
   explorer=await startMirror({dir:join(net.base,'explorer'),pin,mode:'archive',

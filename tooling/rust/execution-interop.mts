@@ -1,3 +1,5 @@
+import type {Action,Transaction} from '../backend/records.mjs'
+type Signer = {publicKey:string; privateKey:string; address:string}
 // Compare independently computed roots and weighted leaders on the same
 // public, signed transactions. Disposable private keys stay in this process.
 import assert from 'node:assert/strict'
@@ -23,7 +25,7 @@ const staker = generateFastWallet()
 const shop = generateEnvelopeWallet(3)
 const validators = Array.from({ length: 7 }, () => generateFastWallet())
 
-function altered(tx, offset: number) {
+function altered(tx:Transaction, offset: number) {
   const sig = Buffer.from(tx.signature, 'base64')
   sig[offset] ^= 1
   return { ...tx, signature: sig.toString('base64') }
@@ -34,10 +36,10 @@ for (const count of [4, 7]) {
   const keys = seats.map(w => w.publicKey)
   let state = createDevGenesis(bank.address, keys)
   const initialRoot = stateRoot(state)
-  const blocks = []
-  const send = (who, action, offset = 1) =>
+  const blocks:{timestamp:number,txs:Transaction[],root:string,order:number[],reject:Transaction[][]}[] = []
+  const send = (who:Signer, action:Action, offset = 1) =>
     signTx(who, (state.accounts[who.address]?.nonce ?? 0) + offset, { network: state.network, ...action })
-  const next = (txs = [], reject = [], elapsed = 1000) => {
+  const next = (txs:Transaction[] = [], reject:Transaction[][] = [], elapsed = 1000) => {
     const timestamp = state.height === 0 ? Date.UTC(2024, 1, 29) : state.timestamp + elapsed
     const order = leaderOrder(state)
     for (const candidate of reject) {
@@ -159,7 +161,7 @@ for (const count of [4, 7]) {
   ])
   assert.equal(state.contracts[contract].value, -2147483648)
   const { privateKey, publicKey } = generateKeyPairSync('slh-dsa-sha2-128s')
-  const savings = action => {
+  const savings = (action:Action) => {
     const nonce = state.accounts[staker.address].nonce + 1
     const intent = safeIntent(state.network, staker.address, nonce, action)
     return { ...action, proof: sign(null, Buffer.from(intent), privateKey).toString('hex') }
@@ -281,9 +283,9 @@ for (const count of [4, 7]) {
   const motions = [grantMotion, target, service]
   if (count === 7) motions.push(send(recovered, { ...describe, type: 'upgradePayouts' }, 5))
   next([change, ...motions])
-  const ballot = (motion, yes = true) => ({ type: 'voteChange', id: motion.id, yes })
+  const ballot = (motion:Transaction, yes = true) => ({ type: 'voteChange', id: motion.id, yes })
   next([change, ...motions].map((m, i) => send(recovered, ballot(m, m !== service), i + 1)))
-  const execute = m => ({ type: 'executeChange', id: m.id })
+  const execute = (m:Transaction) => ({ type: 'executeChange', id: m.id })
   next([], [[send(recovered, ballot(target))], [send(shop, execute(target))]])
   next(motions.map((m, i) => send(shop, execute(m), i + 1)), [[send(shop, execute(change))]], 9 * day)
   assert.equal(state.changes[service.id].settled.outcome, 'refunded')
@@ -295,7 +297,7 @@ for (const count of [4, 7]) {
   // This deliberately conflicting fixture uses disposable devnet seats only.
   const genesis = createDevGenesis(bank.address, keys)
   const parent = genesisBlock(genesis, keys)
-  const evidence = (timestamp: number, wallet) => {
+  const evidence = (timestamp: number, wallet:Signer) => {
     const { block } = buildBlock(parent, genesis, [], timestamp, applyBlock)
     const signer = envelopeSigner(4, wallet.publicKey, wallet.privateKey)
     return JSON.stringify({ ...block, votes: [{ id: 1, signature: signer.sign(voteBytes(1, block.hash)) }] })

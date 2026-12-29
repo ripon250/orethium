@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -23,7 +24,7 @@ function inspect(dir,id,fn) {
 test('bounded block windows, cold receipts and incremental recovery across checkpoints and archive outages',async()=>{
   using tmp=temp();
   const dir=tmp.path,bank=generateWallet(),to=generateWallet().address;
-  const opts={dir,genesis:keys=>createDevGenesis(bank.address,keys),history:{hotBlocks:2,pruneEvery:3}};
+  const opts={dir,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:2,pruneEvery:3}};
   let net=await openMesh(opts);
   try {
     const list=Array.from({length:20},(_,i)=>signTx(bank,i+1,{type:'transfer',amount:1,to,network:net.state().network}));
@@ -56,17 +57,17 @@ test('bounded block windows, cold receipts and incremental recovery across check
     const before=net.state();
     await net.close();
     inspect(dir,1,db=>{
-      assert.equal(db.prepare('SELECT count(*) AS n FROM commits').get().n,12);
-      assert.equal(db.prepare('SELECT typeof(txs) AS kind FROM transaction_lists').get().kind,'blob');
+      assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM commits').get()).n,12);
+      assert.equal(fixtureValue(db.prepare('SELECT typeof(txs) AS kind FROM transaction_lists').get()).kind,'blob');
       // Mix a legacy inline JSON row into the disposable archive.
       db.prepare('UPDATE commits SET body=? WHERE height=2').run(JSON.stringify(all[2]));
     });
     inspect(dir,4,db=>{
-      assert.equal(db.prepare('SELECT count(*) AS n FROM commits').get().n,2);
-      assert.equal(db.prepare('SELECT count(*) AS n FROM transaction_lists').get().n,0);
-      assert.equal(db.prepare('SELECT height FROM checkpoint').get().height,11);
-      assert.equal(db.prepare('PRAGMA auto_vacuum').get().auto_vacuum,2);
-      assert.equal(db.prepare('SELECT count(*) AS n FROM pruned_hashes').get().n,10);
+      assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM commits').get()).n,2);
+      assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM transaction_lists').get()).n,0);
+      assert.equal(fixtureValue(db.prepare('SELECT height FROM checkpoint').get()).height,11);
+      assert.equal(fixtureValue(db.prepare('PRAGMA auto_vacuum').get()).auto_vacuum,2);
+      assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM pruned_hashes').get()).n,10);
     });
     // A checkpoint remains usable after turning off further pruning.
     net=await openMesh({...opts,history:{hotBlocks:1}});
@@ -90,7 +91,7 @@ test('bounded block windows, cold receipts and incremental recovery across check
 test('archive changes abort pruning even if every cached head still matches',async()=>{
   using tmp=temp();
   const dir=tmp.path,bank=generateWallet();
-  const opts={dir,genesis:keys=>createDevGenesis(bank.address,keys),history:{hotBlocks:8,pruneEvery:2}};
+  const opts={dir,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:8,pruneEvery:2}};
   const net=await openMesh(opts);
   try {
     const first=await net.propose([]);
@@ -98,8 +99,8 @@ test('archive changes abort pruning even if every cached head still matches',asy
     await assert.rejects(net.propose([]),/Pruning failed after certified height 2.*Incomplete archive/);
     assert.equal(net.tip().height,2);
     for (const id of [3,4]) inspect(dir,id,db=>{
-      assert.equal(db.prepare('SELECT count(*) AS n FROM commits').get().n,2);
-      assert.equal(db.prepare('SELECT count(*) AS n FROM checkpoint').get().n,0);
+      assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM commits').get()).n,2);
+      assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM checkpoint').get()).n,0);
     });
     inspect(dir,2,db=>db.prepare('INSERT INTO commits VALUES(1,?)').run(JSON.stringify(first)));
     await net.heal();
@@ -110,7 +111,7 @@ test('archive changes abort pruning even if every cached head still matches',asy
 test('corrupt checkpoints, missing anchors and altered cold certificates fail closed',async()=>{
   using tmp=temp();
   const dir=tmp.path,bank=generateWallet();
-  const opts={dir,genesis:keys=>createDevGenesis(bank.address,keys),history:{hotBlocks:1,pruneEvery:2}};
+  const opts={dir,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:1,pruneEvery:2}};
   const net=await openMesh(opts);
   try {
     const block=await net.propose([]);
@@ -122,7 +123,7 @@ test('corrupt checkpoints, missing anchors and altered cold certificates fail cl
     inspect(dir,1,db=>db.prepare('UPDATE commits SET body=? WHERE height=1').run(JSON.stringify(block)));
   } finally {await net.close();}
   const saved=inspect(dir,3,db=>{
-    const original=db.prepare('SELECT state FROM checkpoint').get().state;
+    const original=fixtureValue(db.prepare('SELECT state FROM checkpoint').get()).state;
     db.prepare("UPDATE checkpoint SET state=json_set(state,'$.issued',999)").run();
     return original;
   });
@@ -140,7 +141,7 @@ test('seven suite-04 validators retain full hybrid proofs in compact records and
   using tmp=temp();
   const dir=tmp.path,bank=generateFastWallet(),to=generateFastWallet().address;
   const vault=openVault(dir,randomBytes(32).toString('hex'));
-  const opts={dir,vault,genesis:keys=>createDevGenesis(bank.address,keys),hybridValidators:4,validatorCount:7,
+  const opts={dir,vault,genesis:(keys)=>createDevGenesis(bank.address,keys),hybridValidators:4,validatorCount:7,
     history:{hotBlocks:1,pruneEvery:2}};
   let net;
   try {
@@ -164,8 +165,8 @@ test('seven suite-04 validators retain full hybrid proofs in compact records and
     assert.deepEqual(net.block(1),first);
     await net.close();
     inspect(dir,1,db=>{
-      const record=db.prepare('SELECT body FROM commits WHERE height=1').get().body;
-      const txs=db.prepare('SELECT txs FROM transaction_lists').get().txs;
+      const record=fixtureValue(db.prepare('SELECT body FROM commits WHERE height=1').get()).body;
+      const txs=fixtureValue(db.prepare('SELECT txs FROM transaction_lists').get()).txs;
       assert(record instanceof Uint8Array && txs instanceof Uint8Array);
       assert(record.length+txs.length<0.76*Buffer.byteLength(JSON.stringify(first)));
     });

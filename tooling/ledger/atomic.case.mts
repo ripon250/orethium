@@ -8,7 +8,7 @@ import {planDigest} from './atomic.mjs';
 const [bank,owner,alice,bob,newKey]=Array.from({length:5},()=>generateFastWallet());
 const initial=createDevGenesis(bank.address,Array.from({length:4},()=>generateFastWallet().publicKey));
 const send=(s: LedgerState,w: FixtureWallet,a: Action,nonce=(s.accounts[w.address]?.nonce??0)+1)=>signTx(w,nonce,{...a,network:s.network});
-const next=(s: LedgerState,...txs)=>applyBlock(s,txs,s.height+1,s.timestamp+1);
+const next=(s: LedgerState,...txs:import('../backend/records.mjs').Transaction[])=>applyBlock(s,txs,s.height+1,s.timestamp+1);
 const payments=[{type:'transfer',to:alice.address,amount:21},{type:'transfer',to:bob.address,amount:28,memo:'second'}];
 const funded=next(initial,send(initial,bank,{type:'transfer',to:owner.address,amount:50}));
 /** @param {Array<{type:string,to?:string,amount?:number,memo?:string,payments?:{to:string,amount:number}[]}>} [actions] */

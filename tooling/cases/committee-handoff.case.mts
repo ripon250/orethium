@@ -37,7 +37,7 @@ test('seven-seat operator rotation needs five outgoing signatures and preserves 
     return unlockServer(m.dir,m.pass);
   });
   const {genesis,publicKeys}=old[0];
-  let state=genesis,tip=genesisBlock(genesis,publicKeys);
+  let state=genesis,tip:import("../backend/network/protocol.mjs").Block=genesisBlock(genesis,publicKeys);
   const deposit=signTx(bank,1,{type:'stake',amount:10*UNIT,validator:7,network:genesis.network});
   const journals=old.map(config=>new OperatorJournal(config));
   try {

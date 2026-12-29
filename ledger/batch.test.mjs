@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, verify} from 'node:crypto';
@@ -59,19 +60,19 @@ test('concurrent checks preserve single-lane debits, rollback and signature veri
     assert.equal(reference.accounts[w.address].nonce,8);
   }
   const last = txs.at(-1);
-  const badSig = Buffer.from(last.signature,'base64');
+  const badSig = Buffer.from(fixtureValue(last).signature,'base64');
   badSig[100] ^= 1;
   const invalid = [
     {...last,signature:badSig.toString('base64')},
     {...last,id:txs[0].id},
     {...last,publicKey:wallets[0].publicKey},
-    {...last,action:{...last.action,amount:1}},
+    {...last,action:{...fixtureValue(last).action,amount:1}},
     {...last,chainId:'other'},
     {...last,other:0},
-    signTx(wallets[3],8,{...last.action,network:'0'.repeat(64)}),
-    signTx(wallets[3],8,{...last.action,to:last.action.to.toUpperCase()}),
-    signTx(wallets[3],8,{...last.action,amount:7*UNIT}),
-    signTx(wallets[3],9,last.action),
+    signTx(wallets[3],8,{...fixtureValue(last).action,network:'0'.repeat(64)}),
+    signTx(wallets[3],8,{...fixtureValue(last).action,to:String(fixtureValue(last).action.to).toUpperCase()}),
+    signTx(wallets[3],8,{...fixtureValue(last).action,amount:7*UNIT}),
+    signTx(wallets[3],9,fixtureValue(last).action),
   ];
   for (const replacement of invalid) {
     const mutated = [...txs.slice(0,-1),replacement];

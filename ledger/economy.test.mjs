@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash, sign} from 'node:crypto';
@@ -85,7 +86,7 @@ test('withdraw and re-enter cannot earn the interrupted epoch, and exhausted res
   s = send(s,alice,{type:'stake',amount:UNIT});
   s = until(s,20);
   assert.equal(get(s,alice).rewards ?? 0,0);
-  assert.equal(get(s,alice).delegations[1].active,UNIT);
+  assert.equal(fixtureValue(get(s,alice).delegations)[1].active,UNIT);
   // A reconciled fixture with only four atomic units left in the reserve.
   const last = fresh();
   last.economy.reserve = 4;
@@ -93,8 +94,8 @@ test('withdraw and re-enter cannot earn the interrupted epoch, and exhausted res
   last.economy.validators[0].rewards = REWARD_RESERVE-4;
   assert.ok(checkSupply(last));
   const terminal = until(last,20);
-  assert.equal(terminal.economy.reserve,0);
-  assert.equal(terminal.economy.distributed,REWARD_RESERVE);
+  assert.equal(fixtureValue(terminal.economy).reserve,0);
+  assert.equal(fixtureValue(terminal.economy).distributed,REWARD_RESERVE);
   assert.ok(checkSupply(terminal));
 });
 
@@ -257,5 +258,5 @@ test('parallel transfer workers match serial across reward accrual and activatio
     assert.deepEqual(result.state,s);
     assert.ok(checkSupply(s));
   }
-  assert.ok(get(s,senders[0]).rewards > 0);
+  assert.ok(fixtureValue(get(s,senders[0]).rewards) > 0);
 });

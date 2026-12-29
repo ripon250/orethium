@@ -36,7 +36,7 @@ try {
       assert.deepEqual(res.state ?? res, expected);
     }
   }
-  const summary = values => {
+  const summary = (values) => {
     const median = values.toSorted((a,b) => a - b)[Math.floor(rounds/2)];
     return {medianMilliseconds: +median.toFixed(2), transfersPerSecond: Math.round(count * 1000 / median)};
   };

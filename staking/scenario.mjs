@@ -13,7 +13,7 @@ export function runScenario() {
   const rules = { seats: 3, minimumSelfBond: 100, unbondEpochs: 2, penaltyBps: 1000 }
   const model = createLab({ laboratory, validators, balances, ...rules })
   const levels = []
-  const record = state => levels.push({
+  const record = (state) => levels.push({
     epoch: state.epoch,
     committee: state.committee.map(({ id, weight }) => ({ id, weight })),
     totals: state.totals,

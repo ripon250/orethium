@@ -60,7 +60,7 @@ export function document(file: string, max: number): unknown {
 function trial(context: unknown, block: unknown) {
   fields(context, 'format build manifestSHA256 challenge expiresAt network prevHash height transaction committee reviewers');
   const now = Date.now();
-  requireField(context.format === 'OTH-FIELD-1' && context.build === 21
+  requireField(context.format === 'OTH-FIELD-1' && context.build === 22
     && context.manifestSHA256 === manifest().sha256 && hex(context.challenge)
     && hex(context.network) && hex(context.prevHash)
     && typeof context.transaction === 'string' && /^[A-F0-9]{64}$/.test(context.transaction)
@@ -99,7 +99,7 @@ function trial(context: unknown, block: unknown) {
   fields(block, 'height prevHash hash stateRoot timestamp txs votes');
   requireField(block.height === context.height && block.prevHash === context.prevHash
     && hex(block.stateRoot) && hex(block.hash) && typeof block.timestamp === 'number'
-    && Number.isSafeInteger(block.timestamp) && block.timestamp > 0
+    && Number.isSafeInteger(block.timestamp) && block.timestamp > 0 && block.timestamp <= now && block.timestamp < context.expiresAt
     && Array.isArray(block.txs) && block.txs.length === 1 && Array.isArray(block.votes),
   'Expected the pinned single-payment trial block');
   for (const vote of block.votes) fields(vote, 'id signature');
@@ -131,7 +131,7 @@ function trial(context: unknown, block: unknown) {
       report, role:reviewer.role, artifactSHA256:reviewer.artifactSHA256};
     return {reviewer, bytes:Buffer.from('OTH/FIELD-EVIDENCE/1\0' + canonical(summary))};
   }
-  return {panel, hosts, message};
+  return {panel, hosts, message, expiresAt:context.expiresAt};
 }
 
 export function fieldEvidence(args: string[]) {
@@ -142,6 +142,7 @@ export function fieldEvidence(args: string[]) {
   if (command === 'prepare') {
     const {reviewer, bytes} = run.message(document(input, 2048));
     requireField(read(artifact, 512 * 1024 * 1024, true) === reviewer.artifactSHA256, 'Artifact pin mismatch');
+    requireField(Date.now()<run.expiresAt, 'Trial expired during preparation');
     writeFileSync(output, bytes, { flag:'wx', mode:0o600 });
     return {reviewer:reviewer.id, detachedSignatureRequired:true, publicLaunch:false};
   }
@@ -151,6 +152,7 @@ export function fieldEvidence(args: string[]) {
     const key = new HybridVerifier(Buffer.from(reviewer.publicKey, 'base64'));
     requireField(verifyValidator(key, bytes, read(join(input, id + '.sig'), 53000)), 'Invalid detached attestation');
   }
+  requireField(Date.now()<run.expiresAt, 'Trial expired during verification');
   return {verifiedReports:run.panel.size, hostReports:run.hosts, deviceReports:run.panel.size-run.hosts,
     suite:FAST, publicLaunch:false, physicalIndependenceVerified:false, releaseGateChanged:false};
 }

@@ -18,7 +18,9 @@ let media;
 try{
   const page=await browser.newPage();
   media=await page.evaluate(async defs=>{
-    const canvas=document.createElement('canvas'),c=canvas.getContext('2d'),turn=Math.PI*2;
+    const canvas=document.createElement('canvas'),context=canvas.getContext('2d'),turn=Math.PI*2;
+    if (!context) throw Error('Canvas 2D unavailable');
+    const c=context;
     canvas.width=canvas.height=144;
     const logos=defs.map(([, ,h],i)=>{
       const g=c.createLinearGradient(20,0,126,142);

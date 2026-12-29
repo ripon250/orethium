@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // A disposable, local-only founder shutdown exercise. No keys are exported.
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -14,7 +15,7 @@ import {solve,workerClient} from '../pool/worker.mjs';
 import {serve} from '../pool/http.mjs';
 import {verifyTip} from '../client/browser.js';
 
-async function poolCheck(dir: string,node){
+async function poolCheck(dir: string,node:Orethium){
   const pass=randomBytes(32).toString('hex');
   await initialize(dir,node,pass);
   const pool=coordinator(dir,node);
@@ -29,19 +30,19 @@ async function poolCheck(dir: string,node){
       const result=await worker.submit(await solve(job));
       if(result.solution===null)continue;
       const claim=(await pool.settle(job.round,pass)).latest;
-      assert.equal(claim.phase,'claimed');
-      assert(claim.actualReward>0);
-      const paid=(await pool.settle(job.round,pass,claim.approval)).latest;
+      assert.equal(fixtureValue(claim).phase,'claimed');
+      assert(fixtureValue(claim).actualReward>0);
+      const paid=(await pool.settle(job.round,pass,fixtureValue(claim).approval)).latest;
       const balance=(await node.account(miner)).balance;
-      assert.equal(paid.phase,'paid');
-      assert.equal(balance,claim.actualReward);
+      assert.equal(fixtureValue(paid).phase,'paid');
+      assert.equal(balance,fixtureValue(claim).actualReward);
       return {attempts,rewardMicroOTH:balance,verified:true};
     }
     throw Error('No accepted solution within the local test budget');
   }finally{await service?.close();pool.close()}
 }
 
-async function exercise({origins,planPin,genesisHash:pin,network,wallet,converge}){
+async function exercise({origins,planPin,genesisHash:pin,network,wallet,converge}:import("./committee-pilot.mjs").OfflineContext){
   using temp=mkdtempDisposableSync(join(tmpdir(),'oth-continuity-'));
   const dir=temp.path,config={origins,planPin,pin,profile:'testnet',dir,port:0};
   let gateway,mirror,clone;
@@ -51,9 +52,9 @@ async function exercise({origins,planPin,genesisHash:pin,network,wallet,converge
     const info=await node.status();
     assert.equal(info.profile,'testnet');
     assert.equal(info.quorum,5);
-    assert(info.sourceIndex>0);
+    assert(fixtureValue(info.sourceIndex)>0);
     assert.equal(info.network,network);
-    assert.equal((await node.request('providers'))[0].ready,false);
+    assert.equal((await node.request<{ready:boolean}[]>('providers'))[0].ready,false);
     await assert.rejects(node.faucet(wallet.address));
     const sources=origins.map(origin=>({origin,planPin}));
     mirror=await startMirror({dir:join(dir,'archive'),pin,sources,mode:'archive',port:0});
@@ -94,8 +95,8 @@ async function exercise({origins,planPin,genesisHash:pin,network,wallet,converge
     gateway=fresh;
     assert.equal(fresh.status().tip,tip.tip);
     assert.equal((await new Orethium(fresh.url).account(wallet.address)).nonce,2);
-    return {providers:origins.length,founderOffline:true,activeReadSource:tip.sourceIndex+1,
-      activeWriteSource:tip.dispatch.lastWriter+1,wrongNetworkRejected:true,duplicateRejected:true,
+    return {providers:origins.length,founderOffline:true,activeReadSource:fixtureValue(tip.sourceIndex)+1,
+      activeWriteSource:fixtureValue(fixtureValue(tip.dispatch).lastWriter)+1,wrongNetworkRejected:true,duplicateRejected:true,
       independentTransfers:payments.length,transferBlocks:batched,batchRecipients:payouts.length,
       walletHybridChecks:check.signatures,pool,mirrorReplayed:true,snapshotRestored:true,restartedWithoutFounder:true};
   }finally{await clone?.close();await mirror?.close();await gateway?.close()}

@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {sign} from 'node:crypto';
@@ -132,7 +133,7 @@ test('fixed token supply and identifier restrictions, including grant and pool a
   const buy = {type: 'swap', symbol: 'TST', side: 'buy', amount: 10 * UNIT, minOut: getOut, expiresAt: DAY};
   assert.throws(() => send(s, user, {...buy, minOut: getOut + 1}), /minimum/);
   assert.throws(() => send(s, user, buy, DAY), /expired/);
-  const invariant = state => BigInt(state.pools.TST.oth) * BigInt(state.pools.TST.token);
+  const invariant = (state) => BigInt(state.pools.TST.oth) * BigInt(state.pools.TST.token);
   const bought = send(s, user, buy);
   assert.ok(invariant(bought) >= invariant(s));
   assert.equal(bought.tokens.TST.balances[user.address], 2 * UNIT + getOut);
@@ -212,8 +213,8 @@ test('one dissenting guardian cannot prevent two others from starting recovery',
   s = send(s, agent, {...approval, newKey: generateWallet().address});
   s = send(s, shop, approval);
   s = send(s, user, approval);
-  assert.equal(wallet(s, bank).recovery.newKey, replacement.address);
-  assert.deepEqual(wallet(s, bank).recovery.approvals, [shop.address, user.address]);
-  assert.equal(wallet(s, bank).recovery.readyAt, 4 + DAY);
+  assert.equal(fixtureValue(wallet(s, bank).recovery).newKey, replacement.address);
+  assert.deepEqual(fixtureValue(wallet(s, bank).recovery).approvals, [shop.address, user.address]);
+  assert.equal(fixtureValue(wallet(s, bank).recovery).readyAt, 4 + DAY);
   assert.throws(() => send(s, agent, approval), /threshold/);
 });

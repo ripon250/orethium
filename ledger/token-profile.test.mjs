@@ -47,9 +47,10 @@ test('profile, fee and first pool are signed together and replay without mutable
     {profile:{...profile,banner:''}}, {profile:{...profile,logo:''}}]) {
     assert.equal(verifyTx({...old,action:{...old.action,...edit}}),false);
   }
+  assert(old.action.profile && typeof old.action.profile==='object' && 'website' in old.action.profile);
   old.action.profile.website = 'https://example.net';
   assert.equal(token.profile.website,profile.website);
-  assert.throws(() => send(s,creator,{type:'createPool',...market,creatorFeeBps:0}),/fields/);
+  assert.throws(() => send(s,creator,{...market,creatorFeeBps:0}),/fields/);
   assert.throws(() => send(s,buyer,{type:'changeProfile',profile:{}}),/Unknown/);
   const defaults = send(fresh(),creator,issue).tokens.LUMA;
   assert.deepEqual(defaults.profile,{});
@@ -89,7 +90,9 @@ test('only bounded static WebP containers may be signed as profile images', () =
     b.writeUIntLE(512,24,3);
     b.writeUInt16LE(513,b.indexOf('VP8 ') + 14);
   });
-  assert.equal(tokenProfile({banner:wide}).banner,wide);
+  const wideProfile=tokenProfile({banner:wide});
+  assert('banner' in wideProfile);
+  assert.equal(wideProfile.banner,wide);
   for (const logo of [
     'https://example.org/logo.webp','data:image/svg+xml;base64,PHN2Zy8+',prefix+'YWJj',
     webp.slice(0,-1), webp+'\n', webp+'AA==', prefix+'A'.repeat(32772), wide,
@@ -97,7 +100,7 @@ test('only bounded static WebP containers may be signed as profile images', () =
     damaged((b)=>b[4]++), damaged((b)=>{ b[0]=0; }), damaged(b=>b.write('EXIF',30)),
     damaged((b)=>{ b[b.indexOf('VP8 ') + 11]=0; }),
   ]) assert.throws(() => tokenProfile({logo}),/WebP/);
-  const bytes = action => signingBytes(creator.address,1,action,creator.publicKey);
+  const bytes = (action) => signingBytes(creator.address,1,action,creator.publicKey);
   const max = {logo:prefix+'A'.repeat(32768), banner:prefix+'A'.repeat(98304)};
   assert(bytes({...issue,profile:max}).length > 131072);
   assert.throws(() => bytes({...issue,profile:{logo:max.logo+'A'}}));
@@ -134,7 +137,7 @@ test('buy and sell pay exact OTH cuts, honor net slippage and conserve both rese
   assert.equal(balance(sold,creator),balance(bought,creator)+sell.creatorFee);
   assert.equal(sold.pools.LUMA.oth,bought.pools.LUMA.oth-sell.poolOut);
   assert.equal(sold.tokens.LUMA.creatorFees,buy.creatorFee+sell.creatorFee);
-  const k = v => BigInt(v.pools.LUMA.oth) * BigInt(v.pools.LUMA.token);
+  const k = (v) => BigInt(v.pools.LUMA.oth) * BigInt(v.pools.LUMA.token);
   assert(k(sold) >= k(bought) && k(bought) >= k(s));
   assert(checkSupply(sold));
   for (const patch of [{owner:buyer.address},{creatorFeeBps:0}]) {

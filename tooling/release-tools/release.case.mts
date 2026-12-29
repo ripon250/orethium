@@ -45,7 +45,7 @@ test('source records are ordered, scoped and checked against local files', () =>
     'tools/devnet.mts','network/runtime.mts','rust/src/query.rs','rust/src/frames.rs','rust/src/recovery.rs',
     'rust/operator-interop.mjs','rust/src/checkpoint.rs','typescript/sdk/index.mts','tools/typescript.mjs',
     'tools/backend.mts','backend/ledger/signatures.mts','backend/network/native.mts','rust/src/reader.rs',
-    'backend/records.mts','tools/field-evidence.mts','docs/BUILD-19.md','docs/BUILD-20.md','docs/BUILD-21.md','rust/src/recent.rs','rust/src/views.rs',
+    'backend/records.mts','tools/field-evidence.mts','docs/BUILD-19.md','docs/BUILD-20.md','docs/BUILD-21.md','docs/BUILD-22.md','rust/src/recent.rs','rust/src/views.rs',
     'network/native.mjs','rust/src/execution.rs','rust/src/validator.rs','rust/src/miner.rs',
     'rust/src/rpc.rs','services/native-rpc.mjs','sdk/native.ts',
     'sdk/index.mjs','services/gateway.mjs','web/app.js','web/operations.js',

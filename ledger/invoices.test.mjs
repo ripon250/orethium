@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes, randomUUID} from 'node:crypto';
@@ -105,7 +106,7 @@ test('Two simulated payments race through raw submit, one settles and the other 
     await verify(rpc);
     const snapshot = await rpc.request('snapshot');
     assert.equal(verifySnapshot(snapshot, pin).verified, true);
-    assert.equal(snapshot.blocks.at(-1).votes.length, 4);
+    assert.equal(fixtureValue(snapshot.blocks.at(-1)).votes.length, 4);
     await app.close();
     app = await start(options);
     const restarted = new Orethium(app.url);

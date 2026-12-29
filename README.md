@@ -15,17 +15,17 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 21 · Test assets only**
+**Experimental Devnet · 0.11.0, build 22 · Test assets only**
 
-[Rust validator, RPC and mining guide](docs/BUILD-21.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.21)
+[Rust validator, RPC and mining guide](docs/BUILD-22.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.22)
 
-Build 21 starts four or seven native Rust validators. Each checks both Suite 04 signatures, journals its vote before signing and verifies certified history on restart. Try the private operator handoff, replay a snapshot, follow live heads and query receipts. The separate web preview uses Node.js with required Rust validation. Its TypeScript sources build to the same browser URLs.
+Build 22 runs a complete local committee from the Rust executable. Start four or seven separate validators, fund a test wallet, compare replayed archives and open a [read-only native explorer](rust/README.md#read-a-verified-local-explorer). Operators can rehearse a [governed seat replacement](docs/ADMISSION-22.md) with incoming acceptance and incumbent endorsements. The [TypeScript SDK](sdk/CLIENTS.md) reconciles multiple transfer receipts at one certified tip. Both signatures remain mandatory on the Suite 04 path.
 
-Build 21 adds a signed-transfer gateway, parallel wallet signing and smaller validator finalization messages. The [performance notes](docs/BUILD-21.md#reproduce-the-checks) report wallet-to-receipt time separately from validator time. Every payment still has its own nonce, ID and two signatures. The [TypeScript sources](docs/TYPESCRIPT.md) now include the test harnesses, build tools and release utilities. [Independent reviews](docs/REVIEW-21.md) can be collected offline. Their signatures cannot start a network or authorize a release.
+The interactive web preview, wallet pairing, pool and application services still run on Node.js with TypeScript sources. The [build guide](docs/BUILD-22.md) explains which ledger each launcher opens. Reviewers can check the [exact signed download catalog](docs/REVIEW-22.md#check-the-reviewed-downloads) alongside eight detached review statements. No local test or signature set activates a public network.
 
 **Testing boundary** · Use disposable accounts. Committee sizes remain four and seven. A partition without a safe quorum stops finality. A successful local run does not establish independent operation or qualify a public network. See the [field evidence procedure](release-tools/README.md) for the remaining work.
 
-[Operator rehearsal](docs/NATIVE-21.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-21.md)
+[Operator rehearsal](docs/NATIVE-22.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-22.md)
 
 Orethium is an independent blockchain prototype. A developer can create a network on a laptop, send OTH between two wallets, stop a validator and check the resulting history with a second process. The node, validators, wallet clients, mining software, explorer and integration libraries are all in this repository. No existing chain account or hosted RPC subscription is needed.
 
@@ -52,13 +52,13 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 21 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 22 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe
 ```
 
-To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-21.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
+To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-22.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
 
 ```sh
 npm run preview

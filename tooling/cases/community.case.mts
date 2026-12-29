@@ -1,3 +1,6 @@
+import type {CommunityRequest} from '../backend/services/community.mjs';
+// The wire tests exercise partial requests, including intentionally invalid fields.
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -6,7 +9,7 @@ import {tmpdir} from 'node:os';
 import {openCommunity} from '../services/community.mjs';
 
 const network = 'a'.repeat(64);
-const writer = db => fields => db.mutate({network,revision:db.list().revision,...fields});
+const writer = (db:ReturnType<typeof openCommunity>) => (fields:object) => db.mutate({network,revision:db.list().revision,...fields} as CommunityRequest);
 const tester = {op:'tester',alias:'Orbit 01',focus:'wallet'};
 const finding = {op:'finding',testerId:'T-001',title:'Display test',details:'Test memo <sample> on narrow screens',severity:'high'};
 function fixture(t: import('node:test').TestContext) {
@@ -21,17 +24,17 @@ function fixture(t: import('node:test').TestContext) {
 test('fresh board, durable restart, network isolation and stale writer rejection', () => {
   const dir = mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-community-'));
   const path = join(dir.path,'records.sqlite');
-  let db, other;
+  let db:Awaited<ReturnType<typeof openCommunity>>|undefined, other:Awaited<ReturnType<typeof openCommunity>>|undefined;
   try {
     db = openCommunity(path,network);
     other = openCommunity(path,network);
     assert.equal(db.list().revision,0);
     const first = writer(db)(tester);
-    assert.throws(() => other.mutate({network,revision:0,...tester}),/Refresh/);
+    assert.throws(() => fixtureValue(other).mutate({network,revision:0,...tester} as CommunityRequest),/Refresh/);
     db.close();
     db = openCommunity(path,'b'.repeat(64));
     assert.equal(db.list().testers.length,0);
-    assert.throws(() => writer(db)(tester),/network/);
+    assert.throws(() => writer(fixtureValue(db))(tester),/network/);
     db.close();
     db = openCommunity(path,network);
     assert.deepEqual(db.list(),first);
@@ -72,7 +75,7 @@ test('advisory grants and upgrades retain previous drafts and cannot execute', t
   for (const [op,fields] of Object.entries({grant:{amountOTH:100,milestone:'Publish results'},
     upgrade:{height:300,version:'0.5.0',rollback:'Restore prior test build'}})) {
     const submit = {op,testerId:'T-001',...base,...fields};
-    const key = op + 's';
+    const key = op === 'grant' ? 'grants' : 'upgrades';
     assert.throws(() => put({...submit,...(op==='grant'?{amountOTH:1001}:{height:-1})}));
     const {id} = put(submit)[key][0];
     const vote = {op:'review',id,reviewerId:'T-002',status:'review',note:'Review started'};
@@ -81,7 +84,9 @@ test('advisory grants and upgrades retain previous drafts and cannot execute', t
     assert.throws(() => put(edit),/editable/);
     put({...vote,status:'changes'});
     const next = put(edit)[key][0];
-    assert.equal(next.history.at(-1).prior.title,base.title);
+    const last=fixtureValue(next.history.at(-1));
+    assert('prior' in last && last.prior && typeof last.prior==='object' && 'title' in last.prior);
+    assert.equal(last.prior.title,base.title);
     assert.equal(next.status,'draft');
     put(vote);
     assert.equal(put({...vote,status:'recommended'})[key][0].status,'recommended');

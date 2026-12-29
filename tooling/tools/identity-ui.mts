@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // Browser session checks run exclusively on fresh loopback validators.
 // Only aggregate results are saved. Addresses, prompts, proofs and handles
 // belong to this disposable browser profile and never enter the report.
@@ -16,7 +17,7 @@ const random=()=>randomBytes(32).toString('hex');
 const dir=mkdtempDisposableSync(join(tmpdir(),'oth-identity-ui-'));
 const widths=[1440,390,320,768,1024];
 const errors: string[]=[],requests: string[]=[];
-let app,browser,page: import('playwright-core').Page,node,address: string,network: string,layouts=0;
+let app:Awaited<ReturnType<typeof start>>|undefined,browser,page: import('playwright-core').Page,node:Orethium,address: string,network: string,layouts=0;
 const el=(q: string)=>page.locator(q).first();
 const action=(name: string)=>el('[data-identity="'+name+'"]');
 const wallet=()=>el('#header .right a[href="/wallet"]').click();
@@ -39,14 +40,14 @@ async function checkLayout(screen?:string) {
       await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
       await el('#toast.show').waitFor({state:'hidden'});
       if(width===390) await page.setViewportSize({width,height:await page.evaluate(
-        ()=>Math.max(844,Math.round(document.querySelector('#main .split').getBoundingClientRect().bottom+100)))});
+        ()=>Math.max(844,Math.round(document.querySelector('#main .split')!.getBoundingClientRect().bottom+100)))});
       await page.screenshot({path:join(process.env.OTH_QA_OUT,screen+(width===390?'Mobile':'')+'.png')});
     }
   }
   await page.setViewportSize({width:1440,height:940});
 }
-async function auth(method: string,trigger) {
-  const response=page.waitForResponse(r=>r.url()===app.url+'/api/auth/'+method,{timeout:60000});
+async function auth(method: string,trigger:()=>Promise<void>) {
+  const response=page.waitForResponse(r=>r.url()===fixtureValue(app).url+'/api/auth/'+method,{timeout:60000});
   await trigger();
   const r=await response;
   assert.equal(r.status(),200,'Unexpected '+method+' response');
@@ -57,26 +58,26 @@ async function challenge() {
   const c=result.challenge;
   assert.deepEqual(Object.keys(body).sort(),['address','publicKey']);
   assert.equal(c.format,'OTH-LOGIN-1');
-  assert(c.address===address&&c.origin===app.url&&c.network===network);
+  assert(c.address===address&&c.origin===fixtureValue(app).url&&c.network===network);
   assert.equal(c.message,loginStatement);
   assert.equal(c.file,null);
   assert.equal(result.expiresAt-c.createdAt,120000);
   assert.match(c.nonce,/^[0-9a-f]{64}$/);
   await action('confirm').waitFor();
-  assert((await el('#identity-check').textContent()).includes(loginStatement));
+  assert(fixtureValue((await el('#identity-check').textContent())).includes(loginStatement));
   assert.equal(await el('#identity-check .pair [title]').getAttribute('title'),c.nonce);
   return c;
 }
-async function approve(c) {
+async function approve(c:{nonce:string}) {
   const {result,body}=await auth('verify',()=>action('confirm').click());
   const {proof}=body;
   assert.deepEqual(Object.keys(body),['proof']);
-  assert(proof.nonce===c.nonce&&proof.origin===app.url&&proof.network===network);
+  assert(proof.nonce===c.nonce&&proof.origin===fixtureValue(app).url&&proof.network===network);
   assert.equal(Buffer.from(proof.signature,'base64').length,38974);
   assert.equal(Buffer.from(proof.signature,'base64')[0],4);
-  const signer=await verifyLogin(proof,{network,origin:app.url});
+  const signer=await verifyLogin(proof,{network,origin:fixtureValue(app).url});
   assert(signer.verified&&signer.address===address);
-  assert(result.address===address&&result.origin===app.url&&result.network===network);
+  assert(result.address===address&&result.origin===fixtureValue(app).url&&result.network===network);
   assert.equal(result.scope,'identity:read');
   assert(typeof result.session==='string'&&result.session.length===64);
   const ttl=result.expiresAt-Date.now();
@@ -94,7 +95,7 @@ async function approve(c) {
   },result.session),false);
   return result.session;
 }
-async function signedOut(token,trigger) {
+async function signedOut(token:string,trigger:()=>Promise<void>) {
   const {result,body}=await auth('logout',trigger);
   assert(result.signedOut&&body.session===token);
   await assert.rejects(node.session(token),/Invalid|expired|already used/i);
@@ -111,7 +112,7 @@ try {
   page.on('pageerror',err=>errors.push(err.message));
   page.on('response',r=>{if(r.status()>=400)errors.push('Unexpected HTTP '+r.status())});
   page.on('request',req=>{
-    if(/^https?:/.test(req.url())&&!req.url().startsWith(app.url+'/'))errors.push('External request');
+    if(/^https?:/.test(req.url())&&!req.url().startsWith(fixtureValue(app).url+'/'))errors.push('External request');
     if(req.method()!=='POST')return;
     requests.push(new URL(req.url()).pathname);
     if(/"password"|"secretKey"|"privateKey"/.test(req.postData()||''))errors.push('Unexpected private field');
@@ -128,7 +129,7 @@ try {
   await form.locator('[name=repeat]').fill(pass);
   await form.locator('button:not([type=button])').first().click();
   await el('[data-do=send]').waitFor({timeout:60000});
-  address=await el('.balancecard [title]').getAttribute('title');
+  address=fixtureAddress(await el('.balancecard [title]').getAttribute('title'));
   assert(validAddress(address));
   await security();
   await checkLayout();

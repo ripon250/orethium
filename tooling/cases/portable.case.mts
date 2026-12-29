@@ -6,7 +6,7 @@ import {Orethium} from '../sdk/index.mjs';
 import {ballotStatus} from '../web/portable.js';
 const alice=generateFastWallet(), bob=generateFastWallet();
 const s=createDevGenesis(alice.address), network=s.network;
-const signed=(a:object,nonce=1)=>signTx(alice,nonce,{...a,network});
+const signed=(a:import('../backend/records.mjs').Action,nonce=1)=>signTx(alice,nonce,{...a,network});
 test('SDK actions keep the reviewed installation through signing, including asynchronous note sealing',async t=>{
   const alternate=network==='f'.repeat(64)?'e'.repeat(64):'f'.repeat(64);
   const context={network,from:alice.address,to:bob.address};
@@ -62,6 +62,7 @@ test('portable note authenticates network, participants and encrypted data, and 
   assert.equal(applyBlock(s,[tx],1,1).accounts[alice.address].lastNoteHeight,1);
   await assert.rejects(openMemo(key,{...tx,action:{...tx.action,network:'a'.repeat(64)}}));
   await assert.rejects(openMemo(key,{...tx,from:generateFastWallet().address}));
+  assert(typeof tx.action.ciphertext==='string');
   await assert.rejects(openMemo(key,{...tx,action:{...tx.action,ciphertext:tx.action.ciphertext.slice(1)}}));
   await assert.rejects(openMemo((await sealMemo(text,packet)).key,tx));
   await assert.rejects(sealMemo('x'.repeat(2049),packet));

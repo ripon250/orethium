@@ -52,7 +52,9 @@ test('fee destinations, exact split total and custom or tiered choices are check
   const shares=Array.from({length:8},()=>recipient(generateWallet(),1250));
   const tx=signed(s,creator,{...issue,tiered:true,feePolicy:split(...shares)});
   const after=apply(s,tx);
-  tx.action.feePolicy.shares[0].address=buyer.address;
+  const splitPolicy=tx.action.feePolicy;
+  assert(splitPolicy && typeof splitPolicy==='object' && 'shares' in splitPolicy && Array.isArray(splitPolicy.shares));
+  splitPolicy.shares[0].address=buyer.address;
   assert.equal(verifyTx(tx),false);
   assert.deepEqual(after.tokens.LOTUS.feePolicy.shares,shares);
   assert.equal(after.issued,PREMINE);
@@ -96,8 +98,8 @@ test('all split fees route deterministically including single micro-OTH ties and
   const uneven = send(open(split(recipient(alice,3000),recipient(bob,7000))),buyer,swap(100));
   assert.equal(balance(uneven,bob),1);
   for (const corrupt of [
-    t=>t.feePaid[alice.address]++, t=>t.feeVault++, t=>t.lastPayout.total++,
-    t=>{ t.feePolicy.shares[0].address=buyer.address; }, t=>t.lastFee.feeMilliPct++,
+    (t)=>t.feePaid[alice.address]++, (t)=>t.feeVault++, (t)=>t.lastPayout.total++,
+    (t)=>{ t.feePolicy.shares[0].address=buyer.address; }, (t)=>t.lastFee.feeMilliPct++,
   ]) {
     const copy=structuredClone(batch);
     corrupt(copy.tokens.LOTUS);
@@ -196,7 +198,7 @@ test('a signed tier cap protects both directions, including rate changes within 
 
 test('four validators replay tiered split receipts and reject a missing price guard before commitment',async t=>{
   const tmp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-routes-'));
-  const opts={dir:tmp.path,genesis:keys=>createDevGenesis(bank.address,keys)};
+  const opts={dir:tmp.path,genesis:(keys)=>createDevGenesis(bank.address,keys)};
   let net;
   t.after(async()=>{await net?.close();tmp.remove();});
   net=await openMesh(opts);

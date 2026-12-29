@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import { start } from '../server.mjs';
 import { Orethium, amount, signTx, generateWallet, generateFastWallet } from '../sdk/index.mjs';
 import { startReader } from '../services/reader.mjs';
@@ -36,7 +37,7 @@ test('SDK closes an invalid event stream before delivering the notification',asy
       JSON.stringify({...event,height:-1}),JSON.stringify({...event,transactions:['not-an-id']}),
       JSON.stringify({...event,transactions:[...event.transactions,...event.transactions]})];
     for(const data of invalid){
-      const seen=[];
+      const seen:{type:string}[]=[];
       const socket=client.events(value=>seen.push(value));
       try{
         await once(socket,'message',{signal:AbortSignal.timeout(5000)});
@@ -82,11 +83,11 @@ test('CLI replay checks the advertised height and network against the supplied g
   using dir=mkdtempDisposableSync(join(tmpdir(),'oth-replay-'));
   const app=await start({dir:dir.path,port:0,hybridValidators:4,password:randomBytes(32).toString('hex')});
   const client=new Orethium(app.url);
-  const data={};
+  const data:Record<string,{hash:string,height:number,network:string}>={};
   try {
     for(const path of ['committee','block/0','status']) data['/api/'+path]=await client.request(path);
   } finally {await app.close()}
-  const server=createServer((req,res)=>res.end(JSON.stringify(data[req.url])));
+  const server=createServer((req,res)=>res.end(JSON.stringify(data[fixtureValue(req.url)])));
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   try {
@@ -117,15 +118,15 @@ test('RPC batch, session policy, encrypted peers, WebSocket finality and install
     ]);
     assert(Array.isArray(batch));
     assert.equal(batch.length, 2);
-    assert.equal(batch[0].result.reserve, 50_000_000e6);
-    assert.equal(batch[1].error.code, -32601);
+    assert.equal(fixtureValue(batch[0].result).reserve, 50_000_000e6);
+    assert.equal(fixtureValue(batch[1].error).code, -32601);
     const noToken = await fetch(app.url + '/api/rpc', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'oth_status' }),
     });
     assert.equal(noToken.status, 403);
-    const events = [];
+    const events:Parameters<Parameters<Orethium["events"]>[0]>[0][] = [];
     socket = rpc.events((m) => events.push(m));
     await once(socket, 'message', { signal: AbortSignal.timeout(4000) });
     const a = generateWallet(),
@@ -141,12 +142,12 @@ test('RPC batch, session policy, encrypted peers, WebSocket finality and install
     const block = await rpc.rpc('oth_submit', { txs });
     await blockEvent;
     const tx = await rpc.rpc('oth_transaction', { id: txs[0].id });
-    assert.equal(tx.hash, block.hash);
-    assert.equal((await rpc.rpc('oth_block', { height: 2 })).votes.length, 4);
+    assert.equal(fixtureValue(tx).hash, block.hash);
+    assert.equal(fixtureValue((await rpc.rpc('oth_block', { height: 2 }))).votes.length, 4);
     assert.equal((await rpc.rpc('oth_account', { address: b.address })).balance, 1);
     assert.equal(events[0].type, 'ready');
     assert.ok(
-      events.some((e) => e.type === 'block' && e.tip === block.hash && e.transactions[0] === txs[0].id),
+      events.some((e) => e.type === 'block' && e.tip === block.hash && e.transactions?.[0] === txs[0].id),
     );
     assert.ok(!JSON.stringify(events).includes('token'));
     await assert.rejects(rpc.rpc('oth_submit', { txs }));
@@ -169,7 +170,7 @@ test('Gateway persists, reference is idempotent, matches only exact payments and
     assert.equal((await rpc.request('gateway', meta)).id, inv.id);
     await assert.rejects(rpc.request('gateway', { ...meta, units: 1 }));
     const action = { type: 'transfer', to: seller.address, memo: inv.memo, amount: meta.units };
-    const status = async (node) => (await node.request('gateway?id=' + inv.id))[0].status;
+    const status = async (node:Orethium) => (await node.request<{status:string}[]>('gateway?id=' + inv.id))[0].status;
     await rpc.send(buyer, { ...action, amount: 1 }, { ...action, memo: 'incorrect' });
     assert.equal(await status(rpc), 'open');
     await rpc.send(buyer, action);
@@ -192,9 +193,9 @@ test('Pinned snapshot replay rejects changed history and state, contract identit
       user = generateWallet();
     const examples = (await rpc.state()).examples;
     await rpc.faucet(user.address);
-    await rpc.send(user, { type: 'deploy', name: 'Program', code: examples[0].code });
+    await rpc.send(user, { type: 'deploy', name: 'Program', code: fixtureValue(examples)[0].code });
     const id = Object.keys((await rpc.state()).contracts)[0];
-    const test = await rpc.rpc('oth_verifyContract', { id, code: examples[0].code, input: 14 });
+    const test = await rpc.rpc('oth_verifyContract', { id, code: fixtureValue(examples)[0].code, input: 14 });
     assert.equal(test.before, 0);
     assert.equal(test.after, 14);
     assert.equal(test.matches, true);
@@ -207,20 +208,20 @@ test('Pinned snapshot replay rejects changed history and state, contract identit
     }
     await assert.rejects(rpc.rpc('oth_verifyContract',{id:[id]}),/Unknown program/);
     const schema=(await rpc.request('openapi.json')).paths['/api/contracts/verify'].post;
-    assert.deepEqual(schema.requestBody.content['application/json'].schema.properties.input,
+    assert.deepEqual(fixtureValue(fixtureValue(fixtureValue(schema).requestBody).content['application/json'].schema.properties).input,
       {type:'integer',minimum:-2147483648,maximum:2147483647});
     assert.equal((await rpc.state()).contracts[id].value, 0);
     assert.equal(
-      (await rpc.request('contracts/verify', { id, code: examples[1].code, input: 15 })).matches,
+      (await rpc.request('contracts/verify', { id, code: fixtureValue(examples)[1].code, input: 15 })).matches,
       false,
     );
     const pin = (await rpc.block(0)).hash,
       snap = await rpc.request('snapshot');
     assert.equal(verifySnapshot(snap, pin).transactions, 2);
     assert.throws(() => verifySnapshot(snap, 'a'.repeat(64)));
-    snap.state.accounts[user.address].balance++;
+    fixtureValue(snap.state.accounts[user.address]).balance++;
     assert.throws(() => verifySnapshot(snap, pin));
-    snap.state.accounts[user.address].balance--;
+    fixtureValue(snap.state.accounts[user.address]).balance--;
     snap.blocks[1].txs[0].nonce = 3;
     assert.throws(() => verifySnapshot(snap, pin));
   } finally {
@@ -237,8 +238,8 @@ test('standalone miner downloads check installed bytes even without a sibling ca
   async function request(head=false) {
     const result:{status?:number,headers?:Record<string,number|string>,body?:Buffer}={};
     await serve('/api/miner-download',{
-      writeHead(status,headers){Object.assign(result,{status,headers})},
-      end(body){result.body=body}
+      writeHead(status:number,headers:Record<string,string|number>){Object.assign(result,{status,headers})},
+      end(body:Buffer){result.body=body}
     }, (status: number|undefined)=>{result.status=status},head);
     return result;
   }
@@ -249,7 +250,7 @@ test('standalone miner downloads check installed bytes even without a sibling ca
   assert.equal(get.status,200);
   assert.equal(head.status,200);
   assert.equal(head.body,undefined);
-  assert.equal(head.headers['Content-Length'],bytes.length);
+  assert.equal(fixtureValue(head.headers)['Content-Length'],bytes.length);
   assert.deepEqual(get.body,bytes);
   bytes[0]^=1;
   writeFileSync(file,bytes);

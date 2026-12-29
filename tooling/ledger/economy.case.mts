@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import type {Action, LedgerState} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -14,7 +15,7 @@ const keys = validators.map(w => w.publicKey);
 const fresh = () => createDevGenesis(treasury.address, keys);
 const get = (s: LedgerState,w: FixtureWallet) => s.accounts[w.address];
 const tx = (s: LedgerState,w: FixtureWallet,a: Action) => signTx(w, (get(s,w)?.nonce ?? 0) + 1, {...a,network:s.network});
-const apply = (s: LedgerState,batch,ms = s.timestamp + 1) => applyBlock(s,batch,s.height + 1,ms);
+const apply = (s: LedgerState,batch:import('../backend/records.mjs').Transaction[],ms = s.timestamp + 1) => applyBlock(s,batch,s.height + 1,ms);
 const send = (s: LedgerState,w: FixtureWallet,a: Action,ms?:number) => apply(s,[tx(s,w,a)],ms);
 const payment = (w: FixtureWallet,amount: number) => ({type:'transfer',to:w.address,amount});
 const fund = (s: LedgerState,w: FixtureWallet,amount=100*UNIT) => send(s,treasury,payment(w,amount));
@@ -87,7 +88,7 @@ test('withdraw and re-enter cannot earn the interrupted epoch, and exhausted res
   s = send(s,alice,{type:'stake',amount:UNIT});
   s = until(s,20);
   assert.equal(get(s,alice).rewards ?? 0,0);
-  assert.equal(get(s,alice).delegations[1].active,UNIT);
+  assert.equal(fixtureValue(get(s,alice).delegations)[1].active,UNIT);
   // A reconciled fixture with only four atomic units left in the reserve.
   const last = fresh();
   last.economy.reserve = 4;
@@ -95,8 +96,8 @@ test('withdraw and re-enter cannot earn the interrupted epoch, and exhausted res
   last.economy.validators[0].rewards = REWARD_RESERVE-4;
   assert.ok(checkSupply(last));
   const terminal = until(last,20);
-  assert.equal(terminal.economy.reserve,0);
-  assert.equal(terminal.economy.distributed,REWARD_RESERVE);
+  assert.equal(fixtureValue(terminal.economy).reserve,0);
+  assert.equal(fixtureValue(terminal.economy).distributed,REWARD_RESERVE);
   assert.ok(checkSupply(terminal));
 });
 
@@ -194,7 +195,7 @@ test('a controller handoff retires pending vault authorizations by the departing
   s=apply(s,[open]);
   const request={type:'proposePayment',vault:open.id,to:outsider.address,amount:UNIT};
   const submit=(w: FixtureWallet)=>{const p=tx(s,w,request);s=apply(s,[p]);return p.id};
-  const approve=(w: FixtureWallet,id)=>{s=send(s,w,{type:'approvePayment',id})};
+  const approve=(w: FixtureWallet,id:string)=>{s=send(s,w,{type:'approvePayment',id})};
   const executed=submit(alice);
   approve(bob,executed);
   approve(carol,executed);
@@ -259,5 +260,5 @@ test('parallel transfer workers match serial across reward accrual and activatio
     assert.deepEqual(result.state,s);
     assert.ok(checkSupply(s));
   }
-  assert.ok(get(s,senders[0]).rewards > 0);
+  assert.ok(fixtureValue(get(s,senders[0]).rewards) > 0);
 });

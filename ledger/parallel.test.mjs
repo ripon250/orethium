@@ -35,7 +35,8 @@ test('parallel worker partitions preserve nonce dependencies, account creation o
   // The final transfer joins two initially disjoint components.
   const txs = [pay(a,1,b), pay(c,1,d), pay(e,1,shop), pay(f,1,bank), pay(b,1,c), pay(a,2,d), pay(shop,1,e)];
   const result = await executor.run(prior, txs, 3, DAY + 2);
-  assert.deepEqual([result.mode, result.lanes, result.components], ['parallel', 3, 3]);
+  assert('components' in result);
+    assert.deepEqual([result.mode, result.lanes, result.components], ['parallel', 3, 3]);
   const serial = applyBlock(prior, txs, 3, DAY + 2);
   assert.equal(JSON.stringify(result.state), JSON.stringify(serial));
   assert.equal(Object.values(result.state.grants)[0].period, 1);

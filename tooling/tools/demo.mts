@@ -18,7 +18,9 @@ let media;
 try{
   const page=await browser.newPage();
   media=await page.evaluate(async defs=>{
-    const canvas=document.createElement('canvas'),c=canvas.getContext('2d'),turn=Math.PI*2;
+    const canvas=document.createElement('canvas'),context=canvas.getContext('2d'),turn=Math.PI*2;
+    if (!context) throw Error('Canvas 2D unavailable');
+    const c=context;
     canvas.width=canvas.height=144;
     const logos=defs.map(([, ,h],i)=>{
       const g=c.createLinearGradient(20,0,126,142);
@@ -55,13 +57,13 @@ try{
     }
     frame(0);
     const image=canvas.toDataURL('image/png').split(',')[1];
-    const stream=canvas.captureStream(20),chunks=[];
+    const stream=canvas.captureStream(20),chunks:Blob[]=[];
     const recorder=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:900000});
     const stopped=new Promise((ok,bad)=>{recorder.onstop=ok;recorder.onerror=bad});
     recorder.ondataavailable=e=>chunks.push(e.data);recorder.start();
     for(let i=0;i<72;i++){frame(turn*i/72);await new Promise(ok=>setTimeout(ok,50))}
     recorder.stop();await stopped;stream.getTracks().forEach(track=>track.stop());
-    const video=await new Promise((ok,fail)=>{
+    const video=await new Promise<string>((ok,fail)=>{
       const reader=new FileReader();
       reader.onerror=()=>fail(reader.error);
       reader.onabort=()=>fail(Error('Recording read cancelled'));
@@ -77,7 +79,7 @@ try{
 const now=await node.status();
 assert(now.height===0&&status.network===now.network,'Ledger changed');
 const [issuer,buyer,guest]=Array.from({length:3},()=>generateFastWallet());
-const file=(key: string,type: string)=>new Blob([Buffer.from(media[key],'base64')],{type});
+const file=(key:'image'|'video',type: string)=>new Blob([Buffer.from(media[key],'base64')],{type});
 const posts=await Promise.all([
   buildPublication({kind:'text',title:'Welcome to the local ledger',caption:'These markets are signed examples from three disposable test wallets. All assets and swaps are for demonstration only.'}),
   buildPublication({kind:'image',title:'Orbit • Still frame',caption:'An original illustration recorded as PNG on the local test chain.',file:file('image','image/png')}),

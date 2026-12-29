@@ -20,7 +20,7 @@ const job=(nonce=1)=>({format:'OTH-BLIND-1',...head,programId:'3'.repeat(64),key
 const output={format:'OTH-ENCRYPTED-1',network,keySetId:job().keySetId,commitment:job().outputCommitment,ciphertext:'BQY='};
 const temp=()=>mkdtempDisposableSync(join(tmpdir(),'oth-blind-test-'));
 const runtime=new URL('../runtime/confidential.mjs',import.meta.url).href;
-async function waitFor(read,accept) {
+async function waitFor<T extends {status:string}>(read:()=>T|Promise<T>,accept:(data:string)=>boolean) {
   for(let i=0;i<300;i++){
     const entry=await read();
     if(accept(entry.status)) return entry;
@@ -105,6 +105,7 @@ test('loopback RPC exposes asynchronous status without claiming encryption or ac
     assert.equal(caps.ledgerWrites,false);
     for (const fields of [{privateKey:'PRIVATE SENTINEL'},{rawWitness:'PRIVATE SENTINEL'},{balance:123},{ciphertext:'Bad'}]) {
       const result=await client.request('rpc',{jsonrpc:'2.0',method:methods.submit,id:1,params:{...req,...fields}});
+      assert(result?.error);
       assert.equal(result.error.code,-32602);
       assert.doesNotMatch(JSON.stringify(result),/SENTINEL|ciphertext|privateKey|rawWitness/);
     }

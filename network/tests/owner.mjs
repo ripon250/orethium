@@ -7,5 +7,5 @@ if (process.send) {
     ledgerModule:new URL('./transition.mjs',import.meta.url)
   });
   await network.propose([{value:2}]);
-  process.send(network.status().map((v)=>v.pid));
+  process.send(network.status().map(v=>v.pid));
 }

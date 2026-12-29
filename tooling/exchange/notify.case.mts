@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -19,7 +20,7 @@ const flip=(signature: string,offset: number)=>{
 
 test('merchant delivery pins both hybrid identities, verifies certified credits and deduplicates after lost receipts',async()=>{
   const dir=mkdtempDisposableSync(join(tmpdir(),'oth-merchant-'));
-  let app,replica,index,inbox,listener;
+  let app,replica,index,inbox:Awaited<ReturnType<typeof openMerchantInbox>>|undefined,listener;
   try {
     app=await start({dir:join(dir.path,'node'),port:0,password:randomBytes(32).toString('hex'),hybridValidators:4});
     const writer=new Orethium(app.url);
@@ -40,9 +41,9 @@ test('merchant delivery pins both hybrid identities, verifies certified credits 
     let last:{signature:string,event:import('../sdk/index.mjs').Credit} | undefined;
     // Save the first event and return invalid acknowledgements. A subsequent
     // authenticated retry must see the original record, without a second credit.
-    listener=await listenMerchant({async receive(packet) {
+    listener=await listenMerchant({async receive(packet:{signature:string,event:import('../sdk/index.mjs').Credit}) {
       last=structuredClone(packet);
-      const result=await inbox.receive(packet);
+      const result=await fixtureValue(inbox).receive(packet);
       if(attempt++===0)result.signature=flip(result.signature,1);
       else if(attempt===2)result.signature=flip(result.signature,4000);
       return result;
@@ -91,18 +92,18 @@ test('merchant delivery pins both hybrid identities, verifies certified credits 
     // persisted event fields or the original signed proof have changed.
     const storage=new DatabaseSync(receiving.file);
     try {
-      const {event,proof}=storage.prepare('SELECT event,proof FROM inbox WHERE seq=1').get();
+      const {event,proof}=fixtureValue(storage.prepare('SELECT event,proof FROM inbox WHERE seq=1').get());
       const replace=storage.prepare('UPDATE inbox SET event=?, proof=? WHERE seq=1');
       assert(typeof event==='string' && typeof proof==='string');
       const altered=JSON.parse(event);
       altered.amount++;
       replace.run(JSON.stringify(altered),proof);
-      assert.throws(()=>inbox.history(),/inconsistent merchant/i);
+      assert.throws(()=>fixtureValue(inbox).history(),/inconsistent merchant/i);
       for (const offset of [1,4000]) {
         const packet=JSON.parse(proof);
         packet.signature=flip(packet.signature,offset);
         replace.run(event,JSON.stringify(packet));
-        assert.throws(()=>inbox.history(),/inconsistent merchant/i);
+        assert.throws(()=>fixtureValue(inbox).history(),/inconsistent merchant/i);
         await assert.rejects(inbox.receive(delivery),/inconsistent merchant/i);
       }
       replace.run(event,proof);

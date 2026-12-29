@@ -1,10 +1,11 @@
+type FixtureContract={code:string,calls:number,value:number,lastCaller:string|null}
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import { execFileSync } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { call, deploy, examples, inspect } from './index.mjs'
 
-function expression(...ops) {
+function expression(...ops:number[]) {
   const header = '0061736d0100000001070160027f7f017f03020100070801047374657000000a'
   return Buffer.concat([
     Buffer.from(header, 'hex'),
@@ -14,7 +15,7 @@ function expression(...ops) {
 const expectedResults = [[5, 17, 7, -13], [5, 12, 12, 12], [5, 17, 7, 0]]
 for (const [index, { name, code }] of examples.entries()) {
   test(name + ' replays after JSON restore', () => {
-    const contracts = {}
+    const contracts:Record<string,FixtureContract> = {}
     const id = deploy(contracts, 'owner', code, name)
     assert.match(id, /^CTR_[A-F0-9]{64}$/)
     assert.equal(id, deploy(Object.create(null), 'owner', code, name))
@@ -33,7 +34,7 @@ for (const [index, { name, code }] of examples.entries()) {
 }
 
 test('bounded signed arithmetic uses WebAssembly i32 wrapping', () => {
-  const state = {}
+  const state:Record<string,FixtureContract> = {}
   const id = deploy(state, 'alice', examples[0].code, 'Total')
   assert.equal(call(state, 'bob', id, 2147483647), 2147483647)
   assert.equal(call(state, 'bob', id, 1), -2147483648)
@@ -48,14 +49,14 @@ test('canonical signed LEB constants include the full i32 range', () => {
     [[0xff, 0xff, 0xff, 0xff, 0x07], 2147483647],
     [[0x80, 0x80, 0x80, 0x80, 0x78], -2147483648],
   ]) as const) {
-    const state = {}
+    const state:Record<string,FixtureContract> = {}
     const id = deploy(state, 'owner', expression(0x41, ...ops), 'Const')
     assert.equal(call(state, 'caller', id, 0), value)
   }
 })
 
 test('invalid submissions and duplicate deployments leave state unchanged', () => {
-  const state = {}
+  const state:Record<string,FixtureContract> = {}
   const { name, code } = examples[0]
   const id = deploy(state, 'alice', code, name)
   const snapshot = structuredClone(state)

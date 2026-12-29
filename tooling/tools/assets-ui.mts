@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // End-to-end check with two freshly encrypted browser wallets and a dedicated
 // four-validator test installation. No connection to the running preview.
 import assert from 'node:assert/strict';
@@ -17,7 +18,7 @@ const temp = mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'ot
 const settings = {port:0,dir:temp.path,hybridValidators:4,password:randomBytes(32).toString('hex')};
 const password = randomBytes(24).toString('hex');
 const checks = [], errors: string[] = [];
-let app,browser,p: import('playwright-core').Page;
+let app:Awaited<ReturnType<typeof start>>|undefined,browser,p: import('playwright-core').Page|undefined;
 try {
   app = await start(settings);
   const rpc = new Orethium(app.url);
@@ -30,14 +31,14 @@ try {
   p.setDefaultTimeout(15_000);
   p.on('pageerror',err=>errors.push(err.message));
   p.on('request',r=>{
-    if (/^https?:/.test(r.url()) && !r.url().startsWith(app.url+'/')) errors.push('External request');
+    if (/^https?:/.test(r.url()) && !r.url().startsWith(fixtureValue(app).url+'/')) errors.push('External request');
   });
-  const el = (selector: string) => p.locator(selector).first();
+  const el = (selector: string) => fixtureValue(p).locator(selector).first();
   const click = (selector: string) => el(selector).click();
   const act = (key: string) => click('[data-do="'+key+'"]');
   const choose = (type: string) => click('[data-asset-mode="'+type+'"]');
   const visit = async (path: string) => {
-    await p.evaluate((path: string)=>{
+    await fixtureValue(p).evaluate((path: string)=>{
       history.pushState({},'',path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     },path);
@@ -52,7 +53,7 @@ try {
     }
     await form.locator('button:not([type=button])').first().click();
   };
-  const submit = (type: string,d) => fill('[data-asset-form="'+type+'"]',d);
+  const submit = (type: string,d:Record<string,string>) => fill('[data-asset-form="'+type+'"]',d);
   const confirm = async () => {
     await act('confirm');
     await el('dialog .done').waitFor();
@@ -62,9 +63,9 @@ try {
     await visit('/wallet');
     await act('create');
     await fill('form[data-op=create]',{algorithm:'4',password,repeat:password});
-    await p.locator('dialog[open]').waitFor({state:'hidden'});
+    await fixtureValue(p).locator('dialog[open]').waitFor({state:'hidden'});
     await el('[data-do=send]').waitFor();
-    return el('.balancecard [title]').getAttribute('title');
+    return fixtureAddress(await el('.balancecard [title]').getAttribute('title'));
   };
   const switchWallet = async (address: string) => {
     await visit('/wallet');
@@ -75,10 +76,10 @@ try {
   };
   const capture = async (name: string) => {
     if (!process.env.OTH_QA_OUT) return;
-    await p.locator('#toast.show').waitFor({state:'detached'});
-    await p.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'}); return document.fonts.ready;});
-    await p.waitForTimeout(360);
-    await p.screenshot({path:join(process.env.OTH_QA_OUT,'AssetControls-'+name+'.png'),fullPage:true});
+    await fixtureValue(p).locator('#toast.show').waitFor({state:'detached'});
+    await fixtureValue(p).evaluate(()=>{window.scrollTo({top:0,behavior:'instant'}); return document.fonts.ready;});
+    await fixtureValue(p).waitForTimeout(360);
+    await fixtureValue(p).screenshot({path:join(process.env.OTH_QA_OUT,'AssetControls-'+name+'.png'),fullPage:true});
   };
   const state = () => rpc.request('state');
   const token = async () => (await state()).tokens.LUME;
@@ -93,10 +94,13 @@ try {
   await confirm();
   await click('.tabs a[href="/tokens/controls"]');
   await submit('approveToken',{spender:owner,amount:'75'});
-  assert.match(await el('#toast').textContent(),/different wallet/i);
+  assert.match(fixtureValue(await el('#toast').textContent()),/different wallet/i);
   await submit('approveToken',{spender,amount:'75'});
   await confirm();
-  const grant = async () => (await token()).allowances[owner][spender];
+  const grant = async () => {
+    const allowances=fixtureValue(fixtureValue(await token()).allowances);
+    return fixtureValue(fixtureValue(allowances[owner])[spender]);
+  };
   assert.equal((await grant()).remaining,75*UNIT);
   await click('[data-asset-op=edit]');
   await submit('approveToken',{amount:'80'});
@@ -106,12 +110,12 @@ try {
   await switchWallet(spender);
   await click('[data-asset-op=spend]');
   await submit('transferFromToken',{to:recipient,amount:'81'});
-  assert.match(await el('#toast').textContent(),/allowance/i);
+  assert.match(fixtureValue(await el('#toast').textContent()),/allowance/i);
   await submit('transferFromToken',{amount:'21.5'});
   await confirm();
   assert.equal((await grant()).remaining,58_500_000);
-  assert.equal((await token()).balances[recipient],21_500_000);
-  assert.equal((await token()).balances[owner],978_500_000);
+  assert.equal(fixtureValue((await token())).balances[recipient],21_500_000);
+  assert.equal(fixtureValue((await token())).balances[owner],978_500_000);
   assert.equal((await grant()).revision,3);
   checks.push('Separate approved wallet, cap refusal and delegated transfer to third address');
   await switchWallet(owner);
@@ -129,17 +133,17 @@ try {
   const unlockAt = new Date(at-60_000*new Date(at).getTimezoneOffset()).toISOString().slice(0,19);
   await submit('lockToken',{amount:'500',unlockAt});
   await confirm();
-  assert.equal((await token()).balances[owner],478_500_000);
+  assert.equal(fixtureValue((await token())).balances[owner],478_500_000);
   assert.equal(await el('[data-release]').isDisabled(),true);
   await choose('burnToken');
   await submit('burnToken',{amount:'500',confirmSymbol:'LUME'});
-  assert.match(await el('#toast').textContent(),/available/i);
+  assert.match(fixtureValue(await el('#toast').textContent()),/available/i);
   await submit('burnToken',{amount:'25.125',confirmSymbol:'LUM'});
-  assert.match(await el('#toast').textContent(),/exact uppercase/i);
+  assert.match(fixtureValue(await el('#toast').textContent()),/exact uppercase/i);
   await submit('burnToken',{confirmSymbol:'LUME'});
   await confirm();
-  assert.equal((await token()).supply,974_875_000);
-  assert.equal((await token()).burned,25_125_000);
+  assert.equal(fixtureValue((await token())).supply,974_875_000);
+  assert.equal(fixtureValue((await token())).burned,25_125_000);
   checks.push('Liquid-only burn with exact symbol confirmation and current token supply');
   await capture('desktop');
   let layouts=0;
@@ -148,7 +152,7 @@ try {
     await p.setViewportSize({width,height:920});
     for (const mode of ['approveToken','transferFromToken','lockToken','burnToken']) {
       await choose(mode);
-      const overflow = await p.evaluate(()=>[...document.querySelectorAll(
+      const overflow:(string|number)[][] = await p.evaluate(()=>[...document.querySelectorAll(
         'body,.tabs,.ac-console,.ac-overview,.ac-counts>div,.ac-editor,.ac-side,.ac-position,.ac-switch>button,.ac-console form,.ac-console .btn'
       )].filter(e=>e.clientWidth>0 && e.scrollWidth>e.clientWidth+2).map(e=>[e.className,e.scrollWidth-e.clientWidth]));
       assert.deepEqual(overflow,[],mode+' at '+width+'px '+JSON.stringify(overflow));
@@ -160,9 +164,9 @@ try {
   await click('[data-release]');
   await confirm();
   const final = await token();
-  assert.deepEqual(final.locks,{});
-  assert.equal(final.balances[owner],953_375_000);
-  assert.equal(final.balances[owner]+final.balances[recipient],final.supply);
+  assert.deepEqual(fixtureValue(final).locks,{});
+  assert.equal(fixtureValue(final).balances[owner],953_375_000);
+  assert.equal(fixtureValue(fixtureValue(final).balances[owner])+fixtureValue(fixtureValue(final).balances[recipient]),fixtureValue(final).supply);
   checks.push('Owner-only timed release, exact closing balances and removal of spent lock');
   const last=await snapshot();
   const replay=verifySnapshot(last,first.blocks[0].hash);
@@ -183,8 +187,8 @@ try {
   assert.deepEqual(errors,[]);
   const report={capturedAt:new Date().toISOString(),verified:true,scope:'Disposable loopback node and desktop Chrome. Mobile widths are emulated.',
     validatorSuite:4,walletSuite:4,checks,widths,layouts,errors,replay,token:{
-      symbol:final.symbol,initial:final.initialSupply,burned:final.burned,supply:final.supply,
-      owner:final.balances[owner],recipient:final.balances[recipient],unitsPerToken:UNIT,
+      symbol:fixtureValue(final).symbol,initial:fixtureValue(final).initialSupply,burned:fixtureValue(final).burned,supply:fixtureValue(final).supply,
+      owner:fixtureValue(final).balances[owner],recipient:fixtureValue(final).balances[recipient],unitsPerToken:UNIT,
     },nativeIssuanceUnchanged:true};
   const output=JSON.stringify(report,null,2)+'\n';
   if (args.length) writeFileSync(new URL('../evidence/assets.json',import.meta.url),output);

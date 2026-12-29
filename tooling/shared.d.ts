@@ -1,3 +1,4 @@
+/// <reference path="../wallets/platform.d.ts" />
 // Only the dependency APIs exercised by the offline QR and browser checks.
 declare module 'pngjs' {
   interface Bitmap { width:number; height:number; data:Buffer }

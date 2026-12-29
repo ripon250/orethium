@@ -1,3 +1,12 @@
+type Wallet=ReturnType<typeof generateFastWallet>;
+interface ExchangeFixture {
+  writer:Orethium;reader:Orethium;replica:Awaited<ReturnType<typeof startReader>>;
+  alice:Wallet;bob:Wallet;sender:Wallet;a:Wallet['address'];b:Wallet['address'];
+  config:{genesis:string,network:string,addresses:string[],symbols:string[],confirmations:number};
+  file:string;run:(command:string,...args:(number|string)[])=>Promise<ReturnType<typeof JSON.parse>>;
+  edit:(query:string)=>void;
+}
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
@@ -14,9 +23,9 @@ import {Orethium,generateFastWallet} from '../sdk/index.mjs';
 import {createIndex,openIndex} from './index.mjs';
 
 const cliPath=fileURLToPath(new URL('./cli.mjs',import.meta.url));
-async function fixture(fn) {
+async function fixture(fn:(input:ExchangeFixture)=>Promise<void>) {
   const dir=mkdtempDisposableSync(join(tmpdir(),'oth-exchange-'));
-  let app,replica;
+  let app,replica:Awaited<ReturnType<typeof startReader>>|undefined;
   try {
     app=await start({dir:join(dir.path,'testnet'),port:0,password:randomBytes(24).toString('hex'),hybridValidators:4});
     const writer=new Orethium(app.url);
@@ -28,9 +37,9 @@ async function fixture(fn) {
     const config={genesis,network,addresses:[a,b],symbols:['OTH','ORB'],confirmations:2};
     const file=join(dir.path,'journal.sqlite'),policyPath=join(dir.path,'policy.json');
     writeFileSync(policyPath,JSON.stringify(config));
-    async function run(command: string,...args) {
+    async function run(command: string,...args:(string|number)[]) {
       const {stdout}=await promisify(execFile)(process.execPath,[cliPath,command,policyPath,file,...args.map(String)],
-        {windowsHide:true,timeout:20000,env:{...process.env,OTH_EXCHANGE_READER:replica.url}});
+        {windowsHide:true,timeout:20000,env:{...process.env,OTH_EXCHANGE_READER:fixtureValue(replica).url}});
       return JSON.parse(stdout);
     }
     const edit=(sql: string)=>{
@@ -78,8 +87,8 @@ test('deposit CLI uses verified read-only history, counts each leg, excludes int
     assert.equal(more.items[1].internal,true);
     const totals=(await run('balances')).items;
     assert.equal(totals.length,3);
-    assert.equal(totals.find(e=>e.address===a&&e.symbol==='OTH').inbound,'10000000');
-    assert.equal(totals.find(e=>e.address===a&&e.symbol==='ORB').inbound,'3000000');
+    assert.equal(totals.find((e:{address:string,symbol:string})=>e.address===a&&e.symbol==='OTH').inbound,'10000000');
+    assert.equal(totals.find((e:{address:string,symbol:string})=>e.address===a&&e.symbol==='ORB').inbound,'3000000');
     assert.deepEqual(totals.find((e: {address:string})=>e.address===b),{address:b,symbol:'OTH',inbound:'120',internal:'30'});
     assert.deepEqual(await run('verify'),{network:config.network,verified:true,cursor:result.cursor,deliveries:4});
   });
@@ -135,7 +144,7 @@ test('deposit checkpoint and credit legs roll back together on an interrupted bl
     try {
       const results=await Promise.allSettled([resumed.sync(reader),concurrent.sync(reader)]);
       assert.equal(results.filter(v=>v.status==='fulfilled').length,1);
-      assert.match(results.find(v=>v.status==='rejected').reason.message,/checkpoint changed/);
+      assert.match(fixtureValue(results.find(v=>v.status==='rejected')).reason.message,/checkpoint changed/);
       assert.equal((await concurrent.sync(reader)).credits,0);
       assert.equal((await resumed.verify(reader)).deliveries,2);
     } finally { resumed.close(); concurrent.close() }

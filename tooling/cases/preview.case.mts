@@ -8,6 +8,7 @@ import {setTimeout as pause} from 'node:timers/promises';
 import {startPreview} from '../tools/preview.mjs';
 import {Orethium,generateFastWallet} from '../sdk/index.mjs';
 
+const readerTip=(reader:{online:boolean;tip?:string})=>reader.tip;
 const endpoint=(port: number)=>'http://127.0.0.1:'+port;
 function isolated(dir: string){
   return {dir:join(dir,'node'),port:0,poolDir:join(dir,'pool'),readerPort:0,dashboardPort:0,
@@ -21,8 +22,9 @@ test('local preview starts three services, reports verified changes, and restart
     app=await startPreview(settings);
     const client=new Orethium(app.url);
     const base=await client.status();
+    assert(base.companions);
     const {pool,reader}=base.companions;
-    assert(pool.online&&reader.online&&reader.connected);
+    assert(pool?.online&&reader.online&&reader.connected&&reader.port&&pool.port);
     assert.equal(reader.tip,base.tip);
     assert.deepEqual(Object.keys(pool).sort(),['at','online','port']);
     const mirror=new Orethium(endpoint(reader.port));
@@ -35,8 +37,8 @@ test('local preview starts three services, reports verified changes, and restart
     const account=generateFastWallet().address;
     await client.faucet(account);
     const tip=(await client.status()).tip;
-    for(let wait=0;wait<60&&app.companions().reader.tip!==tip;wait++)await pause(200);
-    assert.equal(app.companions().reader.tip,tip);
+    for(let wait=0;wait<60&&readerTip(app.companions().reader)!==tip;wait++)await pause(200);
+    assert.equal(readerTip(app.companions().reader),tip);
     assert.equal((await mirror.account(account)).balance,1000e6);
     const pin=app.pin;
     await app.close();
@@ -44,7 +46,7 @@ test('local preview starts three services, reports verified changes, and restart
     await assert.rejects(fetch(url));
     await assert.rejects(startPreview({...settings,expectedGenesis:'f'.repeat(64)}),/OTH_GENESIS/);
     app=await startPreview({...settings,expectedGenesis:pin});
-    assert.equal(app.companions().reader.tip,tip);
+    assert.equal(readerTip(app.companions().reader),tip);
     assert.equal(app.pin,pin);
     await app.close();
     await assert.rejects(startPreview({...settings,dir:join(temp.path,'another-ledger')}),/pool preview/);

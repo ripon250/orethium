@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -38,6 +39,7 @@ test('worker and wallet capabilities are separate, rechecked and scoped to one p
   const {session,worker,state,block} = fixture(t);
   const {id,token} = session(open);
   const second = session(open);
+  assert(id&&token);
   assert.match(id,/^[a-f0-9]{64}$/);
   assert.match(token,/^[a-f0-9]{64}$/);
   assert.equal(new Set([id,token,second.id,second.token]).size,4);
@@ -62,15 +64,15 @@ test('worker and wallet capabilities are separate, rechecked and scoped to one p
   block();
   assert.deepEqual(session(poll(id)),{job:{...sample,networkBits:19},solution:null});
   assert.throws(()=>worker({token,...proof}),{status:409});
-  assert.equal(worker({token}).job.networkBits,19);
+  assert.equal(fixtureValue(worker({token}).job).networkBits,19);
   assert.throws(()=>worker({token,...proof}),{status:400});
   state.economy.epoch++;
   block();
   assert.throws(()=>worker({token,...proof}),{status:409});
-  assert.equal(worker({token}).job.epoch,1);
+  assert.equal(fixtureValue(worker({token}).job).epoch,1);
   assert.deepEqual(session({op:'close',id}),{closed:true});
   assert.throws(()=>worker({token}),{status:403});
-  assert.equal(worker({token:second.token}).job.epoch,1);
+  assert.equal(fixtureValue(worker({token:second.token}).job).epoch,1);
 });
 
 test('a claimed slot pauses work and a clock-only release resumes with the new nonce',t=>{
@@ -105,7 +107,7 @@ test('session capacity recovers after expiry and worker activity cannot keep a w
   for (let i=1;i<32;i++)session(open);
   assert.throws(()=>session(open),{status:429});
   advance(59_999);
-  assert.equal(worker({token}).job.from,from);
+  assert.equal(fixtureValue(worker({token}).job).from,from);
   advance(1);
   assert.throws(()=>worker({token}),{status:403});
   assert.throws(()=>session(poll(id)),{status:403});
@@ -117,7 +119,7 @@ test('disposable four-validator node confines credential-free CORS to the worker
   const app=await start({dir:dir.path,port:0,password:randomBytes(32).toString('hex'),hybridValidators:4});
   try {
     const client=new Orethium(app.url);
-    const request=(path: string,data,headers={})=>fetch(app.url+'/api/'+path,{method:'POST',redirect:'error',
+    const request=(path: string,data:unknown,headers={})=>fetch(app.url+'/api/'+path,{method:'POST',redirect:'error',
       headers:{'Content-Type':'application/json',...headers},body:JSON.stringify(data)});
     const send=(data:unknown,headers?:Record<string,string>)=>request('mining/worker',data,headers);
     const preflight=(origin: string,path='mining/worker',allowed='content-type')=>fetch(app.url+'/api/'+path,{
@@ -125,8 +127,8 @@ test('disposable four-validator node confines credential-free CORS to the worker
         'access-control-request-headers':allowed,'access-control-request-private-network':'true'}});
     const before=await client.request('status');
     const {paths}=await client.request('openapi.json');
-    assert.deepEqual(paths['/api/mining/worker'].post.security,[]);
-    assert.deepEqual(paths['/api/mining/session'].post.security,[{NodeSession:[]}]);
+    assert.deepEqual(fixtureValue(paths['/api/mining/worker'].post).security,[]);
+    assert.deepEqual(fixtureValue(paths['/api/mining/session'].post).security,[{NodeSession:[]}]);
     const local={'x-oth-local':(await client.request('session')).token};
     assert.equal((await request('mining/session',open)).status,403);
     assert.equal((await request('mining/session',open,{...local,origin:'null'})).status,403);
@@ -148,7 +150,7 @@ test('disposable four-validator node confines credential-free CORS to the worker
     }
     assert.deepEqual(await (await send({token})).json(),{job:expected,claims:0,earned:0});
     for (const headers of [{origin:'https://example.invalid'},local,{cookie:'x=1'},{authorization:'Bearer dummy'}]) {
-      const result=await send({token},headers);
+      const result=await send({token},Object.fromEntries(Object.entries(headers)));
       assert.equal(result.status,403);
       assert.equal(result.headers.get('access-control-allow-origin'),null);
     }

@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Disposable independent-server drill. The client sees the same public
 // committee, HTTP receipts and blocks as any other loopback client.
 import assert from 'node:assert/strict';
@@ -24,7 +25,7 @@ const wallet=()=>generateEnvelopeWallet(FAST);
 
 // Stop the old signers at a certified epoch boundary. Every command below
 // runs in a distinct process against exactly one private home or public data.
-async function rollover(config,oldBlock,senders,shops,state) {
+async function rollover(config:{pin:string,genesis:string,network:string},oldBlock:{height:number,hash:string},senders:ReturnType<typeof wallet>[],shops:ReturnType<typeof wallet>[],state:import('../backend/records.mjs').DevState) {
   const {startOperatorReader}=await import('./operator-reader.mjs');
   const {replayArchive}=await import('./operator-handoff.mjs');
   const output=(name: string)=>join(base,name+'.json');
@@ -54,18 +55,18 @@ async function rollover(config,oldBlock,senders,shops,state) {
   assert.equal(new Set([...plan.incoming,...plan.identities]).size,8);
   await Promise.all(peers.map(p=>{
     p.pin=plan.successor;
-    return command(['approve',p.dir,proposal,p.pin],p.password);
+    return command(['approve',p.dir,proposal,fixtureValue(p.pin)],p.password);
   }));
   const approvals=publicCopies('approval');
   await command(['install',peers[0].dir,...approvals],null,/certified adoption/);
   const retirement=old.map(p=>output('retirement'+p.id));
-  const retireArgs=(p,path: string)=>['retire',p.dir,proposal,plan.successor,path,...approvals];
+  const retireArgs=(p:typeof peers[number],path: string)=>['retire',p.dir,proposal,plan.successor,path,...approvals];
   await command(retireArgs(old[0],retirement[0]),peers[0].password,/Incorrect passphrase/);
   await Promise.all(old.map((p,i)=>command(retireArgs(p,retirement[i]),p.password)));
   await command(['serve-private',old[0].dir,config.pin],old[0].password,/Retired operator/);
   const repeat=await command(retireArgs(old[0],output('repeat')),old[0].password);
   assert.equal(repeat.target,read(retirement[0]).target);
-  const adopt=(p,votes: string[])=>['adopt',p.dir,exported,...approvals,...votes];
+  const adopt=(p:typeof peers[number],votes: string[])=>['adopt',p.dir,exported,...approvals,...votes];
   await command(adopt(peers[0],[retirement[0],retirement[0],retirement[1]]),null,/Duplicate/);
   for (const index of [1,3310]) {
     const item=read(retirement[2]),raw=Buffer.from(item.signature,'base64');
@@ -91,7 +92,7 @@ async function rollover(config,oldBlock,senders,shops,state) {
   let delivered=0,rounds=0,tip=oldBlock.hash;
   const send=()=>signTx(senders[0],state.accounts[senders[0].address].nonce+delivered+1,
     {type:'transfer',network:config.network,to:shops[0].address,amount:1});
-  const pay=async (from,tx)=>{
+  const pay=async (from:typeof peers[number],tx:object)=>{
     const receipt=await query(from,'/submit',[tx]);
     delivered++;
     assert.equal(receipt.height,height+delivered);
@@ -154,7 +155,7 @@ async function rollover(config,oldBlock,senders,shops,state) {
   assert.equal(replayed.state.accounts[shops[0].address].balance,state.accounts[shops[0].address].balance+delivered);
   assert.equal(replayed.state.accounts[senders[0].address].nonce,state.accounts[senders[0].address].nonce+delivered);
   assert.equal(replayed.state.issued,state.issued);
-  assert.deepEqual(replayed.state.validatorKeys,read(proposal).members.map(m=>m.publicKey));
+  assert.deepEqual(replayed.state.validatorKeys,read(proposal).members.map((m:{publicKey:string})=>m.publicKey));
   assert.deepEqual(replayed.state.pastCommittees,[{lastHeight:height,keys:state.validatorKeys}]);
   assert.deepEqual(replayed.state.economy.validators.map((v: {address:string})=>v.address),state.economy.validators.map((v: {address:string})=>v.address));
   const voters=committee(state.validatorKeys);
@@ -180,7 +181,7 @@ async function experiment() {
   assert.equal(readdirSync(base).length,4);
   await Promise.all(peers.map(start));
   const initial=await converge(0);
-  assert.equal(new Set(peers.map(p=>p.job.child.pid)).size,4);
+  assert.equal(new Set(peers.map(p=>fixtureValue(p.job).child.pid)).size,4);
   assert.equal(new Set(initial.map(p=>p.identity)).size,4);
   for (const p of peers) {
     const view=initial[p.id-1];
@@ -201,18 +202,19 @@ async function experiment() {
   const {keys,genesis,validatorSuite}=await query(peers[0],'/committee');
   assert.equal(validatorSuite,FAST);
   const voters=committee(keys);
-  assert(voters.every(voter=>voter.tag===FAST));
+  assert(voters.every((voter:{tag:number})=>voter.tag===FAST));
   assert.deepEqual(genesis,createDevGenesis(treasury.address,keys));
   const network=genesis.network;
   const senders=ids.map(wallet),shops=ids.map(wallet);
-  const action=(to,amount: number)=>({type:'transfer',network,to:to.address,amount:amount*UNIT});
-  const submit=(peer,txs)=>query(peer,'/submit',txs);
+  const action=(to:{address:string},amount: number)=>({type:'transfer',network,to:to.address,amount:amount*UNIT});
+  const submit=(peer:typeof peers[number],txs:object[])=>query(peer,'/submit',txs);
   const funding=await signBatch(senders.map((wallet,i)=>({
     wallet:treasury,nonce:i+1,action:action(wallet,10000)
   })));
   await assert.rejects(submit(peers[0],[{...funding[0],action:{...funding[0].action,network:'0'.repeat(64)}}]),
     /Incorrect transaction network/);
   const altered=structuredClone(funding[0]);
+  assert(typeof altered.action.amount==='number');
   altered.action.amount--;
   await assert.rejects(submit(peers[1],[altered]),/signature|transaction id/i);
   const legacy=signTx(generateWallet(),1,action(shops[0],1));
@@ -255,7 +257,7 @@ async function experiment() {
   for (const peer of peers.slice(0,warmupBatches)) await submit(peer,await build());
   const warmHeight=2+warmupBatches;
   await converge(warmHeight);
-  const total=[],signing=[],commit=[],receipts=[];
+  const total=[],signing:number[]=[],commit:number[]=[],receipts=[];
   const began=performance.now();
   for(let batch=0;batch<batches;batch++) {
     const at=performance.now();
@@ -272,7 +274,7 @@ async function experiment() {
   const final=await converge(warmHeight+batches);
   const measuredIds=new Set(),proposers=[0,0,0,0];
   let maximumRequestBytes=0,verifiedVotes=0,verifiedPayments=0;
-  let state=genesis,block=genesisBlock(state,keys);
+  let state=genesis,block:import('../backend/network/protocol.mjs').Block=genesisBlock(state,keys);
   assert.equal(block.hash,config.genesis);
   for(let height=1;height<=warmHeight+batches;height++) {
     const next=await query(peers[height%4],'/block/'+height);
@@ -318,6 +320,7 @@ async function experiment() {
     try {
       const view=observer.status();
       assert.equal(view.connected,true);
+      assert('readOnly' in view);
       assert.equal(view.readOnly,true);
       assert.equal(view.tip,block.hash);
       assert.equal(view.height,block.height);
@@ -329,8 +332,8 @@ async function experiment() {
       operatorReader={recoveredSource:failed.id,replayed:view.height,matchingTip:true,portfolio:true,writesRejected:true};
     } finally {await observer.close();}
   }
-  const sum=values=>values.reduce((a,b)=>a+b,0);
-  const p95=values=>round(values.toSorted((a: number,b: number)=>a-b)[Math.ceil(values.length*.95)-1]);
+  const sum=(values:number[])=>values.reduce((a,b)=>a+b,0);
+  const p95=(values:number[])=>round(values.toSorted((a: number,b: number)=>a-b)[Math.ceil(values.length*.95)-1]);
   return {
     version:read(join(source,'package.json')).version,capturedAt:new Date().toISOString(),
     scope:privateMode?'Signed private endpoint rehearsal, four independent processes on IPv4 loopback on one machine':

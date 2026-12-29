@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Run the compiled Rust replica against independently built Node fixtures,
 // then follow a real disposable local mesh. All signing stays in this process
 // or in the temporary Node validators. Only public data goes to the replica.
@@ -40,8 +41,8 @@ function fixtures(count) {
   const {block, state} = buildBlock(pin, genesis, [tx], timestamp, applyBlock)
   const command = (op, data = {}) => ({op, ...data})
   const init = command('init', {state:genesis})
-  const prepare = data => command('prepare', {proposer:1, eligible:ids, block, ...data})
-  const commit = data => command('commit', {block:data})
+  const prepare = (data) => command('prepare', {proposer:1, eligible:ids, block, ...data})
+  const commit = (data) => command('commit', {block:data})
   const certify = (body, voters) => ({
     ...body, votes:voters.map((id) => ({
       id, signature:signers[id-1].sign(voteBytes(id, body.hash)),
@@ -61,7 +62,7 @@ function fixtures(count) {
   ]
   // These blocks really have a signed quorum and a valid outer commitment.
   // Invalid execution or transaction signatures must still prevent acceptance.
-  const recertify = changes => {
+  const recertify = (changes) => {
     const {hash, ...body} = {...block, ...changes}
     const next = createHash('sha3-256').update('ORETHIUM/LOCAL-QUORUM/1/BLOCK\0')
       .update(canonical(body)).digest('hex')
@@ -160,7 +161,7 @@ async function live() {
     }
     assert.equal((await head()).tip, pin)
     const to = generateFastWallet().address
-    const leader = (await rpc.status()).validators.find(v => v.leader).id
+    const leader = fixtureValue((await rpc.status()).validators.find(v => v.leader)).id
     await rpc.request('validator', {mode:'stop', id:leader})
     await rpc.faucet(to)
     const receipt = await rpc.block(1)

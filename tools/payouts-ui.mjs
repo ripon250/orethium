@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 import {start} from '../server.mjs';
 import {verifySnapshot} from '../services/snapshot.mjs';
 import {Orethium,generateFastWallet} from '../sdk/index.mjs';
@@ -19,23 +20,23 @@ try {
   p=await browser.newPage({viewport:{width:1440,height:990},reducedMotion:'reduce'});
   p.setDefaultTimeout(16000);
   p.on('pageerror',e=>errors.push(e.message));
-  p.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/'))errors.push('External request')});
-  const L=(q)=>p.locator(q).first(),wait=(q)=>L(q).waitFor(),act=(id)=>L('[data-do="'+id+'"]').click();
+  p.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(fixtureValue(app).url+'/'))errors.push('External request')});
+  const L=(q)=>fixtureValue(p).locator(q).first(),wait=(q)=>L(q).waitFor(),act=(id)=>L('[data-do="'+id+'"]').click();
   const visit=async (path)=>{
-    await p.evaluate(x=>{history.pushState({},'',x);window.dispatchEvent(new PopStateEvent('popstate'));window.scrollTo(0,0)},path);
+    await fixtureValue(p).evaluate(x=>{history.pushState({},'',x);window.dispatchEvent(new PopStateEvent('popstate'));window.scrollTo(0,0)},path);
     await wait('h1');
   };
   const snap=async (name)=>{
     if(!screenshots)return;
-    await p.evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});
-    await p.waitForTimeout(450);
-    await p.screenshot({path:join(screenshots,name+'.png'),animations:'disabled'});
+    await fixtureValue(p).evaluate(()=>{window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready});
+    await fixtureValue(p).waitForTimeout(450);
+    await fixtureValue(p).screenshot({path:join(screenshots,name+'.png'),animations:'disabled'});
   };
   async function widthsTest(prefix){
     for(const width of widths){
-      await p.setViewportSize({width,height:width===390?1180:990});
-      await p.waitForTimeout(160);
-      const delta=await p.evaluate(()=>document.documentElement.scrollWidth-innerWidth);
+      await fixtureValue(p).setViewportSize({width,height:width===390?1180:990});
+      await fixtureValue(p).waitForTimeout(160);
+      const delta=await fixtureValue(p).evaluate(()=>document.documentElement.scrollWidth-innerWidth);
       assert.ok(delta<=1,prefix+' overflow '+delta+' on '+width);
       if(width===1440||width===390)await snap(prefix+(width===390?'Mobile':''));
     }
@@ -53,14 +54,14 @@ try {
   assert.equal(await L('[name=algorithm]').inputValue(),'4');
   await submit('create',{password,repeat:password});
   await wait('[data-do=send]');
-  const owner=await L('.balancecard [title]').getAttribute('title');
+  const owner=fixtureAddress(await L('.balancecard [title]').getAttribute('title'));
   await act('claimFaucet');await done();
   const addresses=Array.from({length:64},()=>generateFastWallet().address);
   const r=addresses[0],s=addresses[1];
   await visit('/payments/batch');
   assert.equal(await L('[name=delivery]').inputValue(),'multi');
   await submit('batchPay',{recipients:r+' 1\n'+r+' 2'});
-  assert.match(await L('#toast').textContent(),/row 2/i);
+  assert.match(fixtureValue(await L('#toast').textContent()),/row 2/i);
   const csv='address,amount\n'+addresses.map(a=>a+',0.75').join('\n');
   await L('[name=csv]').setInputFiles({name:'Community.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});
   await p.waitForFunction(()=>/64 recipients/i.test(document.querySelector('[data-payout-preview]').textContent));
@@ -88,8 +89,8 @@ try {
   const accounts=snapshot.state.accounts;
   assert.equal(verified.transactions,4);
   assert.equal(verified.votes,12);
-  assert.equal(accounts[owner].balance,949e6);
-  for(const [i,key] of addresses.entries())assert.equal(accounts[key].balance,750000+(i===0?1e6:i===1?2e6:0));
+  assert.equal(fixtureValue(accounts[owner]).balance,949e6);
+  for(const [i,key] of addresses.entries())assert.equal(fixtureValue(accounts[key]).balance,750000+(i===0?1e6:i===1?2e6:0));
   const stats=await rpc.request('performance');
   assert.equal(stats.transactions,4);assert.equal(stats.credits,67); // Faucet + 64 payout rows + two transfers.
   await visit('/operations/speed');await wait('#runfast');

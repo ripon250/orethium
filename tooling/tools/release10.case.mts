@@ -40,7 +40,7 @@ test('software approval needs the pinned panel, three distinct hybrid signers, t
     const context={...options,...prepared};
     await assert.rejects(approve({...context,...signers[0],id:secret()}),/exact/);
     await assert.rejects(approve({...context,...signers[0],password:secret()}),/authenticate/);
-    const approvals=[];
+    const approvals:Awaited<ReturnType<typeof approve>>[]=[];
     for(const s of signers)approvals.push(await approve({...context,...s}));
     assert.throws(()=>assemble({...context,approvals:approvals.slice(0,2)}),/Three/);
     assert.throws(()=>assemble({...context,approvals:[approvals[0],approvals[1],approvals[1]]}),/duplicate/);

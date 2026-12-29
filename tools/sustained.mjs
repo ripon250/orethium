@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // One minute or more of independent HTTP transfers. Replay each block separately
 // after the timed interval to bound the memory needed by the verifier.
 import {start} from '../server.mjs';
@@ -113,8 +114,8 @@ try {
   checkSupply(state);
   assert.equal(payments,n);
   assert.equal(ids.size,n);
-  assert.equal(state.accounts[sender.address].balance,1e9-n*amount);
-  for(const [i,a] of targets.entries())assert.equal(state.accounts[a].balance,Math.ceil((n-i)/targets.length)*amount);
+  assert.equal(fixtureValue(state.accounts[sender.address]).balance,1e9-n*amount);
+  for(const [i,a] of targets.entries())assert.equal(fixtureValue(state.accounts[a]).balance,Math.ceil((n-i)/targets.length)*amount);
   intervals.sort((a,b)=>a-b);
   assert(compactBytes>0&&compactBytes<jsonDraftBytes);
   const json=JSON.stringify({version:'0.11.0',capturedAt:new Date().toISOString(),cpu:cpus()[0].model.trim(),

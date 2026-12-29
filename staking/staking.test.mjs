@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -55,13 +56,13 @@ test('election applies self-bond floor, next-boundary activation and a stable ti
   assert.equal(model.snapshot().totals.pending, 209)
   assert.equal(model.tally([]).passes, false)
   const epoch1 = stake(model, [10, 10, 10])
-  assert.deepEqual(epoch1.committee.map(c => c.id), ['V0', 'V1'])
+  assert.deepEqual(epoch1.committee.map((c) => c.id), ['V0', 'V1'])
   model.delegate('op3', 'V3', 1)
   assert.equal(model.snapshot().electedWeight, 20)
   const epoch2 = model.advanceEpoch()
-  assert.deepEqual(epoch2.committee[0], { id: 'V3', operator: 'op3', self: 10, delegated: 200, weight: 210 })
-  assert.equal(epoch2.committee[1].id, 'V0')
-  epoch2.committee[0].weight = 0
+  assert.deepEqual(fixtureValue(epoch2.committee)[0], { id: 'V3', operator: 'op3', self: 10, delegated: 200, weight: 210 })
+  assert.equal(fixtureValue(epoch2.committee)[1].id, 'V0')
+  fixtureValue(epoch2.committee)[0].weight = 0
   epoch2.lots[0].units = 0
   assert.equal(model.snapshot().electedWeight, 220)
   assert.equal(model.snapshot().totals.bonded, 240)
@@ -86,7 +87,7 @@ test('invalid balances, an early exit and duplicate exit cannot change state', (
   model.delegate('op0', 'V0', 90)
   const before = model.snapshot()
   for (const units of [0, -1, 1.2, NaN, 11, '10']) {
-    assert.throws(() => model.delegate('op0', 'V0', units))
+    assert.throws(() => Reflect.apply(model.delegate,model,['op0','V0',units]))
   }
   assert.throws(() => model.delegate('unknown', 'V0', 1))
   assert.throws(() => model.delegate('op0', 'unknown', 1))

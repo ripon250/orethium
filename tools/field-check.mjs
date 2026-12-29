@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 import { miningChallenge, validProof } from '../ledger/mining.mjs';
 import qrReader from 'jsqr';
 const jsQR = 'default' in qrReader ? qrReader.default : qrReader;
@@ -74,7 +75,7 @@ try {
     await fill('create', { password, repeat: password });
     await p.locator('dialog[open]').waitFor({ state: 'hidden' });
     await visible('[data-do=send]');
-    const address = await p.locator('.balancecard [title]').getAttribute('title');
+    const address = fixtureValue(await p.locator('.balancecard [title]').getAttribute('title'));
 
     assert(validAddress(address),'Expected a valid mixed-case OTH address');
     return address;
@@ -149,9 +150,9 @@ try {
     await p.locator('[data-miner=phone]').click();
     await p.locator('#workqr[src]').waitFor();
     const img = PNG.sync.read(
-      Buffer.from((await p.locator('#workqr').getAttribute('src')).split(',')[1], 'base64'),
+      Buffer.from(fixtureValue((await p.locator('#workqr').getAttribute('src'))).split(',')[1], 'base64'),
     );
-    const work = JSON.parse(jsQR(new Uint8ClampedArray(img.data), img.width, img.height).data);
+    const work = JSON.parse(fixtureValue(jsQR(new Uint8ClampedArray(img.data), img.width, img.height)).data);
     assert.deepEqual(work, {
       format: 'OTH-WORK-1',
       network: (await rpc.status()).network,
@@ -207,7 +208,7 @@ try {
     await p.locator('#workqr[src]').waitFor();
     const paired=await browser.newPage({viewport:{width:390,height:844}});
     await paired.goto(new URL('../miners/phone.html',import.meta.url).href);
-    const pairing=Buffer.from((await p.locator('#workqr').getAttribute('src')).split(',')[1],'base64');
+    const pairing=Buffer.from(fixtureValue((await p.locator('#workqr').getAttribute('src'))).split(',')[1],'base64');
     await paired.locator('#file').setInputFiles({name:'pair.png',mimeType:'image/png',buffer:pairing});
     await paired.locator('#review').waitFor({timeout:8000});
     assert.equal(await paired.locator('#recipient').textContent(),a);

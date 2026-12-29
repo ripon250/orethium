@@ -13,7 +13,16 @@ function scratch(t) {
   const dir = mkdtempSync(join(root, 'oth-vote-test-'));
   const entries = [];
   const diagnostics = channel('orethium.validator.execution');
-  const onEvent = event => entries.push(event);
+  function validateEvent(event) {
+    assert(event && typeof event==='object');
+    assert('id' in event && typeof event.id==='number');
+    assert('mode' in event && typeof event.mode==='string');
+    assert('lanes' in event && typeof event.lanes==='number');
+  }
+  const onEvent = (event) => {
+    validateEvent(event);
+    entries.push(event);
+  };
   diagnostics.subscribe(onEvent);
   t.after(() => {
     diagnostics.unsubscribe(onEvent);
@@ -42,7 +51,7 @@ test('live vote uses disjoint transfer workers, serial fallback, catch-up and se
     reference = applyBlock(reference,txs,reference.height+1,block.timestamp);
     assert.equal(block.stateRoot,stateRoot(reference));
     assert.deepEqual(net.state(),reference);
-    assert.ok(block.votes.every(v=>Object.keys(v).sort().join(',')==='id,signature'));
+    assert.ok(block.votes.every((v)=>Object.keys(v).sort().join(',')==='id,signature'));
   }
   try {
     // Eight transfers, but all write the same source account.

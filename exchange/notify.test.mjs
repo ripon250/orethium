@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -42,7 +43,7 @@ test('merchant delivery pins both hybrid identities, verifies certified credits 
     // authenticated retry must see the original record, without a second credit.
     listener=await listenMerchant({async receive(packet) {
       last=structuredClone(packet);
-      const result=await inbox.receive(packet);
+      const result=await fixtureValue(inbox).receive(packet);
       if(attempt++===0)result.signature=flip(result.signature,1);
       else if(attempt===2)result.signature=flip(result.signature,4000);
       return result;
@@ -91,18 +92,18 @@ test('merchant delivery pins both hybrid identities, verifies certified credits 
     // persisted event fields or the original signed proof have changed.
     const storage=new DatabaseSync(receiving.file);
     try {
-      const {event,proof}=storage.prepare('SELECT event,proof FROM inbox WHERE seq=1').get();
+      const {event,proof}=fixtureValue(storage.prepare('SELECT event,proof FROM inbox WHERE seq=1').get());
       const replace=storage.prepare('UPDATE inbox SET event=?, proof=? WHERE seq=1');
       assert(typeof event==='string' && typeof proof==='string');
       const altered=JSON.parse(event);
       altered.amount++;
       replace.run(JSON.stringify(altered),proof);
-      assert.throws(()=>inbox.history(),/inconsistent merchant/i);
+      assert.throws(()=>fixtureValue(inbox).history(),/inconsistent merchant/i);
       for (const offset of [1,4000]) {
         const packet=JSON.parse(proof);
         packet.signature=flip(packet.signature,offset);
         replace.run(event,JSON.stringify(packet));
-        assert.throws(()=>inbox.history(),/inconsistent merchant/i);
+        assert.throws(()=>fixtureValue(inbox).history(),/inconsistent merchant/i);
         await assert.rejects(inbox.receive(delivery),/inconsistent merchant/i);
       }
       replace.run(event,proof);

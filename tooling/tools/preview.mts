@@ -9,15 +9,15 @@ import {Orethium} from '../sdk/index.mjs';
 import {initialize} from '../pool/coordinator.mjs';
 
 function requireValue(ok: boolean,reason: string|undefined){if(!ok)throw Error(reason)}
-const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const digest=(value:unknown):value is string=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const portNumber=(n: number)=>Number.isSafeInteger(n)&&n>=0&&n<=65535;
 const childEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([k])=>
   /^(systemroot|windir|temp|tmp|lang|tz)$/i.test(k)));
 const worker=new URL('../services/preview-child.mjs',import.meta.url);
 
-function companion(config) {
+function companion(config:{role:string,port:number,[key:string]:unknown}) {
   const child=fork(worker,[],{env:childEnv(),execArgv:[],windowsHide:true,stdio:['ignore','ignore','inherit','ipc']});
-  let last,closing=false,done=false,timer;
+  let last:{at:number,port:number,connected?:boolean,height?:number,tip?:string}|undefined,closing=false,done=false,timer:NodeJS.Timeout|undefined;
   const ended=new Promise<void>(resolve=>child.once('close',()=>{
     last=undefined;done=true;resolve();
   }));
@@ -80,7 +80,7 @@ export async function startPreview({
     if(!existsSync(join(poolDir,'pool.sqlite'))&&process.platform!=='win32')
       requireValue(typeof poolPassword==='string'&&poolPassword.length>=16,'Set OTH_POOL_PASSWORD before initializing a pool');
   }
-  let node,reader,pool,ending;
+  let node:Awaited<ReturnType<typeof start>>|undefined,reader:ReturnType<typeof companion>|undefined,pool:ReturnType<typeof companion>|undefined,ending;
   function companions(){return {reader:reader?.state()??{online:false},pool:pool?.state()??null}}
   function close(){
     ending ??= (async()=>{
@@ -115,6 +115,10 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   requireRustVotes();
   const service=await startPreview({poolDir});
   const {reader,pool}=service.companions();
+  if(!('port' in reader) || (pool && !('port' in pool))) {
+    await service.close();
+    throw Error('Preview companion closed during startup');
+  }
   console.log('Orethium local preview · test assets only');
   console.log('Website      '+service.url+'/');
   console.log('Operations   '+service.url+'/operations');

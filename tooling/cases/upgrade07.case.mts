@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -58,7 +59,7 @@ test('One-use authentication, expiry, wrong origin, proof substitution, replay a
   const signed=await signLogin(wallet,challenge,context);
   const result=await Promise.allSettled([1,2].map(()=>auth('/api/auth/verify',{proof:signed})));
   assert.equal(result.filter(r=>r.status==='fulfilled').length,1);
-  const {session}=result.find(r=>r.status==='fulfilled').value;
+  const {session}=fixtureValue(result.find(r=>r.status==='fulfilled')).value;
   const expires=await signLogin(wallet,await get(),context);
   clock+=120000;
   await assert.rejects(auth('/api/auth/verify',{proof:expires}));
@@ -106,7 +107,7 @@ test('Publications check malformed text, metadata, size, canonical bytes and sen
   for(let i=0;i<64;i++)recordPublication(sender,a,1);
   assert.throws(()=>recordPublication(sender,a,256),/quota/);
   recordPublication(sender,a,257);
-  assert.equal(sender.publishing.posts,1);
+  assert.equal(fixtureValue(sender.publishing).posts,1);
   for(let i=0;i<5;i++)recordPublication(sender,v,258);
   assert.throws(()=>recordPublication(sender,v,259),/quota/);
 });
@@ -130,7 +131,7 @@ test('Explorer index, full-size payload, RPC, identity, verified receipts, state
     const symbol='TEST',post=await buildPublication({...text,recipient:other.address});
     const b=await node.send(owner,{type:'createToken',symbol,name:'TEST',supply:1000},
       {type:'sendToken',symbol,to:other.address,amount:120},{type:'burnToken',symbol,amount:20},post);
-    const id=b.txs.at(-1).id;
+    const id=fixtureValue(b.txs.at(-1)).id;
     assert.equal((await node.receipt(id)).signer,owner.address);
     assert.equal((await node.token(symbol)).token.burned,20);
     assert.equal((await node.tokens({sort:'popular'})).items[0].symbol,symbol);
@@ -149,7 +150,7 @@ test('Explorer index, full-size payload, RPC, identity, verified receipts, state
     const full=await node.rpc('oth_submit',{txs:await node.prepare(owner,video)});
     const vid=full.txs[0].id;
     assert.equal('data' in (await node.publications({kind:'video'})).items[0].tx.action,false);
-    assert.equal((await node.state()).blocks.at(-1).txs[0].action.data,undefined);
+    assert.equal(fixtureValue((await node.state()).blocks.at(-1)).txs[0].action.data,undefined);
     const body=await node.block(full.height);
     body.txs[0].action.data='';
     assert.throws(()=>verifyBlockBody(body),/body/);

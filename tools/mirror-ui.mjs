@@ -25,12 +25,13 @@ try{
   app=await startMirror({dir:join(temp.path,'mirror'),mode:'pruned',retain:2,pin,sources:[writer.url],port:0,pollMs:60000});
   browser=await chromium.launch({channel:'chrome',headless:true});
   const pages=[];
+  const trustedOrigin=app.url;
   for(const width of widths){
     const page=await browser.newPage({viewport:{width,height:920},isMobile:width===390,reducedMotion:'reduce'});
     pages.push(page);
     page.setDefaultTimeout(7000);
     page.on('pageerror',error=>issues.push(error.message));
-    page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/'))issues.push('Remote request')});
+    page.on('request',r=>{if(/^https?:/.test(r.url())&&!r.url().startsWith(trustedOrigin+'/'))issues.push('Remote request')});
     for(const route of ['','/blocks','/block/2','/block/4','/transactions','/tx/'+latest.txs[0].id,
       '/account/'+to,'/tokens','/popular','/token/TIDE']){
       await page.goto(app.url+'/explorer'+route);

@@ -1,3 +1,12 @@
+interface Card {format:string;key:string;proof:string}
+interface Panel {format:string;threshold:number;keys:string[]}
+interface Approval {position:number;signature:string}
+interface Proposal {
+  format:string; version:string; panel:string; sequence:number; sourceSHA256:string;
+  created:number; notBefore:number; expires:number; artifacts:{name:string,bytes:number,sha256:string}[];
+}
+type Bundle = {panel:Panel,proposal:Proposal,approvals:Approval[]};
+type ReviewContext = {panel:Panel,pin:string,time?:number};
 // Local, detached software attestations. No network, installation or activation.
 // Four dedicated signers. Never use validator, treasury, wallet or pool keys.
 import {createHash,randomBytes} from 'node:crypto';
@@ -19,29 +28,29 @@ const format='OTH-LOCAL-RELEASE-1';
 const now=()=>Math.floor(Date.now()/1000);
 const hex=(s: string)=>typeof s==='string'&&/^[0-9a-f]{64}$/.test(s);
 const positive=(n: number)=>Number.isSafeInteger(n)&&n>0;
-const bytes=(tag: string,item)=>Buffer.from('ORETHIUM/SOFTWARE/1/'+tag+'\0'+canonical(item));
-const digest=(tag: string,item)=>createHash('sha3-256').update(bytes(tag,item)).digest('hex');
-const exact=(value,fields: string)=>check(value&&Object.getPrototypeOf(value)===Object.prototype&&
+const bytes=(tag: string,item:unknown)=>Buffer.from('ORETHIUM/SOFTWARE/1/'+tag+'\0'+canonical(item));
+const digest=(tag: string,item:unknown)=>createHash('sha3-256').update(bytes(tag,item)).digest('hex');
+const exact=(value:object,fields: string)=>check(value&&Object.getPrototypeOf(value)===Object.prototype&&
   Object.keys(value).sort().join(' ')===fields,'Unexpected attestation fields');
-const cmp=(a,b)=>a.name===b.name?0:a.name<b.name?-1:1;
+const cmp=(a:{name:string},b:{name:string})=>a.name===b.name?0:a.name<b.name?-1:1;
 const filename=(name: string)=>typeof name==='string'&&/^Orethium-[a-zA-Z0-9._-]{1,128}\.(?:apk|zip|html|txt|pdf|json|exe)$/.test(name);
-const proposalId=p=>digest('PROPOSAL',p);
-const memberBytes=(position: number,p)=>bytes('APPROVAL',[position,p]);
+const proposalId=(p:Proposal)=>digest('PROPOSAL',p);
+const memberBytes=(position: number,p:Proposal)=>bytes('APPROVAL',[position,p]);
 
-function read(file){
+function read(file:string){
   const info=lstatSync(file);
   check(info.isFile()&&info.size<=512*1024,'Require a regular JSON record up to 512 KiB');
   const raw=readFileSync(file);
   check(raw.length===info.size,'Changed file while reading');
   return JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(raw));
 }
-function save(file,data){
+function save(file:string,data:unknown){
   check(typeof file==='string'&&file.endsWith('.json'),'Supply a new .json output file');
   const fd=openSync(file,'wx',0o600);
   try{writeFileSync(fd,JSON.stringify(data,null,2)+'\n');fsyncSync(fd)}
   finally{closeSync(fd)}
 }
-function privateDirectory(directory: string,fresh){
+function privateDirectory(directory: string,fresh:boolean){
   const dir=resolve(directory);
   const parent=realpathSync(dirname(dir));
   const rel=relative(root,join(parent,basename(dir)));
@@ -54,7 +63,7 @@ function privateDirectory(directory: string,fresh){
   }
   return dir;
 }
-function secret(directory: string,password: string,fresh: boolean,operation){
+function secret<T>(directory: string,password:string|undefined,fresh: boolean,operation:(dir:string,key:Buffer)=>T){
   const dir=privateDirectory(directory,fresh);
   const vault=openVault(dir,password);
   try{
@@ -64,7 +73,7 @@ function secret(directory: string,password: string,fresh: boolean,operation){
     finally{key.fill(0)}
   }finally{vault.close()}
 }
-function checkCard(card){
+function checkCard(card:Card){
   exact(card,'format key proof');
   check(card.format==='OTH-RELEASE-MEMBER-1','Unsupported release card');
   // An individual card must have a canonical suite-04 public key and both signatures.
@@ -91,15 +100,15 @@ export function enroll(directory: string,password: string|undefined){
     }finally{clear.fill(0)}
   });
 }
-function inspectPanel(panel,pin: string){
+function inspectPanel(panel:Panel,pin: string){
   exact(panel,'format keys threshold');
   check(panel.format==='OTH-RELEASE-PANEL-1'&&panel.threshold===threshold,'Invalid panel policy');
   const members=committee(panel.keys);
-  check(members.every(member=>member.tag===FAST),'Require exclusively suite 04 identities');
+  check(members.every((member:{tag:number})=>member.tag===FAST),'Require exclusively suite 04 identities');
   check(hex(pin)&&digest('PANEL',panel)===pin,'Untrusted release panel');
   return members;
 }
-export function createPanel(cards){
+export function createPanel(cards:Card[]){
   check(Array.isArray(cards)&&cards.length===4,'Require four independent enrollment cards');
   const panel={format:'OTH-RELEASE-PANEL-1',threshold,keys:cards.map(checkCard)};
   const pin=digest('PANEL',panel);
@@ -108,7 +117,7 @@ export function createPanel(cards){
 }
 
 // Files are hashed without unpacking them or evaluating their contents.
-async function scan(directory: string,names){
+async function scan(directory: string,names:string[]){
   check(lstatSync(directory).isDirectory(),'Use a regular release folder');
   check(names.length>=1&&names.length<=64&&names.every(filename)&&
     new Set(names.map((n: string)=>n.toLowerCase())).size===names.length,'Invalid or duplicate artifact names');
@@ -134,7 +143,7 @@ async function scan(directory: string,names){
   }
   return result.sort(cmp);
 }
-function inspectProposal(p,pin: string,time: number){
+function inspectProposal(p:Proposal,pin: string,time: number){
   exact(p,'artifacts created expires format notBefore panel sequence sourceSHA256 version');
   check(p.format===format&&p.version===version&&p.panel===pin&&positive(p.sequence)&&hex(p.sourceSHA256),
     'Wrong version, panel or sequence');
@@ -150,7 +159,7 @@ function inspectProposal(p,pin: string,time: number){
     seen.add(row.name.toLowerCase());
   }
 }
-export async function draft({panel,pin,sequence,directory,names,time=now()}){
+export async function draft({panel,pin,sequence,directory,names,time=now()}:ReviewContext&{sequence:number,directory:string,names:string[]}){
   inspectPanel(panel,pin);
   const artifacts=await scan(directory,names);
   const proposal={format,version,panel:pin,sequence,sourceSHA256:manifest().sha256,artifacts,
@@ -159,12 +168,12 @@ export async function draft({panel,pin,sequence,directory,names,time=now()}){
   return {proposal,id:proposalId(proposal)};
 }
 
-async function matchFiles(p,directory: string){
+async function matchFiles(p:Proposal,directory: string){
   check(p.sourceSHA256===manifest().sha256,'Source manifest changed');
   const files=await scan(directory,p.artifacts.map(a=>a.name));
   check(canonical(p.artifacts)===canonical(files),'Release file digest mismatch');
 }
-function reserve(dir: string,p,id){
+function reserve(dir: string,p:Proposal,id:string){
   const prefix='intent-'+p.panel+'-';
   const previous=readdirSync(dir).filter(name=>name.startsWith(prefix));
   for(const file of previous){
@@ -178,7 +187,7 @@ function reserve(dir: string,p,id){
     check(read(path).id===id,'Already approved another package at this sequence');
   }else save(path,{id});
 }
-export async function approve({signerDir,password,panel,pin,proposal,id,directory,time=now()}){
+export async function approve({signerDir,password,panel,pin,proposal,id,directory,time=now()}:ReviewContext&{signerDir:string,password:string|undefined,proposal:Proposal,id:string,directory:string}){
   // Snapshot all authorization inputs before the first asynchronous file read.
   const p=structuredClone(proposal),roster=structuredClone(panel);
   const members=inspectPanel(roster,pin);
@@ -200,7 +209,7 @@ export async function approve({signerDir,password,panel,pin,proposal,id,director
     }finally{clear.fill(0)}
   });
 }
-export function assemble({panel,pin,proposal,approvals,time=now()}){
+export function assemble({panel,pin,proposal,approvals,time=now()}:ReviewContext&{proposal:Proposal,approvals:Approval[]}){
   const members=inspectPanel(panel,pin);
   inspectProposal(proposal,pin,time);
   check(Array.isArray(approvals)&&approvals.length>=threshold&&approvals.length<=ids.length,
@@ -215,7 +224,7 @@ export function assemble({panel,pin,proposal,approvals,time=now()}){
   }
   return {panel,proposal,approvals};
 }
-export async function verify({bundle,pin,minimumSequence,directory,time=now()}){
+export async function verify({bundle,pin,minimumSequence,directory,time=now()}:{bundle:Bundle,pin:string,minimumSequence:number,directory:string,time?:number}){
   const copy=structuredClone(bundle);
   exact(copy,'approvals panel proposal');
   const {proposal:p,approvals}=assemble({...copy,pin,time});

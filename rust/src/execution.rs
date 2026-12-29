@@ -1528,33 +1528,7 @@ fn check_list(txs: &[Value]) -> Result<()> {
 // Only signature checks are independent. Replay their results in input order
 // so a later bad signature never masks an earlier rejected state transition.
 fn verify_all(txs: &[Value]) -> Result<Vec<Result<String>>> {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4)
-        .min(txs.len());
-    let verify = |batch: &[Value]| batch.iter().map(authenticated_signer).collect::<Vec<_>>();
-    if workers < 2 {
-        return Ok(verify(txs));
-    }
-    std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for batch in txs.chunks(txs.len().div_ceil(workers)) {
-            handles.push(
-                std::thread::Builder::new()
-                    .stack_size(4 * 1024 * 1024)
-                    .spawn_scoped(scope, move || verify(batch))?,
-            );
-        }
-        let mut signers = Vec::with_capacity(txs.len());
-        for handle in handles {
-            signers.extend(
-                handle
-                    .join()
-                    .map_err(|_| "Transaction verifier interrupted")?,
-            );
-        }
-        Ok(signers)
-    })
+    crate::verify::ordered(txs, authenticated_signer)
 }
 
 /// Validate and execute one proposed block atomically against its authenticated
@@ -1590,6 +1564,11 @@ mod tests {
             .unwrap();
         let network = initial["network"].as_str().unwrap();
         let payment = payer.sign_transfer(network, 1, destination, 42, "Native transfer")?;
+        let later = payer.sign_transfer(network, 3, destination, 42, "Later nonce")?;
+        let mut damaged = payment.clone();
+        damaged["signature"] = json!("invalid");
+        let reason = apply_block(&initial, &[later, damaged], 1, 1).unwrap_err();
+        assert_eq!(reason.to_string(), "Nonce mismatch or signature downgrade");
         let before = state_root(&initial)?;
         assert_eq!(leader_order(&initial)?, [1, 2, 3, 4]);
         assert!(apply_block(&initial, &[], 2, 1).is_err());

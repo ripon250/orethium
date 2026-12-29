@@ -193,9 +193,12 @@ impl Seat {
         Ok(usize::from(quorum_for(self.cfg.transport_keys.len())?))
     }
     fn probe(&self, id: u8) -> Result<Session> {
-        let mut channel = self
+        let channel = self
             .mesh
             .connect_host(self.cfg.host(id), self.cfg.peer(id), id)?;
+        Self::observe(channel)
+    }
+    fn observe(mut channel: Channel) -> Result<Session> {
         let info: Info = serde_json::from_value(ask(&mut channel, json!({"op":"head"}))?)?;
         if !crate::valid_hash(&info.tip)
             || info.held.as_deref().is_some_and(|h| !crate::valid_hash(h))
@@ -209,13 +212,32 @@ impl Seat {
         Ok(Session { channel, info })
     }
     fn peers(&self) -> Vec<Session> {
+        self.round_peers(None)
+    }
+    fn round_peers(&self, warm: Option<&Progress>) -> Vec<Session> {
         thread::scope(|scope| {
             (1..=self.cfg.transport_keys.len() as u8)
                 .filter(|id| *id != self.id)
                 .filter_map(|id| {
                     thread::Builder::new()
                         .stack_size(8 << 20)
-                        .spawn_scoped(scope, move || self.probe(id))
+                        .spawn_scoped(scope, move || {
+                            // Only a read-only head request may be retried on
+                            // a fresh TLS connection. Give catch-up, changes
+                            // of roster and recovery a full frame budget.
+                            if let Some(head) = warm
+                                && let Some(channel) =
+                                    self.mesh.checkout(self.cfg.host(id), self.cfg.peer(id), id)
+                                && let Ok(session) = Self::observe(channel)
+                                && session.info.tip == head.tip
+                                && session.info.height == head.height
+                                && session.info.held.is_none()
+                                && session.info.permit.is_none()
+                            {
+                                return Ok(session);
+                            }
+                            self.probe(id)
+                        })
                         .ok()
                 })
                 .collect::<Vec<_>>()
@@ -336,7 +358,7 @@ impl Seat {
         if source != pinned && !(source.is_loopback() && pinned.is_loopback()) {
             return Err("Unenrolled operator source IP".into());
         }
-        for _ in 0..136 {
+        for _ in 0..crate::mesh::MAX_REQUESTS {
             let request = link.receive()?;
             let reply = match self.dispatch(link.peer(), serde_json::from_value(request)?) {
                 Ok(result) => json!({"result":result}),
@@ -385,7 +407,18 @@ impl Seat {
             .round
             .try_lock()
             .map_err(|_| "Another local round is active")?;
-        let mut peers = self.peers();
+        let warm = if !recovering && target.is_none() {
+            let chain = self.chain()?;
+            if !chain.active(&self.cfg)? {
+                return Err("This operator roster is inactive".into());
+            }
+            (chain.pending().is_none() && chain.permit().is_none())
+                .then(|| chain.progress())
+                .transpose()?
+        } else {
+            None
+        };
+        let mut peers = self.round_peers(warm.as_ref());
         let head = self.pull(&mut peers)?;
         if !self.chain()?.active(&self.cfg)? {
             return Err("This operator roster is inactive".into());
@@ -584,11 +617,25 @@ impl Seat {
         }
         body["votes"] = json!(votes);
         self.chain()?.commit(body.clone())?;
-        exchange_using(&mut peers, |channel| {
+        let acknowledgements = exchange_using(&mut peers, |channel| {
             send_certificate(&body, compact.contains(&channel.peer()), |request| {
                 ask(channel, request)
             })
         });
+        if warm.is_some() && body.get("handoff").is_none() {
+            for session in peers {
+                let id = session.channel.peer();
+                if compact.contains(&id)
+                    && acknowledgements.iter().any(|(seat, result)| {
+                        *seat == id
+                            && result["tip"] == body["hash"]
+                            && result["height"] == body["height"]
+                    })
+                {
+                    self.mesh.park(session.channel);
+                }
+            }
+        }
         Ok(body)
     }
 }

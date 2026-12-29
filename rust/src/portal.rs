@@ -7,6 +7,8 @@ use data_encoding::HEXLOWER;
 use rand::{TryRng, rngs::SysRng};
 use serde::Deserialize;
 use serde_json::{Value, json};
+#[path = "site.rs"]
+mod browser;
 use std::{
     collections::BTreeSet,
     io::{Read, Write},
@@ -174,6 +176,9 @@ impl Portal {
         }
         let id = q.id;
         self.expire();
+        if q.method == "oth_simulateActions" {
+            return Ok(gateway::submit(&mut self.sources, q, true));
+        }
         if q.method == "oth_submitActions" {
             let mine = q
                 .params
@@ -264,7 +269,7 @@ struct Frame {
     offset: usize,
     size: usize,
 }
-fn parse(raw: &[u8], port: u16) -> Result<Option<Frame>> {
+fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
     let mut headers = [httparse::EMPTY_HEADER; 48];
     let mut req = httparse::Request::new(&mut headers);
     let httparse::Status::Complete(offset) = req.parse(raw)? else {
@@ -333,6 +338,11 @@ fn parse(raw: &[u8], port: u16) -> Result<Option<Frame>> {
         ) => {}
         (Some("GET"), "/api/status" | "/api/committee" | "/api/block/0", None | Some(0))
             if !origin && !browser => {}
+        (Some("GET"), _, None | Some(0))
+            if website
+                && (browser::asset(path).is_some()
+                    || gateway::read_route(path)
+                    || path == "/api/capabilities") => {}
         (Some("POST"), "/rpc", Some(1..=MAX)) if json && origin && marker && same => {}
         (Some("POST"), "/api/mining/worker", Some(1..=1024))
             if json && !origin && !browser && !marker => {}
@@ -344,7 +354,7 @@ fn parse(raw: &[u8], port: u16) -> Result<Option<Frame>> {
         size: size.unwrap_or(0),
     }))
 }
-fn serve(socket: &mut TcpStream, shared: &Mutex<Portal>) -> Result<()> {
+fn serve(socket: &mut TcpStream, shared: &Mutex<Portal>, website: bool) -> Result<()> {
     let port = socket.local_addr()?.port();
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut buf = [0; 8192];
@@ -356,29 +366,30 @@ fn serve(socket: &mut TcpStream, shared: &Mutex<Portal>) -> Result<()> {
             return Err("Truncated headers".into());
         }
         end += n;
-        if let Some(f) = parse(&buf[..end], port)? {
+        if let Some(f) = parse(&buf[..end], port, website)? {
             break f;
         }
     };
     if end - frame.offset > frame.size {
         return Err("Unframed request".into());
     }
-    let asset = match frame.path.as_str() {
-        "/" => Some(("text/html", include_str!("portal.html"))),
-        "/portal.css" => Some(("text/css", include_str!("portal.css"))),
-        "/portal.js" => Some(("text/javascript", include_str!("../../web/portal.js"))),
-        "/crypto.js" => Some(("text/javascript", include_str!("../../web/crypto.js"))),
-        "/pow-worker.js" => Some(("text/javascript", include_str!("../../web/pow-worker.js"))),
+    let asset: Option<(&str, &[u8])> = match frame.path.as_str() {
+        "/" if !website => Some(("text/html", include_bytes!("portal.html"))),
+        "/portal.css" => Some(("text/css", include_bytes!("portal.css"))),
+        "/portal.js" => Some(("text/javascript", include_bytes!("../../web/portal.js"))),
+        "/crypto.js" => Some(("text/javascript", include_bytes!("../../web/crypto.js"))),
+        "/pow-worker.js" => Some(("text/javascript", include_bytes!("../../web/pow-worker.js"))),
+        path if website => browser::asset(path),
         _ => None,
     };
     if let Some((mime, data)) = asset {
         socket.set_write_timeout(Some(Duration::from_secs(6)))?;
         write!(
             socket,
-            "HTTP/1.1 200 OK\r\nContent-Type: {mime}; charset=utf-8\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
+            "HTTP/1.1 200 OK\r\nContent-Type: {mime}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nReferrer-Policy: no-referrer\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\nCross-Origin-Opener-Policy: same-origin\r\nContent-Security-Policy: default-src 'none'; script-src 'self'; connect-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; worker-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'\r\n\r\n",
             data.len()
         )?;
-        return Ok(socket.write_all(data.as_bytes())?);
+        return Ok(socket.write_all(data)?);
     }
     let mut body = vec![0; frame.size];
     body[..end - frame.offset].copy_from_slice(&buf[frame.offset..end]);
@@ -389,6 +400,10 @@ fn serve(socket: &mut TcpStream, shared: &Mutex<Portal>) -> Result<()> {
         match frame.path.as_str() {
             "/rpc" => (200, app.rpc(&body)?),
             "/api/mining/worker" => app.worker(serde_json::from_slice(&body)?)?,
+            path if website && (gateway::read_route(path) || path == "/api/capabilities") => {
+                gateway::read(&mut app.sources, path)
+                    .unwrap_or((503, json!({"error":"Verified read unavailable"})))
+            }
             path => (200, app.registration(path)?),
         }
     };
@@ -402,6 +417,15 @@ impl Drop for Permit {
     }
 }
 pub fn portal(args: &[String]) -> Result<()> {
+    run(args, false)
+}
+
+/// Website and wallet share one genesis-pinned, monotonically replayed view.
+pub fn site(args: &[String]) -> Result<()> {
+    run(args, true)
+}
+
+fn run(args: &[String], website: bool) -> Result<()> {
     let supervised = args.last().is_some_and(|a| a == "--supervised");
     let args = if supervised {
         &args[..args.len() - 1]
@@ -446,7 +470,7 @@ pub fn portal(args: &[String]) -> Result<()> {
         let portal = shared.clone();
         thread::Builder::new().stack_size(8 << 20).spawn(move || {
             let _permit = permit;
-            if serve(&mut stream, &portal).is_err() {
+            if serve(&mut stream, &portal, website).is_err() {
                 let _ = http::respond(&mut stream, 400, json!({"error":"Portal request rejected"}));
             }
         })?;
@@ -460,7 +484,7 @@ mod tests {
     #[test]
     fn only_same_origin_browser_requests_can_operate_the_wallet() {
         let req = "POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:19099\r\nOrigin: http://127.0.0.1:19099\r\nSec-Fetch-Site: same-origin\r\nX-OTH-Portal: 1\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n";
-        assert!(parse(req.as_bytes(), 19099).unwrap().is_some());
+        assert!(parse(req.as_bytes(), 19099, false).unwrap().is_some());
         for (a, b) in [
             ("same-origin", "same-site"),
             ("Origin: http", "Origin: https"),
@@ -471,7 +495,46 @@ mod tests {
             ("X-OTH-Portal: 1", "Transfer-Encoding: chunked"),
             ("Host:", "Host: example\r\nHost:"),
         ] {
-            assert!(parse(req.replace(a, b).as_bytes(), 19099).is_err());
+            assert!(parse(req.replace(a, b).as_bytes(), 19099, false).is_err());
+            assert!(parse(req.replace(a, b).as_bytes(), 19099, true).is_err());
+        }
+    }
+    #[test]
+    fn website_exposes_only_bundled_views_and_typed_reads() {
+        let check = |path: &str, website| {
+            let request = format!(
+                "GET {path} HTTP/1.1\r\nHost: 127.0.0.1:20024\r\nSec-Fetch-Site: same-origin\r\n\r\n"
+            );
+            parse(request.as_bytes(), 20024, website).is_ok_and(|header| header.is_some())
+        };
+        for path in [
+            "/wallet",
+            "/mining",
+            "/explorer",
+            "/developers",
+            "/network",
+            "/tokens",
+            "/api/head",
+            "/api/overview",
+            "/api/token/EXAMPLE",
+            "/api/capabilities",
+        ] {
+            assert!(check(path, true));
+            assert!(!check(path, false));
+        }
+        for path in [
+            "/rpc",
+            "/api/token/oth",
+            "/api/portfolio/invalid",
+            "/api/submit",
+            "/api/mining/worker",
+            "/api/overview?tip=old",
+            "/assets/../portal.rs",
+            "/wallet/",
+            "/api/block/0",
+            "/api/committee",
+        ] {
+            assert!(!check(path, true));
         }
     }
     #[test]

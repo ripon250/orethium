@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b0b16">
+  <title>Orethium · Native network</title>
+  <link rel="icon" href="/assets/oth.png">
+  <link rel="stylesheet" href="/native-site.css">
+  <script type="module" src="/native-site.js"></script>
+</head>
+<body>
+  <header id="header"></header>
+  <main id="main">
+    <div class="wrap">
+      <div id="opening"></div>
+      <aside id="connection" role="status">Connecting to the local network…</aside>
+      <div id="metrics"></div>
+      <section id="lookup" class="panel" hidden>
+        <form>
+          <label>Search the verified index<input id="term" maxlength="64" required placeholder="OTH address, transaction ID or token symbol" autocomplete="off" spellcheck="false"></label>
+          <button type="submit" class="btn primary">Search</button>
+        </form>
+        <pre id="answer" aria-live="polite" hidden></pre>
+      </section>
+      <section id="funding" class="panel" hidden>
+        <h2>Request 1,000 test OTH</h2>
+        <p>Open your <a href="/wallet">local wallet</a> and copy its full mixed-case address. Send the address and the genesis hash below to your local operator. Only the operator can authorize funding.</p>
+        <p>Operators can fund one address from their enrolled cluster with the following command. Supply the secret through standard input. Check the recipient, network and next treasury nonce first.</p>
+        <pre>oth cluster fund DIRECTORY COMMITMENT ADDRESS NONCE</pre>
+        <p>Never send a private key, passphrase or backup to anyone.</p>
+      </section>
+      <section id="guide" class="panel" hidden>
+        <h2>Verified HTTP reads</h2>
+        <p>These same-origin endpoints use the local Rust replica. Check the genesis and tip before combining results. OTH amounts use integer millionths.</p>
+        <div id="routes"></div>
+        <h2>Signed application actions</h2>
+        <p>Use the operator gateway from a local SDK. Browser submissions on this site require same-origin JSON requests with X-OTH-Portal set to 1. The parameters are a verified tip hash and an ordered list of 1–48 signed Suite 04 envelopes, subject to the byte limit.</p>
+        <pre>oth_simulateActions [tip, transactions]
+oth_submitActions   [tip, transactions]</pre>
+        <p>Simulation calculates a provisional state root without broadcasting. Time or tip changes may change the outcome. After an uncertain submission, reconcile the original IDs before retrying.</p>
+        <a href="/api/capabilities" class="btn compact">Supported actions ↗</a>
+      </section>
+      <section id="items" class="panel" hidden>
+        <h2 id="list-heading"></h2>
+        <div id="entries"></div>
+        <button id="next" class="btn compact" hidden>Next page</button>
+      </section>
+      <section id="identity" class="panel"><h2>Network identity</h2><dl id="identity-fields"></dl></section>
+    </div>
+  </main>
+  <footer id="footer"><div class="wrap foot">Orethium · Rust Devnet · Test assets only <a href="/developers" class="btn compact">Developer guide ↗</a></div></footer>
+</body>
+</html>

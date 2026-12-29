@@ -1,3 +1,4 @@
+mod storage;
 use orethium_local::{
     Account, Client, DEFAULT_PORT, ERA_COUNT, REWARD_SLOTS, Result, SUPPLY, format_oth, parse_oth,
     valid_address,
@@ -9,6 +10,9 @@ use std::{
 };
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
+  oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
+  oth archive verify|split|join   Verify and transfer a pinned public archive
+  oth site GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Integrated Rust Devnet site
   oth portal GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Local wallet and paired mining
   oth pool credential FILE          Create a new private pool capability
   oth pool serve GENESIS_PIN SOURCE_PORT LISTEN_PORT CONFIG   Local work and settlement service
@@ -103,6 +107,11 @@ fn run() -> Result<()> {
     let command = args.first().map_or("help", String::as_str);
     let params = &args[args.len().min(1)..];
     match (command, params) {
+        #[cfg(feature = "node")]
+        ("archive", args) => orethium_local::archive::command(args)?,
+        ("storage", args) => storage::command(args)?,
+        #[cfg(feature = "node")]
+        ("site", args) => orethium_local::rpc::site(args)?,
         #[cfg(feature = "node")]
         ("portal", args) => orethium_local::rpc::portal(args)?,
         #[cfg(feature = "node")]

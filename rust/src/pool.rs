@@ -1,4 +1,4 @@
-//! Single-operator, ephemeral development pool. Only signed, paired claim and
+//! Single-operator, journaled development pool. Only signed, paired claim and
 //! payout transactions cross the validator boundary. No signing keys here.
 use crate::{
     CHAIN_ID, Client, Result, miner, next_transaction_sequence,
@@ -19,6 +19,10 @@ use std::{
     time::{Duration, Instant},
 };
 use zeroize::Zeroizing;
+
+#[path = "settlements.rs"]
+mod settlements;
+use settlements::Entry;
 
 const RANGE: u32 = 65_536;
 const LIMIT: usize = 160 * 1024;
@@ -97,7 +101,7 @@ impl Config {
     }
 }
 
-#[derive(Deserialize, PartialEq, Clone)]
+#[derive(Deserialize, Serialize, PartialEq, Clone)]
 #[serde(deny_unknown_fields)]
 struct Packet {
     round: String,
@@ -342,6 +346,7 @@ fn verify_pair(orders: &[Value; 2], signed: &[Signed; 2]) -> Result<Vec<Value>> 
 }
 
 struct Service {
+    log: settlements::Log,
     cfg: Config,
     source: Client,
     replica: Replica,
@@ -352,7 +357,22 @@ struct Service {
 
 impl Service {
     fn request(&mut self, role: Role, call: Call) -> Result<Value> {
+        if self.log.failed {
+            return Err("Pool journal fault. Stop and inspect".into());
+        }
         let head = self.replica.sync(&self.source)?;
+        if self.uncertain
+            && role == Role::Operator
+            && matches!(call, Call::Status {})
+            && let Ok(confirmed) = settlements::reconcile(&self.source, &self.cfg, &self.receipt)
+        {
+            self.log.record(Entry::Paid {
+                head: confirmed.clone(),
+            })?;
+            self.receipt["head"] = confirmed;
+            self.receipt["confirmed"] = json!(true);
+            self.uncertain = false;
+        }
         let account = self.replica.account(&self.cfg.from)?;
         let state = self.replica.state();
         let emission = http::emission(state)?;
@@ -367,7 +387,14 @@ impl Service {
                 r.network != head.network || r.sequence != seq || r.epoch != epoch || r.bits != bits
             })
         {
-            self.round = Some(Round::new(&self.cfg, &head.network, seq, epoch, bits)?);
+            let round = Round::new(&self.cfg, &head.network, seq, epoch, bits)?;
+            self.log.record(Entry::Begin {
+                network: head.network.clone(),
+                sequence: seq,
+                epoch,
+                bits,
+            })?;
+            self.round = Some(round);
         }
         let round = self.round.as_mut().ok_or("Missing round")?;
         let ready = !self.uncertain
@@ -400,8 +427,22 @@ impl Service {
             return Err("No full slot or account not ready".into());
         }
         match (role, call) {
-            (Role::Worker(i), Call::Job {}) => round.issue(&self.cfg, i),
-            (Role::Worker(i), Call::Submit { packet }) => round.accept(&self.cfg, i, packet),
+            (Role::Worker(i), Call::Job {}) => {
+                let assigned = round.logs[i].pending.is_some();
+                let reply = round.issue(&self.cfg, i)?;
+                if !assigned {
+                    self.log.record(Entry::Assign { worker: i })?;
+                }
+                Ok(reply)
+            }
+            (Role::Worker(i), Call::Submit { packet }) => {
+                let replay = round.logs[i].last.as_ref() == Some(&packet);
+                let reply = round.accept(&self.cfg, i, packet.clone())?;
+                if !replay {
+                    self.log.record(Entry::Shares { worker: i, packet })?;
+                }
+                Ok(reply)
+            }
             (Role::Operator, Call::Orders {}) => Ok(json!({"round":round.id,"tip":head.tip,
                 "reward":reward,"orders":round.orders(&self.cfg,reward)?})),
             (Role::Operator, Call::Settle { tip, transactions }) if tip == head.tip => {
@@ -410,7 +451,12 @@ impl Service {
                 // a successful commit. Do not unlock another broadcast on error.
                 self.receipt = json!({"round":round.id,"claim":txs[0]["id"],"payout":txs[1]["id"],
                     "previousTip":tip,"reward":reward,"payments":txs[1]["action"]["payments"],
+                    "height":head.height+1,"nonce":transactions[1].nonce,
+                    "expectedMined":account["mined"].as_u64().and_then(|v| v.checked_add(reward)).ok_or("Invalid mined total")?,
                     "confirmed":false});
+                self.log.record(Entry::Pending {
+                    receipt: self.receipt.clone(),
+                })?;
                 self.uncertain = true;
                 let approved = node::submit_verified(&mut self.replica, self.source.port, txs)?;
                 let after = self.replica.account(&self.cfg.from)?;
@@ -423,6 +469,9 @@ impl Service {
                 {
                     return Err("Unexpected settlement outcome".into());
                 }
+                self.log.record(Entry::Paid {
+                    head: json!(approved),
+                })?;
                 self.receipt["head"] = json!(approved);
                 self.receipt["confirmed"] = json!(true);
                 self.uncertain = false;
@@ -552,13 +601,20 @@ pub fn command(args: &[String]) -> Result<()> {
         return Err("Use a dedicated empty, non-treasury claimant".into());
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, bind_port))?;
+    let mut path = std::path::Path::new(file).canonicalize()?.into_os_string();
+    path.push(".poolstate");
+    let (log, recovered) = settlements::Log::open(std::path::Path::new(&path), &cfg, &bytes)?;
+    if !recovered.uncertain && !recovered.receipt.is_null() {
+        settlements::reconcile(&source, &cfg, &recovered.receipt)?;
+    }
     let mut service = Service {
+        log,
         cfg,
         source,
         replica,
-        round: None,
-        uncertain: false,
-        receipt: Value::Null,
+        round: recovered.round,
+        uncertain: recovered.uncertain,
+        receipt: recovered.receipt,
     };
     println!(
         "{}",

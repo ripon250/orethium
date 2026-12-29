@@ -1,6 +1,8 @@
 //! Local validator client and offline transfer signing. Amounts are integer micro-OTH.
 
 #[cfg(feature = "node")]
+pub mod archive;
+#[cfg(feature = "node")]
 pub mod cluster;
 pub mod execution;
 #[cfg(feature = "node")]

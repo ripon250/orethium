@@ -15,7 +15,7 @@ pub use dashboard::explorer;
 #[path = "portal.rs"]
 mod application;
 #[cfg(feature = "node")]
-pub use application::portal;
+pub use application::{portal, site};
 
 #[cfg(feature = "node")]
 #[path = "reader.rs"]
@@ -118,6 +118,7 @@ impl Sources {
         if !matches!(
             method,
             "oth_getHead"
+                | "oth_getOverview"
                 | "oth_getAccount"
                 | "oth_getSupply"
                 | "oth_getStake"
@@ -144,6 +145,31 @@ impl Sources {
         };
         let result = match (method, params) {
             ("oth_getHead", []) => json!({"head":progress}),
+            #[cfg(feature = "node")]
+            ("oth_getOverview", []) => {
+                // One refresh and one immutable tip for the entire landing page.
+                let state = self.replica.state();
+                let Some(index) = self.replica.recent.as_ref() else {
+                    return failure(id, -32002, "History index unavailable");
+                };
+                let Ok(mut view) = index.query(&progress, "oth_recentBlocks", &[json!(12)]) else {
+                    return failure(id, -32002, "Recent history unavailable");
+                };
+                let Ok(stake) = crate::views::state_query(&self.replica, "oth_getStake", &[])
+                else {
+                    return failure(id, -32002, "Stake data unavailable");
+                };
+                let Ok(emission) = crate::node::http::emission(state) else {
+                    return failure(id, -32002, "Mining data unavailable");
+                };
+                view["stake"] = stake;
+                view["emission"] = emission;
+                view["supply"] =
+                    json!({"cap":state["supply"],"issued":state["issued"],"decimals":6});
+                view["suite"] = json!(4);
+                view["publicLaunch"] = json!(false);
+                view
+            }
             ("oth_getAccount", [Value::String(address)]) if valid_address(address) => {
                 let Ok(row) = self.replica.account(address) else {
                     return failure(id, -32602, "Invalid account");

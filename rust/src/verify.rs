@@ -14,9 +14,22 @@ use serde_json::{Value, json};
 use sha3::{Digest, Sha3_256};
 use slh_dsa::{Sha2_128s, Sha2_192f};
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 #[path = "validator.rs"]
 pub mod validator;
+#[cfg(feature = "node")]
+#[path = "verify_workers.rs"]
+mod workers;
+
+#[cfg(feature = "node")]
+pub(crate) use workers::ordered;
+
+// Mobile/FFI builds cannot leave threads running after unloading a library.
+#[cfg(not(feature = "node"))]
+pub(crate) fn ordered<T, U>(items: &[T], check: fn(&T) -> U) -> Result<Vec<U>> {
+    Ok(items.iter().map(check).collect())
+}
 
 const PREFIX: &str = "ORETHIUM/LOCAL-QUORUM/1/";
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
@@ -32,9 +45,10 @@ const MAX_SIG_B64: usize = (1 + ML_SIG + FAST_SIG).div_ceil(3) * 4;
 
 // Bonded seats stay fixed. The operator for each seat can change only by
 // certificate. Signed vote bytes include the seat and candidate block hash.
+#[derive(Clone)]
 struct ValidatorKey {
-    ml: PublicKey,
-    slh: Option<SecondKey>,
+    ml: Arc<PublicKey>,
+    slh: Option<Arc<SecondKey>>,
 }
 
 enum SecondKey {
@@ -82,7 +96,7 @@ impl SecondKey {
 
 impl ValidatorKey {
     fn suite(&self) -> u8 {
-        self.slh.as_ref().map_or(0, SecondKey::tag)
+        self.slh.as_deref().map_or(0, SecondKey::tag)
     }
 }
 
@@ -293,7 +307,7 @@ fn validator_keys(keys: &[String]) -> Result<Vec<ValidatorKey>> {
         }
         let key = match bytes.first() {
             Some(0x30) => ValidatorKey {
-                ml: parse_key(encoded)?,
+                ml: Arc::new(parse_key(encoded)?),
                 slh: None,
             },
             Some(3 | 4) if bytes.len() > 1 + ML_KEY => {
@@ -302,8 +316,8 @@ fn validator_keys(keys: &[String]) -> Result<Vec<ValidatorKey>> {
                     return Err("Validator key component reused".into());
                 }
                 ValidatorKey {
-                    ml: raw_ml(ml)?,
-                    slh: Some(SecondKey::decode(bytes[0], slh)?),
+                    ml: Arc::new(raw_ml(ml)?),
+                    slh: Some(Arc::new(SecondKey::decode(bytes[0], slh)?)),
                 }
             }
             _ => return Err("Unsupported validator suite".into()),
@@ -539,30 +553,62 @@ pub fn authenticated_signer(tx: &Value) -> Result<String> {
     verify_wallet(public_key, &bytes, sig)
 }
 
+#[derive(Clone)]
+struct Ballot {
+    key: ValidatorKey,
+    message: String,
+    signature: String,
+}
+
+impl Ballot {
+    fn verify(&self) -> Result<()> {
+        let key = &self.key;
+        let message = self.message.as_bytes();
+        if let Some(slh) = &key.slh {
+            if self.signature.len() != (1 + ML_SIG + slh.signature_size()).div_ceil(3) * 4 {
+                return Err("Expected a hybrid validator signature".into());
+            }
+            let bytes = BASE64.decode(self.signature.as_bytes())?;
+            if bytes.first() != Some(&slh.tag()) || BASE64.encode(&bytes) != self.signature {
+                return Err("Invalid hybrid vote encoding".into());
+            }
+            verify_hybrid(&key.ml, slh, message, &bytes[1..])
+        } else {
+            check_signature(&key.ml, message, &self.signature)
+        }
+    }
+}
+
 fn verify_votes(block: &Block, keys: &[ValidatorKey]) -> Result<()> {
     let threshold = usize::from(quorum_for(keys.len())?);
     if !(threshold..=keys.len()).contains(&block.votes.len()) {
         return Err("Vote count outside committee quorum bounds".into());
     }
     let mut seen = BTreeSet::new();
+    let mut jobs = Vec::with_capacity(block.votes.len());
+    // A structural rejection belongs after all earlier signature checks.
+    // Bind each job to this block and the exact seat's immutable public keys.
+    let mut rejection = None;
     for vote in &block.votes {
         if !(1..=keys.len()).contains(&usize::from(vote.id)) || !seen.insert(vote.id) {
-            return Err("Unexpected validator ID or duplicate vote".into());
+            rejection = Some("Unexpected validator ID or duplicate vote");
+            break;
         }
-        let message = format!("{PREFIX}VOTE\0{}\0{}", vote.id, block.hash);
-        let key = &keys[vote.id as usize - 1];
-        if let Some(slh) = &key.slh {
-            if vote.signature.len() != (1 + ML_SIG + slh.signature_size()).div_ceil(3) * 4 {
-                return Err("Expected a hybrid validator signature".into());
-            }
-            let bytes = BASE64.decode(vote.signature.as_bytes())?;
-            if bytes.first() != Some(&slh.tag()) || BASE64.encode(&bytes) != vote.signature {
-                return Err("Invalid hybrid vote encoding".into());
-            }
-            verify_hybrid(&key.ml, slh, message.as_bytes(), &bytes[1..])?;
-        } else {
-            check_signature(&key.ml, message.as_bytes(), &vote.signature)?;
+        if vote.signature.len() > MAX_SIG_B64 {
+            rejection = Some("Oversized validator signature");
+            break;
         }
+        jobs.push(Ballot {
+            key: keys[vote.id as usize - 1].clone(),
+            message: format!("{PREFIX}VOTE\0{}\0{}", vote.id, block.hash),
+            signature: vote.signature.clone(),
+        });
+    }
+    for checked in ordered(&jobs, Ballot::verify)? {
+        checked?;
+    }
+    if let Some(error) = rejection {
+        return Err(error.into());
     }
     Ok(())
 }
@@ -1834,6 +1880,49 @@ mod tests {
     }
 
     #[test]
+    fn hybrid_votes_check_every_seat_and_reject_each_modified_component() -> Result<()> {
+        let mut block = Block {
+            handoff: None,
+            height: 1,
+            hash: "a".repeat(64),
+            prev_hash: "b".repeat(64),
+            timestamp: 1,
+            state_root: "c".repeat(64),
+            txs: vec![],
+            votes: vec![],
+        };
+        let mut public = Vec::new();
+        for id in 1..=7 {
+            let signer = crate::HybridSigningKey::generate()?;
+            public.push(BASE64.encode(&signer.public_key()));
+            let message = format!("{PREFIX}VOTE\0{id}\0{}", block.hash);
+            let signature = BASE64.encode(&signer.sign_envelope(message.as_bytes())?);
+            block.votes.push(Vote { id, signature });
+        }
+        let keys = validator_keys(&public)?;
+        verify_votes(&block, &keys)?;
+        for index in 0..7 {
+            let original = block.votes[index].signature.clone();
+            for offset in [1, 1 + ML_SIG] {
+                let mut bytes = BASE64.decode(original.as_bytes())?;
+                bytes[offset] ^= 1;
+                block.votes[index].signature = BASE64.encode(&bytes);
+                assert!(verify_votes(&block, &keys).is_err());
+            }
+            block.votes[index].signature = original;
+        }
+        block.votes.truncate(5);
+        verify_votes(&block, &keys)?;
+        block.votes[4].id = 1;
+        block.votes[0].signature.clear();
+        assert_eq!(
+            verify_votes(&block, &keys).unwrap_err().to_string(),
+            "Expected a hybrid validator signature"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn three_distinct_votes_are_required_and_bound_to_the_block() {
         use ml_dsa::{Generate, Keypair, Signer, SigningKey};
         let mut block = Block {
@@ -1857,7 +1946,7 @@ mod tests {
                     signature: BASE64.encode(&signature),
                 });
                 ValidatorKey {
-                    ml: signing.verifying_key(),
+                    ml: Arc::new(signing.verifying_key()),
                     slh: None,
                 }
             })

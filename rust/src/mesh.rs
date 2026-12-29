@@ -31,7 +31,7 @@ use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -43,6 +43,12 @@ const FRAME_LIMIT: usize = 5 * 1024 * 1024;
 const AUTH_BYTES: usize = 38_974;
 const AUTH_DEADLINE: Duration = Duration::from_secs(10);
 const IO_DEADLINE: Duration = Duration::from_secs(15);
+// Keep at most one outgoing TLS stream per enrolled peer. Reauthenticate
+// before the listener's 136-request limit or its per-frame idle timeout.
+pub(crate) const MAX_REQUESTS: usize = 136;
+const REUSE_REQUESTS: usize = 120;
+const MAX_IDLE: Duration = Duration::from_secs(8);
+const MAX_LIFETIME: Duration = Duration::from_secs(30);
 // Loopback gets a short timeout. A dead Windows listener can otherwise
 // consume several seconds per priority probe before a replacement can vote.
 const CONNECT_LIMIT: Duration = Duration::from_millis(350);
@@ -299,6 +305,9 @@ impl PeerFrame {
 pub struct Channel {
     peer: u8,
     wire: Option<Wire>,
+    owner: Arc<()>,
+    opened: Instant,
+    sent: usize,
 }
 
 impl Channel {
@@ -317,6 +326,7 @@ impl Channel {
         frame.write_all(&u32::try_from(bytes.len())?.to_be_bytes())?;
         frame.write_all(bytes)?;
         frame.flush()?;
+        self.sent = self.sent.saturating_add(1);
         self.wire = Some(wire);
         Ok(())
     }
@@ -351,6 +361,8 @@ pub struct Mesh {
     roster: [u8; 32],
     server: Arc<ServerConfig>,
     clients: Vec<Arc<ClientConfig>>,
+    owner: Arc<()>,
+    idle: Mutex<Vec<Option<(Instant, Channel)>>>,
 }
 
 fn provider() -> Result<Arc<CryptoProvider>> {
@@ -454,7 +466,45 @@ impl Mesh {
             roster,
             server: Arc::new(server),
             clients,
+            owner: Arc::new(()),
+            idle: Mutex::new((0..tls_keys.len()).map(|_| None).collect()),
         })
+    }
+
+    // Only the proposer returns outgoing channels after verified finality
+    // and a matching commit acknowledgement. Never cache a head or any vote.
+    pub(crate) fn park(&self, channel: Channel) {
+        if !Arc::ptr_eq(&channel.owner, &self.owner)
+            || channel.sent >= REUSE_REQUESTS
+            || channel.opened.elapsed() >= MAX_LIFETIME
+            || !matches!(channel.wire, Some(Wire::Outgoing(_)))
+        {
+            return;
+        }
+        if let Ok(mut idle) = self.idle.lock()
+            && let Some(slot) = idle.get_mut(usize::from(channel.peer - 1))
+        {
+            *slot = Some((Instant::now(), channel));
+        }
+    }
+
+    pub(crate) fn checkout(&self, host: Ipv4Addr, port: u16, id: u8) -> Option<Channel> {
+        // Ownership is exclusive. No mutex is held during a network operation.
+        let (since, channel) = self
+            .idle
+            .lock()
+            .ok()?
+            .get_mut(usize::from(id.checked_sub(1)?))?
+            .take()?;
+        let Some(Wire::Outgoing(link)) = &channel.wire else {
+            return None;
+        };
+        (channel.peer == id
+            && Arc::ptr_eq(&channel.owner, &self.owner)
+            && since.elapsed() < MAX_IDLE
+            && channel.opened.elapsed() < MAX_LIFETIME
+            && link.sock.stream.peer_addr().ok()? == SocketAddr::from((host, port)))
+        .then_some(channel)
     }
 
     fn identify(&self, tls: &CommonState) -> Result<u8> {
@@ -529,6 +579,9 @@ impl Mesh {
         Ok(Channel {
             peer,
             wire: Some(wire),
+            owner: self.owner.clone(),
+            opened: Instant::now(),
+            sent: 0,
         })
     }
 
@@ -551,6 +604,9 @@ impl Mesh {
         Ok(Channel {
             peer,
             wire: Some(wire),
+            owner: self.owner.clone(),
+            opened: Instant::now(),
+            sent: 0,
         })
     }
 
@@ -651,6 +707,67 @@ mod tests {
         let worker = thread::spawn(move || b.accept(listener.accept().unwrap().0));
         let caller = a.connect(port, 2).unwrap();
         (caller, worker.join().unwrap().unwrap())
+    }
+
+    #[test]
+    fn live_stream_is_exclusive_bound_to_mesh_and_expires() -> Result<()> {
+        let roster = Fixture::new();
+        let caller = roster.seat(1)?;
+        let replacement = roster.seat(1)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let peer = roster.seat(2)?;
+        let server = thread::spawn(move || -> Result<()> {
+            let mut link = peer.accept(listener.accept()?.0)?;
+            for height in 1..=3 {
+                assert_eq!(link.receive()?, json!({"op":"head"}));
+                link.send(&json!({"height":height}))?;
+            }
+            Ok(())
+        });
+        let mut channel = caller.connect(port, 2)?;
+        let take = || caller.checkout(Ipv4Addr::LOCALHOST, port, 2);
+        for height in 1..=3 {
+            channel.send(&json!({"op":"head"}))?;
+            assert_eq!(channel.receive()?, json!({"height":height}));
+            caller.park(channel);
+            assert!(caller.checkout(Ipv4Addr::LOCALHOST, port, 3).is_none());
+            channel = take().expect("expected the live link");
+            assert!(take().is_none());
+        }
+        server.join().unwrap()?;
+        replacement.park(channel);
+        assert!(replacement.checkout(Ipv4Addr::LOCALHOST, port, 2).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn only_live_links_with_a_request_budget_can_be_parked() -> Result<()> {
+        let roster = Fixture::new();
+        let caller = roster.seat(1)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let peer = roster.seat(2)?;
+        let server = thread::spawn(move || -> Result<()> {
+            for _ in 0..3 {
+                peer.accept(listener.accept()?.0)?;
+            }
+            Ok(())
+        });
+        let take = || caller.checkout(Ipv4Addr::LOCALHOST, port, 2);
+        let mut exhausted = caller.connect(port, 2)?;
+        exhausted.sent = REUSE_REQUESTS;
+        caller.park(exhausted);
+        assert!(take().is_none());
+        let mut old = caller.connect(port, 2)?;
+        old.opened -= MAX_LIFETIME;
+        caller.park(old);
+        assert!(take().is_none());
+        caller.park(caller.connect(port, 2)?);
+        assert!(caller.checkout(Ipv4Addr::LOCALHOST, 0, 2).is_none());
+        assert!(take().is_none());
+        server.join().unwrap()?;
+        Ok(())
     }
 
     #[test]

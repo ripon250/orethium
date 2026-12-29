@@ -30,3 +30,6 @@ button:hover:enabled{transform:translateY(-1px);filter:brightness(1.13)}button:d
 dialog{width:min(92vw,520px);color:white}dialog::backdrop{background:#040819d9}footer{color:#8599b7}
 @media(max-width:730px){main{padding:0 13px 20px}.columns{grid-template-columns:1fr}.feature{align-items:stretch;flex-direction:column}.quantity{text-align:left}.brand{font-size:15px;gap:6px}.brand i{width:22px}header{flex-wrap:wrap;gap:8px}#connection{order:3;width:100%}article,.feature,.ledger{padding:19px}footer{font-size:10px}button{font-size:11px;padding:11px}}
 @media(prefers-reduced-motion:reduce){button{transition:none}button:hover:enabled{transform:none}}
+#site-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
+#site-links a{color:#c3d6f2;border:1px solid var(--b);padding:6px 12px;border-radius:8px;font-size:12px;text-decoration:none}
+#site-links a:focus-visible,#site-links a:hover{color:var(--m);border-color:currentColor}

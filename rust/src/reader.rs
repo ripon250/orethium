@@ -53,6 +53,83 @@ fn relay(source: &mut Sources, query: super::Query) -> Value {
     submit(source, query, false)
 }
 
+// New execution opcodes must opt into the public application gateway. Key
+// rotation, admin operations and treasury permissions are deliberately absent.
+const ACTIONS: &[&str] = &[
+    "transfer",
+    "multiTransfer",
+    "stake",
+    "unstake",
+    "claimRewards",
+    "mine",
+    "createToken",
+    "sendToken",
+    "approveToken",
+    "transferFromToken",
+    "revokeToken",
+    "burnToken",
+    "lockToken",
+    "unlockToken",
+    "issueNft",
+    "transferNft",
+    "createPool",
+    "swap",
+    "addLiquidity",
+    "removeLiquidity",
+    "swapRoute",
+    "placeOrder",
+    "fillOrder",
+    "cancelOrder",
+    "createEscrow",
+    "claimEscrow",
+    "refundEscrow",
+    "fundStream",
+    "claimStream",
+    "fundMilestone",
+    "releaseMilestone",
+    "refundMilestone",
+    "publish",
+    "registerName",
+    "renewName",
+    "offerName",
+    "cancelName",
+    "acceptName",
+    "sendName",
+    "certifyFile",
+    "revokeFile",
+    "requestPay",
+    "sealedNote",
+    "proposeChange",
+    "voteChange",
+    "deploy",
+    "call",
+];
+
+/// Run the same execution and authorization rules against an immutable parent.
+/// This path must never relay the envelope or insert a transaction into a queue.
+fn simulate(source: &Sources, head: &Progress, rows: &[Value]) -> Result<Value> {
+    let state = source.replica.state();
+    crate::journal::require_suite04(&json!({"txs":rows}))?;
+    let wall: u64 = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?;
+    let timestamp = wall.max(
+        state["timestamp"]
+            .as_u64()
+            .ok_or("Missing timestamp")?
+            .checked_add(1)
+            .ok_or("Timestamp overflow")?,
+    );
+    let height = head.height.checked_add(1).ok_or("Height overflow")?;
+    let next = crate::execution::apply_block(state, rows, height, timestamp)?;
+    Ok(
+        json!({"head":head,"simulation":true,"submitted":false,"projectedHeight":height,
+        "timestamp":timestamp,"projectedStateRoot":crate::execution::state_root(&next)?,
+        "issued":next["issued"],"ids":rows.iter().map(|tx|&tx["id"]).collect::<Vec<_>>()}),
+    )
+}
+
 /// The browser and operator gateway share the same verified submit path.
 /// The legacy transfer-only method keeps its original action restrictions.
 pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -> Value {
@@ -72,18 +149,9 @@ pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -
         || !(1..=48).contains(&rows.len())
         || rows.iter().any(|tx| {
             if actions {
-                !matches!(
-                    tx["action"]["type"].as_str(),
-                    Some(
-                        "transfer"
-                            | "multiTransfer"
-                            | "stake"
-                            | "unstake"
-                            | "claimRewards"
-                            | "sendToken"
-                            | "mine"
-                    )
-                )
+                !tx["action"]["type"]
+                    .as_str()
+                    .is_some_and(|name| ACTIONS.contains(&name))
             } else {
                 tx["action"]["type"] != "transfer"
             }
@@ -102,6 +170,12 @@ pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -
     if &head.tip != tip {
         return super::failure(id, -32003, "Stale preflight tip");
     }
+    if query.method == "oth_simulateActions" {
+        return match simulate(source, &head, rows) {
+            Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+            Err(_) => super::failure(id, -32005, "Simulation rejected. Nothing submitted"),
+        };
+    }
     let ids: Vec<_> = rows.iter().map(|tx| tx["id"].clone()).collect();
     match crate::node::submit_verified(&mut source.replica, port, rows.clone()) {
         Ok(next) => {
@@ -116,8 +190,10 @@ pub(super) fn submit(source: &mut Sources, query: super::Query, actions: bool) -
 }
 /// Translate a small fixed set of GET routes into the very same verified
 /// queries as the JSON-RPC reader. Never proxy arbitrary URLs or methods.
-fn projection(shared: &Shared, path: &str) -> Result<(u16, Value)> {
+fn resolve(path: &str) -> Option<(&'static str, Value)> {
     let (method, params) = match path {
+        "/api/overview" => ("oth_getOverview", json!([])),
+        "/api/stake" => ("oth_getStake", json!([])),
         "/api/head" => ("oth_getHead", json!([])),
         "/api/supply" => ("oth_getSupply", json!([])),
         "/api/validators" => ("oth_getValidators", json!([])),
@@ -125,26 +201,53 @@ fn projection(shared: &Shared, path: &str) -> Result<(u16, Value)> {
         "/api/blocks" => ("oth_recentBlocks", json!([25])),
         "/api/tokens" => ("oth_listTokens", json!(["", 25])),
         _ => {
-            let Some((kind, id)) = path.strip_prefix("/api/").and_then(|p| p.split_once('/'))
-            else {
-                return Ok((404, json!({"error":"Unknown read endpoint"})));
-            };
+            let (kind, id) = path.strip_prefix("/api/")?.split_once('/')?;
             match kind {
                 "receipt" if crate::views::transaction_id(id) => {
                     ("oth_getReceiptSummary", json!([id]))
                 }
                 "account" if crate::valid_address(id) => ("oth_getAccount", json!([id])),
                 "portfolio" if crate::valid_address(id) => ("oth_portfolio", json!([id, "", 25])),
-                _ => return Ok((404, json!({"error":"Unknown read endpoint"}))),
+                "stake" if crate::valid_address(id) => ("oth_getStake", json!([id])),
+                "nfts" if crate::valid_address(id) => ("oth_listNfts", json!([id, "", 25])),
+                "contract" if crate::views::transaction_id(id) => ("oth_getContract", json!([id])),
+                "token"
+                    if (2..=12).contains(&id.len())
+                        && id
+                            .bytes()
+                            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit()) =>
+                {
+                    ("oth_getToken", json!([id]))
+                }
+                _ => return None,
             }
         }
     };
+    Some((method, params))
+}
+
+pub(super) fn read_route(path: &str) -> bool {
+    resolve(path).is_some()
+}
+
+pub(super) fn read(source: &mut Sources, path: &str) -> Result<(u16, Value)> {
+    if path == "/api/capabilities" {
+        return Ok((
+            200,
+            json!({"actions":ACTIONS,"maxBatch":48,"suite":4,
+            "methods":["oth_simulateActions","oth_submitActions"],"publicLaunch":false}),
+        ));
+    }
+    let Some((method, params)) = resolve(path) else {
+        return Ok((404, json!({"error":"Unknown read endpoint"})));
+    };
     let request =
         serde_json::to_vec(&json!({"jsonrpc":"2.0","method":method,"params":params,"id":1}))?;
-    let mut state = shared.lock().map_err(|_| "Replica unavailable")?;
-    state.last_stream_refresh = None;
-    let mut response = state.source.request(&request);
+    let mut response = source.request(&request);
     if response["error"].is_object() || !response["result"]["head"].is_object() {
+        if response["error"]["code"] == -32602 {
+            return Ok((404, json!({"error":"Unknown resource"})));
+        }
         return Ok((503, json!({"error":"Verified read unavailable"})));
     }
     Ok((200, response["result"].take()))
@@ -179,7 +282,12 @@ fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u
         return Ok((101, Value::Null));
     }
     if header.path != "/rpc" {
-        return projection(shared, &header.path);
+        if !writable && header.path == "/api/capabilities" {
+            return Ok((404, json!({"error":"Unknown read endpoint"})));
+        }
+        let mut state = shared.lock().map_err(|_| "Replica unavailable")?;
+        state.last_stream_refresh = None;
+        return read(&mut state.source, &header.path);
     }
     if header.size >= REQUEST_LIMIT as usize && (!writable || header.size > 3 * 1024 * 1024) {
         // Always discard rejected payloads within the HTTP framing and time
@@ -214,9 +322,9 @@ fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u
         && let Ok(q) = serde_json::from_slice::<super::Query>(&body)
         && matches!(
             q.method.as_str(),
-            "oth_submitVerified" | "oth_submitActions"
+            "oth_submitVerified" | "oth_submitActions" | "oth_simulateActions"
         ) {
-        if q.method == "oth_submitActions" {
+        if q.method != "oth_submitVerified" {
             submit(&mut state.source, q, true)
         } else {
             relay(&mut state.source, q)

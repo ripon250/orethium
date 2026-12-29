@@ -1,5 +1,26 @@
 # Orethium local API changes in 0.11
 
+## Build 25 native APIs
+
+The [native guide](docs/BUILD-25.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+
+| Interface | Behavior |
+|---|---|
+| GET /api/records/COLLECTION | Up to 25 verified rows and a continuation cursor |
+| GET /api/records/COLLECTION/CURSOR | The next page at the same tip |
+| oth_listRecords | Parameters [collection, cursor, limit], empty initial cursor, limit 1 through 100 |
+| GET /api/capabilities | Supported actions, submission bounds and signature suite |
+| GET or HEAD /api/downloads | Authenticated file index when the optional Rust mirror is configured |
+| GET or HEAD /api/downloads/ID | Verified attachment by allowlisted ID |
+| POST /rpc on a self-enrollment pool | Method join with a payout-key proof and a fresh worker credential |
+
+Collections are tokens, nfts, contracts, governance, pools, invoices, orders, streams, milestones, escrows, names, certificates and changes. Responses include head, collection, rows and next. Keep the head pin when combining pages. Requery from the beginning after a stale cursor. A null next marks the end. Sparse pages can be empty. Rows include a projection of public fields. They exclude contract bytecode and private invoice references.
+
+~~~json
+{"jsonrpc":"2.0","id":1,"method":"oth_listRecords","params":["pools","",25]}
+~~~
+
+
 ## Build 24 native application
 Use [the native guide](docs/BUILD-24.md) and the exact enrollment genesis. The site exposes GET /api/overview and /api/capabilities. The latter lists actions accepted by the signed relay. The legacy application endpoints below are on a different ledger. Never switch between origins or pins on submission failure.
 

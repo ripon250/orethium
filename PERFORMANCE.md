@@ -1,5 +1,18 @@
 # Build 24 local candidate
 
+## Build 25 measurements
+
+Compare two separately authenticated binaries using the same copy of tools/native-rate.mjs and the same host. Run each against fresh disposable validators. Record CPU load and repeat in alternating order before drawing capacity conclusions.
+
+~~~sh
+node tools/native-rate.mjs PATH_TO_OTH 64
+node tools/native-rate.mjs PATH_TO_OTH 64 --pipeline
+node tools/native-rate.mjs PATH_TO_OTH 1800 --soak --size=8 --multi --four
+~~~
+
+Use stats.wallTps for signed payments per second. Record replayMs, p95ReceiptMs, p99ReceiptMs and journalBytes separately. The paced run waits a second between eight-payment blocks. It demonstrates continuity under a moderate load. One logical transaction counts once regardless of the number of outputs. Local results cannot establish public-network performance.
+
+
 The [Build 24 guide](docs/BUILD-24.md) documents a native benchmark including leader discovery, signing, transfer submission and confirmation checks on each local seat. Compare stats.wallTps for the same block size, seats and signer setup. Independent replay is required after timing. The measurements below refer to earlier application releases and use different timing boundaries.
 
 ### Local Build 24 pipeline run

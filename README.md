@@ -15,13 +15,15 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 24 candidate · Test assets only**
+**Experimental Devnet · 0.11.0, Build 25 candidate · Test assets only**
 
-[Build 24 native instructions](docs/BUILD-24.md) · [Signed API guide](API.md)
+[Build 25 installation and operations](docs/BUILD-25.md) · [Signed API guide](API.md) · [Incremental public snapshots](docs/ARCHIVE-25.md)
 
-The new Rust site connects nine pages to one replayed committee history. The browser supports local approvals for payments, mining, staking, token and NFT actions. The verified gateway accepts a larger set of signed actions and can simulate a batch without committing it. Run the native Windows package with PowerShell 7.4 or build the locked Rust source. Keep the enrollment pin separate. Node.js remains necessary for the broader compatibility website and development tools.
+The Rust server hosts 24 local routes and replays its own pinned history. The wallet exposes forms for all 47 supported signed action types. Check the exact intent, verify the simulation and reconcile the original receipt after any interruption. The native explorer exposes 13 collections with cursors that expire on a tip change. The Windows ZIP runs without Node.js. The broader compatibility website, SDK tests and build tools still use Node.js.
 
-Build 24 adds compact finalization records, authenticated peer connection reuse, bounded verification workers, resumable private pool accounting and segmented public archives. Both signature components remain mandatory for payments and votes. Do not open a new journal with an older executable. The storage tools manage development files only. See the guide for limits and test commands.
+Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 payments and votes. A prepared block digest can be reused only for an identical proposal. A second vote is never authorized by that cache. A new validator can submit a network-bound application, but activating a seat still requires the governed handoff. A development pool can opt into payout-wallet-signed worker registrations. No public listener or mainnet authority is enabled.
+
+The Rust release mirror checks both catalog signatures and every file against a pinned manifest. Build 25 also supports verified incremental archive exports. Keep their full base. Never prune an active journal or open a compact journal with a pre-Build 24 reader. See the [storage guide](docs/BUILD-24.md).
 
 ## Previous release and compatibility network
 

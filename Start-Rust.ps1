@@ -2,10 +2,12 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=23800,
-    [ValidateRange(1024,65535)][int]$SitePort=19998,
+    [ValidateRange(1024,65519)][int]$BasePort=24800,
+    [ValidateRange(1024,65535)][int]$SitePort=20025,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-24'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-25'),
+    [string]$Downloads,
+    [string]$ManifestSHA256,
     [string]$Fund,
     [ValidateRange(1,9007199254740991)][long]$Sequence=1,
     [switch]$Initialize
@@ -13,6 +15,11 @@ param(
 $ErrorActionPreference='Stop'
 if (-not $IsWindows) { throw 'Use the native CLI and your own secret manager outside Windows.' }
 if ($SitePort -ge $BasePort -and $SitePort -lt $BasePort+17) {throw 'Choose a separate site port.'}
+if ($Downloads -or $ManifestSHA256) {
+    if (!$Downloads -or $ManifestSHA256 -cnotmatch '^[a-f0-9]{64}$') {throw 'Supply a release directory and an independently verified lowercase SHA-256 digest.'}
+    $Downloads=(Resolve-Path -LiteralPath $Downloads).ProviderPath
+    if (!(Test-Path -LiteralPath $Downloads -PathType Container)) {throw 'Missing catalog directory.'}
+}
 $exe=Join-Path $PSScriptRoot 'rust/target/release/oth.exe'
 $pin=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'network/release-pin.mjs') -Raw
 if ($pin -cnotmatch "^\s*export const windowsPin = '([a-f0-9]{64})'\s*;\s*$" -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'Use the authenticated Windows x64 executable supplied with this checkout.' }
@@ -27,6 +34,11 @@ function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
     $info.RedirectStandardInput=$true
     $info.RedirectStandardOutput=$true
     $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+    foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256')) { [void]$info.Environment.Remove($variable) }
+    if ($Arguments[0] -eq 'site' -and $Downloads) {
+        $info.Environment['OTH_SITE_DOWNLOADS']=$Downloads
+        $info.Environment['OTH_SITE_CATALOG_SHA256']=$ManifestSHA256
+    }
     foreach ($item in $Arguments) { $info.ArgumentList.Add($item) }
     foreach ($name in @('OTH_KEY_PASSWORD','OTH_POOL_PASSWORD')) { [void]$info.Environment.Remove($name) }
     $process=[Diagnostics.Process]::Start($info)

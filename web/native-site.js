@@ -9,9 +9,34 @@ const amount = (v)=>(v/1e6).toLocaleString('en-US',{maximumFractionDigits:6});
 const route = location.pathname;
 const pages = [
   ['/','Home','globe'],['/explorer','Explorer','scan'],['/network','Network','activity'],
-  ['/tokens','Tokens','layers-3'],['/mining','Mining','cpu'],['/developers','Docs','terminal'],
+  ['/tokens','Tokens','layers-3'],['/mining','Mining','cpu'],['/developers','Docs','terminal'],['/apps','Apps','layers-3'],['/downloads','Downloads','download'],
 ];
 const titles = new Map([['/faucet','Test coin faucet']]);
+const datasets = {
+  nfts:['Collectibles','Browse creators and current owners.'],
+  contracts:['Contracts','Check program owners, calls and values.'],
+  governance:['Governance','Inspect voting windows and proposal totals.'],
+  pools:['Liquidity pools','Compare trading reserves and fees.'],
+  invoices:['Settled invoices','Check merchant receipts without exposing private references.'],
+  orders:['Market orders','Review open offers and expiry times.'],
+  streams:['Payment streams','Compare scheduled and withdrawn amounts.'],
+  milestones:['Milestones','Follow staged transfers and deadlines.'],
+  escrows:['Escrows','Inspect settlement conditions and status.'],
+  names:['Names','Look up name ownership and expiry.'],
+  certificates:['Publications','Verify media attestations and revocations.'],
+  changes:['Network changes','Follow proposed protocol changes.'],
+};
+const directory = {
+  tokens:['Token registry','Browse issued assets or create a token.'],
+  ...datasets,
+  operations:['Operations','Inspect the current committee and local launch policy.'],
+  staking:['Staking','Review validator delegation in your wallet.'],
+  downloads:['Downloads','Get verified node, wallet, miner and SDK packages.']
+};
+const collection=route.slice(1);
+const isCollection=Object.hasOwn(datasets,collection);
+for(const [key,[title]] of Object.entries(directory))titles.set('/'+key,title);
+titles.set('/apps','Applications');
 for(const [path,title] of pages) titles.set(path,title);
 document.body.dataset.route=route.slice(1);
 document.title=titles.get(route)+' · Orethium';
@@ -19,7 +44,7 @@ const navigation=pages.map(([path,title,name])=>'<a class="'+(path===route?'on':
 element('header').innerHTML='<div class="wrap top"><a class="brand" href="/"><span class="logo-art"><img src="/assets/oth.png" width="32" height="32" alt=""></span><span>Ore<span>thium</span></span></a><nav class="native-links">'+navigation+'</nav><div class="right">'+motionButton()+'<a class="btn primary compact" href="/wallet">Wallet</a></div></div>';
 if(route==='/'){
   element('opening').innerHTML=`<section class="hero">${atmosphere(true)}<div class="heroText">
-  <div class="overline"><span class="badge"><i></i><span id="pin">Checking</span></span><i></i> Local Devnet · Build 24</div>
+  <div class="overline"><span class="badge"><i></i><span id="pin">Checking</span></span><i></i> Local Devnet · Build 25</div>
   <h1>Orethium<br><span>Layer one.</span></h1>
   <p>Mine OTH, create tokens and send payments<br class="large"> with post-quantum signatures.</p>
   <div class="actions"><a class="btn primary" href="/wallet">${icon('wallet',17)}Open wallet</a><a class="btn" href="/explorer">${icon('scan',17)}Explorer</a><a class="btn" href="/faucet">${icon('droplet',17)}Faucet</a></div>
@@ -36,6 +61,83 @@ if(route==='/tokens'){
   const link=document.createElement('a');link.href='/wallet#create-token';link.className='btn primary';
   link.textContent='Create token ↗';element('lookup').append(link);
 }
+const linkButton=(href,label)=>{
+  const a=document.createElement('a');a.href=href;a.textContent=label+' ↗';a.className='btn compact';return a;
+};
+const shelf=element('catalog');
+const tools=element('app-links');
+if(route==='/apps'||route==='/'||route==='/explorer'){
+  element('directory').hidden=false;
+  const options=route==='/'?['tokens','staking','governance','pools','operations','downloads']:Object.keys(directory);
+  for(const key of options){
+    const [title,copy]=directory[key];
+    const card=linkButton('/'+key,title);card.className='native-card';
+    card.append(node('small',copy));tools.append(card);
+  }
+}
+function goBack(section){
+  const bar=node('div','');bar.className='native-row';bar.append(linkButton('/apps','All applications'),linkButton('/wallet','Open wallet'));
+  section.append(bar);
+}
+if(isCollection){
+  element('records').hidden=false;
+  put('record-description',datasets[collection][1]);
+  element('records').append(linkButton('/api/records/'+collection,'API response'));
+  goBack(element('records'));
+}
+if(route==='/operations'){
+  element('operations').hidden=false;
+  goBack(element('operations'));
+}
+const titlesByProduct={
+  rust:'Rust Devnet · Windows x64',windows:'Windows wallet',winminer:'Windows miner',android:'Android wallet · debug',droidminer:'Android miner · debug',
+  portfolio:'Portfolio · Android debug',extension:'Browser extension',offline:'Offline wallet',miner:'Offline device miner',
+  ios:'iOS wallet · source',iosminer:'iOS miner · source',source:'Full network source',sdk:'Integration SDK',docs:'Offline guides',hashes:'Checksums',manifest:'Hybrid manifest'
+};
+async function loadCatalog(){
+  element('downloads').hidden=false;
+  try{
+    const response=await fetch('/api/downloads',{redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});
+    if(!response.ok)throw Error();
+    const info=await response.json();
+    if(info.items.length!==16||new Set(info.items.map(item=>item.id)).size!==16||!/^[a-f0-9]{64}$/.test(info.pin))throw Error();
+    const cards=document.createDocumentFragment();
+    for(const file of info.items){
+      if(!Object.hasOwn(titlesByProduct,file.id)||!/^[a-f0-9]{64}$/.test(file.sha256)||!Number.isSafeInteger(file.size)||file.size<=0)throw Error();
+      const card=node('article','');card.className='native-card';
+      const button=linkButton('/api/downloads/'+file.id,'Download');button.download=file.name;
+      const info=node('details','');info.append(node('summary','SHA-256'),node('code',file.sha256));
+      card.append(node('b',titlesByProduct[file.id]),node('small',file.name+' · '+(file.size/1048576).toFixed(2)+' MiB'),info,button);cards.append(card);
+    }
+    shelf.replaceChildren(cards);
+    put('catalog-status','16 files · Both signatures verified · Publisher SHA-256 '+info.pin);
+  }catch{put('catalog-status','No verified catalog available. Start the site with a trusted release folder and the exact manifest digest.')}
+}
+if(route==='/downloads')void loadCatalog();
+if(route==='/developers'){
+  for(const key of [...Object.keys(datasets),'tokens']){
+    element('data-routes').append(linkButton('/api/records/'+key,key));
+  }
+}
+function renderRecords(page){
+  if(page.collection!==collection||!Array.isArray(page.rows)||page.rows.length>25)throw Error();
+  const entries=element('record-list');
+  const fragment=document.createDocumentFragment();
+  for(const row of page.rows){
+    const card=node('article','');card.className='native-card';
+    const fields=node('dl','');
+    for(const [name,val] of Object.entries(row)){
+      if(name==='id'||val===null)continue;
+      fields.append(node('dt',name.replace(/([A-Z])/g,' $1')),node('dd',String(val)));
+    }
+    card.append(node('code',String(row.id)),fields);fragment.append(card);
+  }
+  if(!page.rows.length)fragment.append(node('p',page.next?'No matching receipts in this slice. Continue to the next page.':'No records in this selection at the verified tip.'));
+  entries.replaceChildren(fragment);
+  next=page.next; element('record-next').hidden=!next&&!cursor;put('record-next',next?'Next page':'First page');
+}
+element('record-next').onclick=()=>{cursor=next||'';void refresh()};
+
 let pin='',height=-1,tip='',cursor='',next=null,generation=0;
 async function read(path,options){
   const res=await fetch(path,{...options,cache:'no-store',redirect:'error',credentials:'omit',signal:AbortSignal.timeout(12000)});
@@ -92,7 +194,19 @@ async function refresh(){
     const data=await read('/api/overview');
     const tokens=route==='/tokens'?await read('/rpc',{method:'POST',headers:{'X-OTH-Portal':'1','Content-Type':'application/json'},
       body:JSON.stringify({jsonrpc:'2.0',id:1,method:'oth_listTokens',params:[cursor,25]})}):undefined;
+    let extra;
+    if(isCollection){
+      try{
+        extra=await read('/api/records/'+collection+(cursor?'/'+encodeURIComponent(cursor):''));
+      }catch(e){
+        if(ticket===generation&&cursor){cursor='';next=null;void refresh();return}
+        throw e;
+      }
+    }
     if(ticket!==generation)return;
+    if(extra&&extra.head.tip!==data.head.tip)throw Error('Tip moved');
+    if(extra)renderRecords(extra);
+    if(route==='/operations')put('health',data.stake.seats.length+' enrolled seats · '+data.stake.quorum+' votes required · Epoch '+data.stake.epoch+' · Next lead V'+String(data.head.leaderOrder[0]).padStart(2,'0')+' · Public launch disabled');
     if(tokens&&tokens.head.tip!==data.head.tip)throw Error('History advanced. Refreshing.');
     render(data,tokens);
   }catch{

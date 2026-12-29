@@ -125,7 +125,7 @@ $approved = [ordered]@{
     'web/assets' = 'gems.png horizon.png mark.svg oth.png regions.png studio.png'
     'web/fonts' = 'OFL.txt plex-400.woff2 plex-500.woff2 plex-600.woff2 plex-700.woff2'
 }
-$excluded = '(?i)(?:^|/)(?:node_modules|target|\.git|\.env(?:\..*)?|data(?!_rules\.xml$)(?:[-_][^/]*)?|wallet|secrets?|logs?|private(?!-endpoints\.mjs$|-hosts\.test\.mjs$|-hosts\.md$)(?:[-_].*)?|keys?)(?:/|$)|(?:\.sqlite[^/]*|\.db|\.wallet\.json|\.oth|\.vault|\.pk8|\.jks|\.pem|\.key|\.pfx|\.p12|\.log(?:\.\d+)?|\.exe|\.dll|\.bak|\.tmp)$'
+$excluded = '(?i)(?:^|/)(?:node_modules|target|\.git|\.env(?:\..*)?|data(?!_rules\.xml$)(?:[-_][^/]*)?|wallet|secrets?|logs?|private(?!-endpoints\.m[jt]s$|-hosts\.test\.mjs$|-hosts\.md$)(?:[-_].*)?|keys?)(?:/|$)|(?:\.sqlite[^/]*|\.db|\.wallet\.json|\.oth|\.vault|\.pk8|\.jks|\.pem|\.key|\.pfx|\.p12|\.log(?:\.\d+)?|\.exe|\.dll|\.bak|\.tmp)$'
 $sensitive = '(?i)-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|["''](?:private[_-]?key|secret[_-]?key|seed|mnemonic|passphrase|x-oth-local|password|token|psk)["'']\s*:\s*["''][^"'']{8,}["'']|[A-Za-z0-9+/]{512,}={0,2}'
 $records = [ordered]@{}
 foreach ($folder in $approved.Keys) {

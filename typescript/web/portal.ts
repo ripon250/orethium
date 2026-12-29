@@ -107,7 +107,8 @@ function stop(){
 function lock(){
   stop();dialog.close();review=undefined;key?.secretKey.fill(0);
   key=undefined;vault=undefined;cursor='';refresher++;clearBalances();
-  for(const id of ['to','amount','password','backup'])input(id).value='';
+  for(const id of ['to','amount','password','backup','symbol','asset-name','nft-id','uri'])input(id).value='';
+  input('fee').value='0';
   say('address','Open an encrypted wallet to continue.');say('summary','');controls();note(lockMessage);
 }
 function on(id:string,fn:()=>void|Promise<void>){
@@ -152,8 +153,15 @@ function units(){
 }
 function operation(){
   const type=select('operation').value;
-  el('recipient').hidden=type!=='transfer';el('seat').hidden=!['stake','unstake'].includes(type);
-  el('units').hidden=type==='claimRewards';
+  el('recipient').hidden=!['transfer','sendToken','transferNft'].includes(type);
+  el('seat').hidden=!['stake','unstake'].includes(type);
+  el('units').hidden=['claimRewards','issueNft','transferNft'].includes(type);
+  el('symbol-field').hidden=!['createToken','sendToken'].includes(type);
+  el('name-field').hidden=!['issueNft','createToken'].includes(type);
+  el('fee-field').hidden=type!=='createToken';
+  el('nft-field').hidden=type!=='transferNft';
+  el('uri-field').hidden=type!=='issueNft';
+  say('amount-caption',type==='createToken'?'Fixed supply in tokens':type==='sendToken'?'Amount in tokens':'Amount in OTH');
 }
 async function submit(r:Review){
   if(key!==r.key||r.action.network!==network)throw Error('Wallet changed.');
@@ -175,16 +183,45 @@ on('review',()=>{
   if(!key||!account||running||busy)return;
   const type=select('operation').value;
   const action:Record<string,unknown>={type,network};
-  if(type!=='claimRewards')action.amount=units();
-  if(type==='transfer'){
+  if(type==='sendToken'||type==='createToken'){
+    const symbol=input('symbol').value.trim();
+    if(!/^[A-Z][A-Z0-9]{1,11}$/.test(symbol)||symbol==='OTH')throw Error('Enter a valid token symbol other than OTH.');
+    action.symbol=symbol;
+  }
+  if(type==='createToken'||type==='issueNft'){
+    const name=input('asset-name').value.trim();
+    if(!name||/[<>\u0000-\u001f\u007f\u202a-\u202e\u2066-\u2069]/.test(name))throw Error('Enter a plain asset name.');
+    action.name=name;
+    if(type==='createToken'){
+      const bps=input('fee').value;
+      if(!/^(0|[1-9]\d{0,2})$/.test(bps)||Number(bps)>500)throw Error('Enter a fee from 0 to 500 basis points.');
+      action.creatorFeeBps=Number(bps);action.supply=units();
+    }else{
+      const uri=input('uri').value.trim();
+      if(uri&&!/^(https|ipfs):\/\/[a-z0-9][a-z0-9.:/_?&=%#~+-]*$/.test(uri))throw Error('Provide an HTTPS or IPFS URI.');
+      action.uri=uri;
+    }
+  }else if(['transfer','sendToken','transferNft'].includes(type)){
     const to=input('to').value.trim();
     if(!validAddress(to)||to===key.address)throw Error('Enter a different valid OTH address.');
-    action.to=to;action.memo='';
-  }else if(type==='stake'||type==='unstake')action.validator=Number(select('validator').value);
+    action.to=to;
+    if(type==='transferNft'){
+      const id=input('nft-id').value.trim();
+      if(!/^[A-F0-9]{64}$/.test(id))throw Error('Enter the NFT issuance transaction ID.');
+      action.id=id;
+    }else{
+      action.amount=units();
+      if(type==='transfer')action.memo='';
+    }
+  }else if(type==='stake'||type==='unstake'){
+    action.amount=units();action.validator=Number(select('validator').value);
+  }
   else if(type!=='claimRewards')throw Error('Unknown action.');
   const nonce=account.account.nonce+1;
   review={action,tip:account.head.tip,nonce,key};
-  say('summary',[type.toUpperCase(),action.amount?amount(Number(action.amount))+' OTH':'',
+  say('summary',[type.toUpperCase(),action.amount?amount(Number(action.amount))+' '+(action.symbol||'OTH'):'',
+    action.name?'NAME\n'+action.name:'',action.id?'NFT\n'+action.id:'',action.uri?'URI\n'+action.uri:'',
+    action.supply?'FIXED SUPPLY\n'+amount(Number(action.supply))+' '+action.symbol+'\nCREATOR FEE '+action.creatorFeeBps+' BPS':'',
     action.to?'TO\n'+action.to:'',action.validator?'VALIDATOR '+action.validator:'',
     'FROM\n'+key.address,'NETWORK\n'+network,'NONCE '+nonce].filter(Boolean).join('\n\n'));
   dialog.showModal();
@@ -256,4 +293,8 @@ on('start',()=>begin(false));on('pair',()=>begin(true));on('stop',stop);
 for(const event of ['pointerdown','keydown'])addEventListener(event,()=>{idle=Date.now()});
 setInterval(()=>{if(key&&!running&&Date.now()-idle>=300000)lock()},5000);
 addEventListener('pagehide',lock);
+el('site-links').hidden=location.pathname==='/';
+if(location.pathname==='/staking')select('operation').value='stake';
+if(location.hash==='#create-token')select('operation').value='createToken';
+operation();
 controls();void schedule();

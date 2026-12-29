@@ -11,8 +11,8 @@
     "fund": "node tools/devnet.mts fund",
     "install:native": "node tools/install-native.mts",
     "start:web": "node server.mjs",
-    "check:typescript": "node tools/typescript.mjs",
-    "build:typescript": "node tools/typescript.mjs --write",
+    "check:typescript": "node tools/typescript.mjs && node tools/backend.mts",
+    "build:typescript": "node tools/typescript.mjs --write && node tools/backend.mts --write",
     "benchmark:native": "node tools/native-rate.mjs rust/target/release/oth",
     "preview": "node tools/preview.mjs",
     "mirror": "node tools/mirror.mjs",
@@ -64,7 +64,9 @@
     "test:field": "node tools/field-check.mjs",
     "benchmark:suite": "node tools/throughput.mjs",
     "release:check": "node release-tools/cli.mjs gate",
-    "release:rehearse": "node release-tools/cli.mjs rehearse --save"
+    "release:rehearse": "node release-tools/cli.mjs rehearse --save",
+    "build:backend": "node tools/backend.mts --write",
+    "check:backend": "node tools/backend.mts"
   },
   "dependencies": {
     "@noble/hashes": "2.5.1",

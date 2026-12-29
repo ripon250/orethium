@@ -11,6 +11,7 @@ const defaultLedger = new URL('../ledger/index.mjs',import.meta.url);
 const executionDiagnostics = channel('orethium.validator.execution');
 
 class Peer {
+
   disagreed = false;
   /** @type {string | undefined} */
   error;

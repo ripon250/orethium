@@ -9,8 +9,7 @@ import {check} from './protocol.mjs';
 const binary = fileURLToPath(new URL(process.platform === 'win32' ?
   '../rust/target/release/oth.exe' : '../rust/target/release/oth', import.meta.url));
 
-export function nativeProcess(mode,pin,ports='',onFatal=()=>{}) {
-  check(mode==='replica'||mode==='rpc','Unknown native mode');
+function startNative(mode,pin,ports,listen) {
   check(/^[0-9a-f]{64}$/.test(pin),'Expected a genesis hash');
   const expected=process.env.OTH_RUST_SHA256;
   check(expected && /^[0-9a-f]{64}$/.test(expected),'Set OTH_RUST_SHA256 to the trusted binary digest');
@@ -18,8 +17,16 @@ export function nativeProcess(mode,pin,ports='',onFatal=()=>{}) {
   check(file.isFile() && file.size<=128*1024*1024 &&
     createHash('sha256').update(readFileSync(binary)).digest('hex')===expected,'Native binary pin mismatch');
   const args=mode==='replica' ? [mode,pin] : [mode,pin,ports];
-  const child=spawn(binary,args,{stdio:['pipe','pipe','inherit'],windowsHide:true,
+  if(mode==='reader')args.push(String(listen),'--supervised');
+  return spawn(binary,args,{stdio:['pipe','pipe','inherit'],windowsHide:true,
     env:process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{}});
+}
+export function nativeReader(pin,sources,port) {
+  return startNative('reader',pin,sources.join(','),port);
+}
+export function nativeProcess(mode,pin,ports='',onFatal=()=>{}) {
+  check(mode==='replica'||mode==='rpc','Unknown native mode');
+  const child=startNative(mode,pin,ports);
   let failure, waiting, pending=0, tail=Promise.resolve();
   const stop=(why)=>{
     if(failure)return;

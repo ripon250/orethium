@@ -1,5 +1,6 @@
 // Run with the locally built binary and its independently checked digest in
 // OTH_RUST_SHA256. No wallet, preview server or public network is reused.
+import WebSocket from 'ws'
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
 import { once } from 'node:events'
@@ -8,6 +9,7 @@ import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { generateFastWallet, Orethium, signTx, UNIT } from '../sdk/index.mjs'
+import { nativeReader } from '../network/native.mjs'
 import { NativeReader } from '../sdk/native.ts'
 import { startNativeRpc } from '../services/native-rpc.mjs'
 import { start } from '../server.mjs'
@@ -41,6 +43,7 @@ async function httpChecks(url) {
   assert.equal((await (await post({...body, extra:1})).json()).error.code, -32600)
   const good = await post(body)
   assert.equal(good.status, 200)
+  assert.equal((await post(body,{'content-type':'application/json;charset=utf-8'})).status,200)
   assert.equal(good.headers.get('cache-control'), 'no-store')
   assert.equal((await good.json()).id, body.id)
 }
@@ -74,6 +77,18 @@ try {
   await assert.rejects(startNativeRpc({pin, sources:[primaryPort,primaryPort], port:0}), /Invalid native RPC ports/)
   gateway = await startNativeRpc({pin, sources, port:0})
   const port = Number(new URL(gateway.url).port)
+  const child=nativeReader(pin,sources,0)
+  try {
+    const signal=AbortSignal.timeout(30000)
+    const [line]=await once(child.stdout,'data',{signal})
+    const info=JSON.parse(line.toString())
+    assert.equal(info.genesis,pin)
+    const ended=once(child,'exit',{signal})
+    child.stdin.end()
+    const [code]=await ended
+    assert.equal(code,0)
+    await assert.rejects(fetch('http://127.0.0.1:'+info.port+'/rpc',{signal:AbortSignal.timeout(2000)}))
+  } finally { if(child.exitCode===null)child.kill() }
   const reader = new NativeReader(pin, port)
   const head = await reader.head()
   assert.equal(head.tip, second.tip)
@@ -86,6 +101,18 @@ try {
   assert.deepEqual((await reader.supply()).supply, {cap:1_000_000_000*UNIT, issued:200_000_000*UNIT, decimals:6})
   await assert.rejects(new NativeReader('0'.repeat(64), port).head(), /Unverified/)
   await httpChecks(gateway.url)
+  const browser = new WebSocket(gateway.ws, {origin:'https://invalid.example'})
+  const [forbidden] = await once(browser,'error',{signal:AbortSignal.timeout(8000)})
+  assert.match(forbidden.message,/403/)
+  const watch=new WebSocket(gateway.ws)
+  try {
+    const [notice]=await once(watch,'message',{signal:AbortSignal.timeout(8000)})
+    const {method,params}=JSON.parse(notice.toString())
+    assert.equal(method,'oth_head')
+    assert.deepEqual(params.head,head)
+    watch.send('oth_submit')
+    await once(watch,'close',{signal:AbortSignal.timeout(8000)})
+  } finally { watch.terminate() }
 
   // Capture one later block, then retire the source before the reader sees it.
   const next = await remote.submit([signTx(sender, 2, {

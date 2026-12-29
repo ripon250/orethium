@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import {spawn,spawnSync} from 'node:child_process'
 import {randomBytes,randomInt} from 'node:crypto'
 import {once} from 'node:events'
-import {mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
+import {mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
 import {join,resolve} from 'node:path'
@@ -16,10 +16,12 @@ const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-operators-'))
 const children=new Map()
 const root=tmp.path
 const ports=new Map()
-const ids=[1,2,3,4]
+const seats=process.argv.includes('--seven')?7:4
+const quorum=seats===7?5:3
+const ids=Array.from({length:seats},(_,i)=>i+1)
 const secrets=new Map()
 const ip=id=>'127.0.0.'+id
-const path=(gen,id)=>join(root,gen+'-'+id)
+const path=(gen,id)=>join(root,(gen==='mixed'&&id!==seats?'next':gen)+'-'+id)
 const roster=gen=>path(gen,'roster')
 const password=dir=>secrets.get(dir)
 const reader=id=>ports.get(id)
@@ -131,6 +133,8 @@ try{
   const dir0=path('first',0)
   cli(dir0,'enroll',[roster('first'),'0'.repeat(64)],true)
   for(const id of [0,...ids])cli(path('first',id),'enroll',[roster('first'),pin])
+  const formerCheckin=cli(path('first',seats),'checkin',[pin])
+  assert.equal(formerCheckin.action.policy,'checkin-v1')
   cli(path('first',2),'enroll',[roster('first'),pin],true)
   const after=prepare('next')
   const next=cli(roster('next'),'successor',[base,roster('first'),pin,after.manifest])
@@ -151,7 +155,7 @@ try{
   const event=update()
   const first=await rpc(2,'oth_submit',[[pay(1)]])
   assert.equal((await event).tip,first.hash)
-  assert.equal(first.votes.length,4)
+  assert.equal(first.votes.length,seats)
   watch.close()
   await stop()
   const previous=join(root,'pre.oth')
@@ -166,7 +170,7 @@ try{
   await rpc(3,'oth_handoff',['0'.repeat(64)],true)
   const changed=await rpc(3,'oth_handoff',[target])
   assert.equal(changed.height,2)
-  assert.equal(changed.votes.length,4)
+  assert.equal(changed.votes.length,seats)
   assert.equal(changed.handoff.commitment,target)
   const retired=await rpc(4,'oth_getOperators')
   assert.equal(retired.active,false)
@@ -198,21 +202,184 @@ try{
   assert.deepEqual(operators.keys,after.list.map(row=>row.key))
   const final=await rpc(4,'oth_submit' ,[[pay(2)]])
   assert.equal(final.height,3)
-  assert.equal(final.votes.length,4)
+  assert.equal(final.votes.length,seats)
   for(const id of ids){
     assert.equal((await rpc(id,'oth_getHead')).head.tip,final.hash)
     assert.equal((await rpc(id,'oth_getAccount',[address])).account.balance,303)
   }
   assert.equal(run(['validate',old.genesis],{port:reader(1)}).tip,final.hash)
   run(['verify',old.genesis],{port:reader(2),text:true})
-  console.log(JSON.stringify({independentVaults:8,simulatedHosts:ids.map(ip),websocketHead:true,
+  console.log(JSON.stringify({independentVaults:seats*2,simulatedHosts:ids.map(ip),websocketHead:true,
     changedAt:changed.height,finalHeight:final.height,retiredRejected:true,account:303,
-    restored:4,invalidBootstrapUnchanged:true,publicLaunch:false}))
-  if(process.argv[3]==='--load'){
+    restored:seats,invalidBootstrapUnchanged:true,publicLaunch:false}))
+
+  // Rotate just the last seat. Keep every other identity and vote journal
+  // in place. The old proposer is intentionally NOT among the signers.
+  const order=(await rpc(1,'oth_getHead')).head.leaderOrder
+  await stop()
+  const incoming=registration('mixed',seats,ip(seats))
+  const subset=join(root,'replacement.json')
+  for(const invalid of [[],[incoming,incoming],[after.list.at(-1)],[{...incoming,id:0}],
+    [{...incoming,ip:ip(1)}],[{...incoming,proof:'AAAA'}]]){
+    writeFileSync(subset,JSON.stringify(invalid))
+    cli(roster('single'),'replace',[roster('next'),target,subset],true)
+  }
+  writeFileSync(subset,JSON.stringify([incoming]))
+  const mixed=cli(roster('single'),'replace',[roster('next'),target,subset])
+  const latest=mixed.commitment
+  const kept=ids.slice(0,-1)
+  assert.deepEqual(mixed.retained,kept)
+  assert.equal(mixed.genesis,old.genesis)
+  cli(path('mixed',seats),'enroll',[roster('single'),latest])
+  cli(path('mixed',seats),'serve',[latest],true)
+  cli(path('next',1),'adopt',[target,roster('single'),latest],true)
+  const signers=order.slice(1,quorum+1).sort()
+  const reports=join(root,'reports')
+  mkdirSync(reports)
+  const plan=[target,roster('single'),latest,randomBytes(32).toString('hex'),reports]
+  for(const id of signers){
+    const pre=cli(path('next',id),'attest',plan)
+    assert.equal(pre.authorized,false)
+    assert.equal(pre.head.tip,final.hash)
+    if(id===signers[0])cli(roster('next'),'preflight',plan,true)
+  }
+  const earlier=[...plan]
+  earlier[3]=randomBytes(32).toString('hex')
+  cli(roster('next'),'preflight',earlier,true)
+  const report=join(reports,'seat-'+signers[0]+'.json')
+  const original=readFileSync(report)
+  for(const offset of [50,38000]){
+    const modified=JSON.parse(original.toString('utf8'))
+    const bytes=Buffer.from(modified.signature,'base64')
+    bytes[offset]^=1
+    modified.signature=bytes.toString('base64')
+    writeFileSync(report,JSON.stringify(modified))
+    cli(roster('next'),'preflight',plan,true)
+  }
+  writeFileSync(report,original)
+  assert.deepEqual(cli(roster('next'),'preflight',plan).seats,signers)
+  cli(path('next',order[0]),'authorize-checked',plan,true)
+  for(const id of signers)cli(path('next',id),'authorize-checked',plan)
+  cli(path('next',signers[0]),'authorize-checked',plan,true)
+  await start('next',next)
+  const readiness=await rpc(order[0],'oth_getPeerHealth')
+  assert.equal(readiness.handoffWithQuorum,latest)
+  assert.equal(readiness.availableForNewBatch,seats-quorum)
+  assert.deepEqual(readiness.synced,ids)
+  assert.equal(readiness.quorum,quorum)
+  await rpc(order[0],'oth_submit',[[pay(3)]],true)
+  const transition=await rpc(order[0],'oth_handoff',[latest])
+  assert.equal(transition.height,4)
+  assert.deepEqual(transition.votes.map(v=>v.id).sort(),signers)
+  assert.deepEqual(transition.handoff.retained,kept)
+  assert.equal((await rpc(1,'oth_getPeerHealth')).active,false)
+  await stop()
+  const archive=join(root,'single.oth')
+  const proof=cli(path('next',1),'snapshot',[target,archive])
+  cli(path('next',seats),'adopt',[target,roster('single'),latest],true)
+  cli(path('next',seats),'serve',[target],true)
+  for(const id of kept){
+    const dir=path('next',id)
+    const files=['identity.oth','votes.oth','committee.json'].map(file=>join(dir,file))
+    const bytes=files.map(file=>readFileSync(file))
+    const report=cli(dir,'adopt',[target,roster('single'),latest])
+    assert.equal(report.head.tip,transition.hash)
+    files.forEach((file,n)=>assert.deepEqual(readFileSync(file),bytes[n]))
+    assert.equal(cli(dir,'inspect',[latest]).active,true)
+    assert.equal(cli(dir,'inspect',[target]).active,false)
+  }
+  const restored=cli(path('mixed',seats),'bootstrap',[latest,archive,proof.digest])
+  assert.equal(restored.tip,transition.hash)
+  const newCheckin=cli(path('mixed',seats),'checkin',[latest])
+  assert.equal(newCheckin.action.policy,'checkin-v2')
+  assert.equal(newCheckin.publicKey,incoming.key)
+  const online=ids.slice(-quorum)
+  const isolated=ids.slice(0,seats-quorum)
+  await start('mixed',mixed,online)
+  const partial=await rpc(seats,'oth_getPeerHealth')
+  assert.deepEqual(partial.synced,online)
+  assert.deepEqual(partial.peers.filter(p=>p.status==='unreachable').map(p=>p.id),isolated)
+  await rpc(seats,'oth_submit',[[formerCheckin]],true)
+  const certificate=await rpc(seats,'oth_submit',[[pay(3),newCheckin]])
+  assert.equal(certificate.height,5)
+  assert.deepEqual(certificate.votes.map(v=>v.id).sort(),online)
+  await start('mixed',mixed,isolated)
+  const keys=[...after.list.slice(0,-1),incoming].map(row=>row.key)
+  for(const id of ids){
+    const row=await rpc(id,'oth_getOperators')
+    assert.equal(row.head.tip,certificate.hash)
+    assert.equal(row.commitment,latest)
+    assert.deepEqual(row.keys,keys)
+    assert.equal((await rpc(id,'oth_getAccount',[address])).account.balance,456)
+  }
+  assert.equal(run(['validate',old.genesis],{port:reader(1)}).tip,certificate.hash)
+  run(['verify',old.genesis],{port:reader(seats),text:true})
+  console.log(JSON.stringify({seats,quorum,retained:kept,replacement:seats,relay:order[0],
+    approvingSeats:signers,signedPreflight:true,offline:isolated,allRecovered:true,identityAndJournalUnchanged:true,
+    finalHeight:certificate.height,account:456,physicalHosts:1}))
+  const initialStake=await rpc(seats,'oth_getStake')
+  const seat=initialStake.seats.at(-1)
+  assert.equal(initialStake.operatorCheckins,true)
+  assert.deepEqual(initialStake.participation.members,[seats])
+  assert.equal(seat.operator,newCheckin.from)
+  assert.equal(seat.bondOwner,formerCheckin.from)
+  assert.equal(seat.selfStake,10_000_000_000)
+  assert.equal(seat.proposerWeight,seat.selfStake)
+  let treasurySequence=4
+  let height=certificate.height
+  if(process.argv.includes('--stake')){
+    const {generateFastWallet,signTx}=await import('../ledger/index.mjs')
+    const staker=generateFastWallet()
+    const amount=50_000_000_000
+    const fund=cli(dir0,'sign',[pin,treasurySequence++,staker.address,amount])
+    const signed=(nonce,action)=>signTx(staker,nonce,{network:old.network,...action})
+    const bond=signed(1,{type:'stake',validator:seats,amount})
+    let tip=await rpc(1,'oth_submit',[[fund,bond]])
+    const position=async()=>rpc(seats,'oth_getStake',[staker.address])
+    const queued=await position()
+    assert.equal(queued.seats.at(-1).queued,amount)
+    assert.equal(queued.seats.at(-1).position.active,0)
+    const orderCounts=ids.map(()=>0)
+    while(tip.height<20){
+      const head=(await rpc(seats,'oth_getHead')).head
+      if(head.height>=10)orderCounts[head.leaderOrder[0]-1]++
+      const filler=cli(dir0,'sign',[pin,treasurySequence++,staker.address,1])
+      tip=await rpc(head.leaderOrder[0],'oth_submit',[[filler]])
+      if(tip.height===10){
+        const live=await position()
+        assert.equal(live.epoch,1)
+        assert.equal(live.delegatorRewards,0)
+        assert.equal(live.seats.at(-1).queued,0)
+        assert.equal(live.seats.at(-1).proposerWeight,amount+seat.selfStake)
+      }
+    }
+    const earned=await position()
+    const reward=Number(BigInt(earned.epochReward)*BigInt(amount)/(BigInt(seats)*BigInt(seat.selfStake)+BigInt(amount)))
+    assert.equal(earned.epoch,2)
+    assert.equal(earned.delegatorRewards,reward)
+    assert.ok(orderCounts.at(-1)>Math.max(...orderCounts.slice(0,-1)))
+    const claim=signed(2,{type:'claimRewards'})
+    const unstake=signed(3,{type:'unstake',validator:seats,amount})
+    tip=await rpc(2,'oth_submit',[[claim,unstake]])
+    const exited=await position()
+    assert.equal(exited.seats.at(-1).proposerWeight,seat.selfStake)
+    assert.equal(exited.delegatorRewards,0)
+    assert.equal(exited.seats.at(-1).position.delegated,0)
+    for(const id of ids){
+      const finalAccount=await rpc(id,'oth_getAccount',[staker.address])
+      assert.equal(finalAccount.account.balance,amount+14+reward)
+      assert.equal(finalAccount.head.tip,tip.hash)
+    }
+    height=tip.height
+    assert.equal(run(['validate',old.genesis],{port:reader(1)}).tip,tip.hash)
+    console.log(JSON.stringify({seats,epoch:2,rewardMicroOth:reward,claimed:true,unstaked:true,
+      weightedLeaderCounts:orderCounts,atHeight:height}))
+  }
+  if(process.argv.includes('--load')){
     const {generateFastWallet,signTx}=await import('../ledger/index.mjs')
     const wallet=generateFastWallet()
     const to=generateFastWallet().address
-    const funded=cli(dir0,'sign',[pin,3,wallet.address,1_000_000_000])
+    const funded=cli(dir0,'sign',[pin,treasurySequence,wallet.address,1_000_000_000])
     let block=await rpc(1,'oth_submit',[[funded]])
     const count=64
     const width=16
@@ -223,11 +390,11 @@ try{
       if(i===24)await stop([1])
       if(i===40){
         const startAt=performance.now()
-        await start('next',next,[1])
+        await start('mixed',mixed,[1])
         assert.equal((await rpc(1,'oth_getHead')).head.tip,block.hash)
         recoveredMs=performance.now()-startAt
       }
-      const active=i>=24&&i<40?[2,3,4]:ids
+      const active=i>=24&&i<40?ids.slice(1):ids
       const id=active[i%active.length]
       const begin=performance.now()
       const txs=Array.from({length:width},(_,j)=>signTx(wallet,i*width+j+1,
@@ -237,7 +404,7 @@ try{
       block=await rpc(id,'oth_submit',[txs])
       const finalized=performance.now()
       assert.equal(block.prevHash,parent)
-      assert.equal(block.height,5+i)
+      assert.equal(block.height,height+2+i)
       assert.deepEqual(block.txs,txs)
       assert.deepEqual(block.votes.map(v=>v.id).sort(),active)
       for(const seat of active){
@@ -258,7 +425,7 @@ try{
     })
     console.log(JSON.stringify({singleHost:true,transactions:count*width,blocks:count,transactionsPerBlock:width,
       checkedEveryActiveTip:true,offlineSeat:1,recoveredMs,elapsedMs:elapsed,observedWallTps:rate(results,elapsed),
-      full:summarize(results.filter(r=>r.peers===4)),outage:summarize(results.filter(r=>r.peers===3)),finalHeight:block.height}))
+      full:summarize(results.filter(r=>r.peers===seats)),outage:summarize(results.filter(r=>r.peers===seats-1)),finalHeight:block.height}))
   }
 }finally{
   watch?.terminate()

@@ -1,0 +1,16 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strict": true
+  },
+  "include": [
+    "records.mts",
+    "ledger/emission.mts",
+    "ledger/envelope.mts",
+    "ledger/mining.mts",
+    "ledger/signatures.mts",
+    "transport/session.mts",
+    "transport/qkd.mts",
+    "pool/split.mts"
+  ]
+}

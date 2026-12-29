@@ -9,12 +9,13 @@ import {privateRoutes} from '../network/private-endpoints.mjs';
 import {FAST} from '../ledger/envelope.mjs';
 import {hkdfSync,randomBytes} from 'node:crypto';
 import {once} from 'node:events';
-import {CIPHER,GROUP,HOST,TLS_OPTIONS,expect,frame,receive} from './session.mjs';
+import {CIPHER,GROUP,HOST,TLS_OPTIONS,expect,frame,receive,socketEvent} from './session.mjs';
+
 
 const ALPN = 'oth-validator-mesh/1';
 const options = {...TLS_OPTIONS,ALPNProtocols:[ALPN]};
 const maxFrame = 8*1024*1024;
-const disconnected = msg => Object.assign(new Error(msg),{code:'DISCONNECTED'});
+const disconnected = (msg) => Object.assign(new Error(msg),{code:'DISCONNECTED'});
 
 function channel(socket,client,local,remote) {
   expect(socket.remoteAddress===remote && socket.localAddress===local,'Unexpected validator connection');
@@ -73,11 +74,12 @@ function rpcStream(socket,handler,onDrop,compact) {
     try {
       const value=await handler(message.method,message.data,compactBytes);
       send({n,reply:true,value});
-    } catch (e) {
+    } catch (failure) {
+      const e=failure;
       send({n,reply:true,error:String(e.message||'Peer error').slice(0,250)});
     } finally {active--;}
   }
-  socket.on('data',chunk=>{
+  socket.on('data',(chunk)=>{
     try {
       let offset=0;
       while (offset<chunk.length) {
@@ -138,7 +140,7 @@ export async function listenMesh({id,privateKey,keys,genesisHash,secrets,onReque
     expect(keys.length===routes.length && keys.every(k=>k.tag===FAST),'Private hosts require suite 04 validators');
   }
   const local=routes?routes[id-1].host:HOST;
-  const remote=peer=>routes?routes[peer-1]?.host:HOST;
+  const remote=(peer)=>routes?routes[peer-1]?.host:HOST;
   const incoming=new Set(routes?routes.filter(e=>e.id<id).map(e=>e.host):[HOST]);
   const context=routes?genesisHash+'/'+privatePlan.pin:genesisHash;
   const secret=new Map(Object.entries(secrets).map(([k,v])=>[Number(k),Buffer.from(v,'base64')]));
@@ -265,7 +267,7 @@ export async function listenMesh({id,privateKey,keys,genesisHash,secrets,onReque
     });
     track(socket);
     try {
-      await once(socket,'secureConnect',{signal:AbortSignal.timeout(5000)});
+      await socketEvent(socket,'secureConnect',AbortSignal.timeout(5000));
       const binding=channel(socket,true,local,remote(peer));
       socket.write(frame(proof(binding,peer)));
       const compact=authenticate(binding,await receive(socket),peer);

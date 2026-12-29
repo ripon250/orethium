@@ -6,7 +6,7 @@ import {validAddress} from './signatures.mjs';
 export const MINING_BITS = 18;
 export {MINING_REWARD, MINING_CAP} from './emission.mjs';
 
-const digest = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+const digest = (x) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
 
 export function miningChallenge(network, from, nonce, epoch) {
   if (!digest(network) || !validAddress(from) || !Number.isSafeInteger(nonce) || nonce < 1 ||

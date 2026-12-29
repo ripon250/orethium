@@ -9,7 +9,8 @@ const hour=3_600_000;
 // Commit to the exact ordered instructions, including the distinction between
 // an absent and an empty memo. The signed wrapper also binds the network,
 // sender, nonce, deadline, index, count and link to the prior block.
-export function planDigest(actions) {
+export function planDigest(actions
+  ) {
   const rows=actions.map(a=>a.type==='transfer'
     ? ['transfer',a.to,a.amount,a.memo??null]
     : ['multiTransfer',a.payments.map(p=>[p.to,p.amount]),a.memo??null]);

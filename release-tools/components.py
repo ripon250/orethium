@@ -18,15 +18,15 @@ RUST = ["rust/src/", "rust/Cargo.lock", "rust/Cargo.toml", "rust/README.md", "ru
 COMPONENTS = {
     "crypto": ("Hybrid signatures", "Hybrid key handling, signature verification, canonical encoding and vote verification.",
                ["rust/src/"+f+".rs" for f in ("wallet", "transfer", "verify", "protected", "shield", "vault", "mesh")]
-               + ["docs/QUANTUM-SECURITY.md", "ledger/ENVELOPES.md", "rust/envelope-check.mjs"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
+               + ["backend/ledger/envelope.mts", "backend/ledger/signatures.mts", "backend/network/protocol.mts", "docs/QUANTUM-SECURITY.md", "ledger/ENVELOPES.md", "rust/envelope-check.mjs"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
     "miner": ("Mining tools", "CPU and GPU miners, proof checks, phone work tickets and pool clients.",
-              RUST + ["rust/mobile/gpu/", "rust/miner-interop.mjs", "miners/", "pool/", "web/gpu.js", "typescript/web/gpu.ts", "typescript/miners/", "typescript/pool/"],
+              RUST + ["rust/mobile/gpu/", "rust/miner-interop.mjs", "backend/pool/", "backend/ledger/emission.mts", "backend/ledger/mining.mts", "miners/", "pool/", "web/gpu.js", "typescript/web/gpu.ts", "typescript/miners/", "typescript/pool/"],
               "cargo test --release --locked --manifest-path rust/mobile/gpu/Cargo.toml"),
     "sdk": ("TypeScript SDK", "Typed transaction, wallet connection, exchange, proof and native reader clients.",
-            ["typescript/sdk/", "typescript/web/portable.ts", "typescript/web/publication.ts", "typescript/web/proof-format.ts", "typescript/tsconfig.json", "sdk/", "API.md"],
+            ["backend/exchange/", "backend/records.mts", "typescript/sdk/", "typescript/web/portable.ts", "typescript/web/publication.ts", "typescript/web/proof-format.ts", "typescript/tsconfig.json", "sdk/", "API.md"],
             "npm run check:typescript"),
     "sdk-rust": ("Rust SDK", "Native client, hybrid wallet, validator, certified replay and RPC library with locked dependencies.",
-                 RUST + ["rust/mobile/", "web/gpu.js", "docs/NATIVE-18.md", "docs/BUILD-18.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
+                 RUST + ["rust/mobile/", "web/gpu.js", "docs/NATIVE-19.md", "docs/OPERATORS-19.md", "docs/BUILD-19.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
     "wallet": ("Wallet", "Browser extension, desktop wallet and offline transfer approval adapters.",
                ["wallets/extension/", "wallets/app.js", "wallets/build.mjs", "wallets/platform.d.ts", "wallets/README.md", "wallets/smoke.mjs", "desktop/", "typescript/wallets/", "rust/mobile/", "typescript/web/wallet.ts", "web/wallet.css"],
                "node wallets/smoke.mjs"),
@@ -36,7 +36,7 @@ COMPONENTS = {
             ["wallets/ios/", "miners/ios/", "wallets/README.md", "miners/README.md", "rust/mobile/OthWallet.swift", "rust/mobile/oth_wallet.h", "rust/mobile/module.modulemap", "rust/mobile/README.md"],
             "xcodebuild -list -project wallets/ios/Orethium.xcodeproj"),
     "explorer": ("Explorer", "TypeScript block explorer, transaction views, independent reader and verified native queries.",
-                 ["typescript/web/explorer.ts", "typescript/web/insights.ts", "web/explorer.css", "services/reader.mjs", "services/native-rpc.mjs", "sdk/native.ts", "rust/src/query.rs", "tools/explorer-ui.mjs", "tools/mirror.mjs", "API.md"], "node --test test/preview.test.mjs"),
+                 ["rust/src/reader.rs", "backend/services/reader.mts", "backend/services/native-rpc.mts", "backend/services/catalog.mts", "backend/network/native.mts", "typescript/web/explorer.ts", "typescript/web/insights.ts", "web/explorer.css", "services/reader.mjs", "services/native-rpc.mjs", "sdk/native.ts", "rust/src/query.rs", "tools/explorer-ui.mjs", "tools/mirror.mjs", "API.md"], "node --test test/preview.test.mjs"),
     "web": ("Web client", "TypeScript frontend, wallet interface, landing pages and original design assets.",
             ["typescript/web/", "typescript/client/", "typescript/tsconfig.json", "client/", "web/", "docs/TYPESCRIPT.md", "tools/typescript.mjs"], "npm run check:typescript"),
     "docs": ("Developer documentation", "Protocol, deployment, integration and security guides for the Orethium experimental network.",
@@ -93,7 +93,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 
 {purpose}
 
-**Build 18 · Devnet only** · [Core source]({UPSTREAM}/tree/v0.11.0-dev.18) · [Downloads]({UPSTREAM}/releases/tag/v0.11.0-dev.18) · [Project updates](https://x.com/orethium_qt)
+**Build 19 · Devnet only** · [Core source]({UPSTREAM}/tree/v0.11.0-dev.19) · [Downloads]({UPSTREAM}/releases/tag/v0.11.0-dev.19) · [Project updates](https://x.com/orethium_qt)
 
 {intro} Use disposable credentials and test assets. Suite 04 requires both ML-DSA-65 and SLH-DSA-SHA2-192f. This release has no production approval or external audit.
 
@@ -102,7 +102,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 Clone the matching release next to this directory. From that checkout, verify and apply this component to a fresh integration copy. Node.js 24.21 or later, Python 3.11 or later and stable Rust are used by the project. Apple builds require Xcode.
 
 ```sh
-git clone --branch v0.11.0-dev.18 --depth 1 {UPSTREAM}.git ../orethium-base
+git clone --branch v0.11.0-dev.19 --depth 1 {UPSTREAM}.git ../orethium-base
 cd ../orethium-base
 python release-tools/components.py integrate {component} ../integration --source ../orethium-{component}
 cd ../integration
@@ -112,7 +112,7 @@ npm ci --ignore-scripts
 
 SOURCE.json records the exact upstream Git tree and SHA-256 digest of each supplied source. Run the integration command with --edited only for changes you have reviewed. The tool refuses to overwrite an existing integration folder. Work on TypeScript sources before running npm run build:typescript.
 
-[Operating guide]({UPSTREAM}/blob/v0.11.0-dev.18/docs/BUILD-18.md) · [Security policy]({UPSTREAM}/blob/v0.11.0-dev.18/SECURITY.md)
+[Operating guide]({UPSTREAM}/blob/v0.11.0-dev.19/docs/BUILD-19.md) · [Security policy]({UPSTREAM}/blob/v0.11.0-dev.19/SECURITY.md)
 """
     (out/"README.md").write_bytes(doc.encode())
     return info

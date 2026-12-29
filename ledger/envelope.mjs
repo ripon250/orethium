@@ -45,7 +45,7 @@ function publicBundle(tag, keys) {
 // Private bundles exist only in the local SDK. Use provider handles during signing.
 // Wrap each key in PKCS#8 to retain the provider's explicit algorithm identifier.
 export function generateBundle(tag = HYBRID) {
-  const pairs = suite(tag).map(({ name }) => generateKeyPairSync(name));
+  const pairs = suite(tag).map(({ name }) => name === 'ml-dsa-65' ? generateKeyPairSync('ml-dsa-65') : generateKeyPairSync(name));
   const publicKey = publicBundle(
     tag,
     pairs.map((pair) => pair.publicKey),

@@ -68,7 +68,7 @@ function certified(chain,block,h){
 export function testnetBridge(port,expected=undefined){
   check(Number.isInteger(port)&&port>=0&&port<=65535,'Invalid OTH_TESTNET_PORT');
   check(expected===undefined||digest(expected),'Invalid OTH_TESTNET_GENESIS');
-  const read=async route=>{
+  const read=async (route)=>{
     const {code,data}=await exchange(port,route);
     check(code===200,'Pilot unavailable');
     return data;

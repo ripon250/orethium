@@ -1,5 +1,4 @@
 import {createHash,createPublicKey,generateKeyPairSync,sign,verify} from 'node:crypto';
-import {once} from 'node:events';
 
 export const HOST='127.0.0.1';
 export const GROUP='X25519MLKEM768';
@@ -36,7 +35,8 @@ export function context(socket,sender,receiver,clientSide) {
     socket.getCipher().standardName===CIPHER,'Unexpected TLS parameters');
   if (clientSide) {
     // OpenSSL exposes negotiated ephemeral key details on the client side.
-    expect(socket.authorized && socket.getEphemeralKeyInfo()?.name===GROUP,'Hybrid TLS group required');
+    const info=socket.getEphemeralKeyInfo();
+    expect(socket.authorized && info && 'name' in info && info.name===GROUP,'Hybrid TLS group required');
   }
   const binding=socket.exportKeyingMaterial(32,'EXPORTER-Channel-Binding',Buffer.alloc(0));
   return newContext(binding,sender,receiver);
@@ -80,6 +80,30 @@ export function frame(packet) {
   header.writeUInt32BE(body.length);
   return Buffer.concat([header,body]);
 }
+// A failed TLS handshake can end with a clean EOF. Waiting for 'error'
+// alone leaves the dialer stuck until the full handshake deadline.
+export function socketEvent(socket,event,signal) {
+  return new Promise((resolve,reject)=>{
+    function cleanup() {
+      socket.off(event,ready);
+      socket.off('end',closed);
+      socket.off('close',closed);
+      socket.off('error',fail);
+      signal.removeEventListener('abort',abort);
+    }
+    function fail(error) { cleanup(); reject(error); }
+    function closed() { fail(new Error('Peer disconnected')); }
+    function abort() { fail(signal.reason); }
+    function ready() { cleanup(); resolve(undefined); }
+    if(signal.aborted) return abort();
+    if(socket.destroyed || socket.readableEnded) return closed();
+    socket.once('end',closed);
+    socket.once('close',closed);
+    socket.once('error',fail);
+    signal.addEventListener('abort',abort,{once:true});
+    socket.once(event,ready);
+  });
+}
 async function read(socket,length,signal) {
   const bytes=Buffer.alloc(length);
   let received=0;
@@ -88,7 +112,7 @@ async function read(socket,length,signal) {
     // A pending partial header must not generate a busy loop.
     if (!socket.readableLength) {
       expect(!socket.destroyed && !socket.readableEnded,'Peer disconnected');
-      await once(socket,'readable',{signal});
+      await socketEvent(socket,'readable',signal);
       continue;
     }
     const chunk=socket.read(Math.min(length-received,socket.readableLength));

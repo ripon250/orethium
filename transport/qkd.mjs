@@ -8,12 +8,12 @@ import {join} from 'node:path';
 import {DatabaseSync} from 'node:sqlite';
 
 const timeout=3000;
-const uuid = value => typeof value==='string' &&
+const uuid = (value) => typeof value==='string' &&
   /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value);
-const sae = value => typeof value==='string' && value.length>0 && value.length<=200 &&
+const sae = (value) => typeof value==='string' && value.length>0 && value.length<=200 &&
   value.trim()===value && value!=='.' && value!=='..' && value.isWellFormed() &&
   !/[\p{Cc}\p{Cf}]/u.test(value);
-const digest = value => createHash('sha256').update(value).digest('hex');
+const digest = (value) => createHash('sha256').update(value).digest('hex');
 const check = (ok,msg) => { if(!ok) throw Error(msg); };
 
 function read(dir,name) {
@@ -42,7 +42,7 @@ async function call(endpoint,security,peer,method,body) {
         fail();
         return;
       }
-      res.on('data',part=>{
+      res.on('data',(part)=>{
         size+=part.length;
         if(size>16384){res.destroy();fail();return;}
         chunks.push(part);
@@ -64,7 +64,7 @@ export function qkdRequired(dir) {
 }
 
 export function openQKD({dir,id,endpoint,validatorCount=4}) {
-  const validPeer=n=>Number.isInteger(n) && n>=1 && n<=validatorCount;
+  const validPeer=(n)=>Number.isInteger(n) && n>=1 && n<=validatorCount;
   let url,saes,security;
   try {
     url=new URL(endpoint);
@@ -137,7 +137,7 @@ export function openQKD({dir,id,endpoint,validatorCount=4}) {
     }
   }
   return {
-    status, encKeys:peer=>take(peer),
+    status, encKeys:(peer)=>take(peer),
     decKeys:(peer,keyID)=>take(peer,keyID??null),
     stats:()=>({...stats}),
     close(){db.close();},

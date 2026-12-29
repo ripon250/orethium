@@ -1,7 +1,27 @@
 {
+  "androidColdLaunches": [
+    {
+      "package": "dev.orethium.portfolio",
+      "build": 19,
+      "sha256": "266d1f65dc27b0b061d4eb38a33a8ac805c21862bf4b12951d5727853141fb19",
+      "coldLaunch": true
+    },
+    {
+      "package": "dev.orethium.phoneminer",
+      "build": 19,
+      "sha256": "e89b72affb2891e1481ed15182bb491d3e238dbad0c14bd77dc2e65e5b1d0abe",
+      "coldLaunch": true
+    },
+    {
+      "package": "dev.orethium.localwallet",
+      "build": 19,
+      "sha256": "9a12c84002f9b033b765a26cb2c6709bc716a85b83e3164e94858924069e9c3f",
+      "coldLaunch": true
+    }
+  ],
   "androidWalletInstrumentation": {
     "device": "Android emulator API 35 x86_64",
-    "versionCode": 18,
+    "versionCode": 19,
     "package": "dev.orethium.localwallet",
     "installedAPK": true,
     "coldLaunch": true,
@@ -10,11 +30,13 @@
     "tokenMutationRefused": true,
     "passwordWiped": true,
     "suite": 4,
+    "action": "multiTransfer",
+    "recipients": 2,
     "signedAmount": 1100001,
     "signatureComponentsRejected": 2
   },
   "nativeWallet": {
-    "browserToJavaAndWindows": "Encrypted handoff review, password wipe, signed result and tamper rejection passed",
+    "browserToJavaAndWindows": "12 typed operations via C# and Java, including 64 beneficiaries in one order. Encrypted native review, password erasure, signed result and both signature mutation checks passed.",
     "androidABIs": [
       "arm64-v8a",
       "x86_64"
@@ -22,9 +44,9 @@
     "iosDeviceLibrary": "aarch64-apple-ios"
   },
   "release": "0.11.0",
-  "build": 18,
-  "checkedUTC": "2026-12-29T06:06:25.891679+00:00",
-  "scope": "Developer packages. Windows extracted self-tests and bundled web parity, Android v3 debug signatures, version codes, permissions and alignment, source ZIP and embedded UI hashes. No physical devices or iOS compilation.",
+  "build": 19,
+  "checkedUTC": "2026-12-29T07:24:34.628685+00:00",
+  "scope": "Developer packages. Windows extracted self-tests and bundled web parity, Android v3 debug signatures, version codes, permissions and alignment, source ZIP and embedded UI hashes. No physical devices or Xcode app compilation. iOS Rust library built for ARM64.",
   "windows": {
     "Wallet": {
       "file": "Orethium-Wallet-0.11.0-Windows-x64.zip",
@@ -42,28 +64,28 @@
   "android": [
     {
       "package": "dev.orethium.localwallet",
-      "versionCode": 18,
+      "versionCode": 19,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     },
     {
       "package": "dev.orethium.phoneminer",
-      "versionCode": 18,
+      "versionCode": 19,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     },
     {
       "package": "dev.orethium.portfolio",
-      "versionCode": 18,
+      "versionCode": 19,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     }
   ],
   "archives": {
-    "Orethium-Miner-0.11.0-ios-source.zip": "ab12414efa9ef45da466feaa23ab07f35faaa03eaef2feb8ceca522e75cd1b33",
-    "Orethium-Miner-0.11.0-Offline.html": "7362dd55e9786ef27e9ca698cf829190f9b12f3d4e661e0fd4f789d65b812339",
-    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "e5d68e879e9157d374a544cbb4e8cbbba5ee33b8f6333d2639ca046e3600e8ee",
-    "Orethium-Portfolio-0.11.0-android-debug.apk": "7a70b136676c6e1c760e66b9d3dadc4ada891b20c15ed241517c191d5b21e876",
-    "Orethium-Wallet-0.11.0-android-debug.apk": "3ff59953124e3fb99101608f2c3187cb37d6e5460789f05cd3fcb91aabeefb41",
-    "Orethium-Wallet-0.11.0-extension.zip": "579c3456c15a86d9c9998494f5d137e8066c973be405fd6da6c544ad047be0c0",
-    "Orethium-Wallet-0.11.0-ios-source.zip": "9bef51e802537763c097207fdd1aa995b23ce23739f5dae6b019f3711af8e0fa",
-    "Orethium-Wallet-0.11.0-offline.zip": "2e0d31318d5fabf2e2acfdfdf98766af5265f9b29407b4b32b80810e6afa76c3"
+    "Orethium-Miner-0.11.0-ios-source.zip": "f123e9b72f936b73a9993fcb64210ed383ac02ae0a103228b578cb4a5a589dff",
+    "Orethium-Miner-0.11.0-Offline.html": "4c2211687d73106f94d48a1a6d91bb9112c7ad4dd69a663f76159e2142ae87b6",
+    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "e89b72affb2891e1481ed15182bb491d3e238dbad0c14bd77dc2e65e5b1d0abe",
+    "Orethium-Portfolio-0.11.0-android-debug.apk": "266d1f65dc27b0b061d4eb38a33a8ac805c21862bf4b12951d5727853141fb19",
+    "Orethium-Wallet-0.11.0-android-debug.apk": "9a12c84002f9b033b765a26cb2c6709bc716a85b83e3164e94858924069e9c3f",
+    "Orethium-Wallet-0.11.0-extension.zip": "180f351739e7a06f7cd67fe3579c49225788afd060b9123b77f1d0a367cc6f3c",
+    "Orethium-Wallet-0.11.0-ios-source.zip": "5102cce22dc235745cedaf60ad62c282d3c9480afa4c8996815ef5088b094d12",
+    "Orethium-Wallet-0.11.0-offline.zip": "62e49fadab4593cf0f738a662690ae5be464630e0c4b9e0571f2e06d2d35d2b6"
   }
 }

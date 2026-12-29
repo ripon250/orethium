@@ -38,6 +38,21 @@ test('source records are ordered, scoped and checked against local files', () =>
   assert.equal(new Set(m.records.map(r => r.path)).size,m.records.length);
   const paths = m.records.map(r => r.path);
   for (const path of ['.github/workflows/codeql.yml','.github/workflows/local.yml',
+    'rust/src/archive.rs',
+    'rust/src/settlements.rs',
+    'rust/src/site.css',
+    'rust/src/site.html',
+    'rust/src/site.rs',
+    'rust/src/storage.rs',
+    'rust/src/verify_workers.rs',
+    'tooling/tools/build-space.mts',
+    'tools/build-space.mjs',
+    'tools/site-check.mts',
+    'typescript/web/native-site.ts',
+    'web/native-site.js',
+    'docs/BUILD-24.md',
+    'Start-Rust.ps1',
+    'test/storage.test.mts',
     'rust/src/mesh.rs','rust/src/journal.rs','rust/src/vault.rs','rust/src/node.rs',
     'rust/src/http.rs','rust/src/gpu.rs','rust/src/wallet.rs','rust/mobile/bridge.rs',
     'rust/node-interop.mjs','docs/BUILD-17.md',
@@ -52,7 +67,8 @@ test('source records are ordered, scoped and checked against local files', () =>
     'web/payments.js','network/server-ceremony.mjs','services/performance.mjs','tools/performance.mjs']) {
     assert.ok(paths.includes(path),path);
   }
-  assert.ok(!paths.some(path => path.startsWith('evidence/') || path === 'web/results.js'));
+  assert.ok(!paths.some(path => path.startsWith('evidence/') || path === 'web/results.js' ||
+    path.split('/').some(dir => ['.oth-scratch','target','node_modules'].includes(dir)) || path.endsWith('.poolstate')));
   m.records[0].bytes++;
   assert.throws(() => verifyManifest(m),/mismatch/);
   m.records[0].path = '../unlisted';

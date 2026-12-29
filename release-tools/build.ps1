@@ -33,7 +33,7 @@ if (Test-Path -LiteralPath $destination) {
 $approved = [ordered]@{
     '' = 'CONTRIBUTING.md LICENSE NOTICE SECURITY.md NETWORK-20.md .gitattributes FEATURES-11.md FEATURES-10.md .gitignore AGILITY.md API.md ARTWORK.md COMPARISON.md LOCAL-NETWORK.md package-lock.json package.json PERFORMANCE.md README.md RESEARCH.md REVIEW.md server.mjs Start-Orethium.cmd THIRD-PARTY.txt INTEGRATION.md Start-Preview.cmd'
     '.github' = ''
-    '.github/workflows' = 'local.yml README.md'
+    '.github/workflows' = 'codeql.yml local.yml README.md'
     'docs' = 'BUILD-14.md BUILD-15.md QUANTUM-SECURITY.md'
     'client' = 'agility.js browser.js pow.js safe-crypto.js'
     'companion' = 'build.gradle settings.gradle README.md'

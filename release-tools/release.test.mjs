@@ -37,7 +37,8 @@ test('source records are ordered, scoped and checked against local files', () =>
   assert.equal(verifyManifest(m).files,m.records.length);
   assert.equal(new Set(m.records.map(r => r.path)).size,m.records.length);
   const paths = m.records.map(r => r.path);
-  for (const path of ['sdk/index.mjs','services/gateway.mjs','web/app.js','web/operations.js',
+  for (const path of ['.github/workflows/codeql.yml','.github/workflows/local.yml',
+    'sdk/index.mjs','services/gateway.mjs','web/app.js','web/operations.js',
     'web/payments.js','network/server-ceremony.mjs','services/performance.mjs','tools/performance.mjs']) {
     assert.ok(paths.includes(path),path);
   }

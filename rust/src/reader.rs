@@ -203,6 +203,17 @@ fn resolve(path: &str) -> Option<(&'static str, Value)> {
         _ => {
             let (kind, id) = path.strip_prefix("/api/")?.split_once('/')?;
             match kind {
+                "records" => {
+                    let (collection, cursor) = match id.split_once('/') {
+                        Some((_, "")) => return None,
+                        Some(parts) => parts,
+                        None => (id, ""),
+                    };
+                    if !crate::views::record_route(collection, cursor) {
+                        return None;
+                    }
+                    ("oth_listRecords", json!([collection, cursor, 25]))
+                }
                 "receipt" if crate::views::transaction_id(id) => {
                     ("oth_getReceiptSummary", json!([id]))
                 }
@@ -210,7 +221,13 @@ fn resolve(path: &str) -> Option<(&'static str, Value)> {
                 "portfolio" if crate::valid_address(id) => ("oth_portfolio", json!([id, "", 25])),
                 "stake" if crate::valid_address(id) => ("oth_getStake", json!([id])),
                 "nfts" if crate::valid_address(id) => ("oth_listNfts", json!([id, "", 25])),
-                "contract" if crate::views::transaction_id(id) => ("oth_getContract", json!([id])),
+                "contract" => {
+                    let digest = id.strip_prefix("CTR_").unwrap_or(id);
+                    if !crate::views::transaction_id(digest) {
+                        return None;
+                    }
+                    ("oth_getContract", json!([format!("CTR_{digest}")]))
+                }
                 "token"
                     if (2..=12).contains(&id.len())
                         && id
@@ -435,4 +452,55 @@ fn run(args: &[String], writable: bool) -> Result<()> {
         })?;
     }
     Err("Reader stopped".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn contract_reads_accept_canonical_id_and_legacy_digest() {
+        let digest = "AF".repeat(32);
+        let key = format!("CTR_{digest}");
+        for id in [&key, &digest] {
+            assert_eq!(
+                resolve(&format!("/api/contract/{id}")),
+                Some(("oth_getContract", json!([key])))
+            );
+        }
+        for id in [format!("CTR_{key}"), key.to_lowercase(), format!("{key}/")] {
+            assert!(!read_route(&format!("/api/contract/{id}")));
+        }
+    }
+
+    #[test]
+    fn records_routes_accept_only_public_collections_and_canonical_cursors() {
+        let tip = "a".repeat(64);
+        let token = format!("{tip}-governance-25-0");
+        let method = "oth_listRecords";
+        assert_eq!(
+            resolve("/api/records/nfts"),
+            Some((method, json!(["nfts", "", 25])))
+        );
+        assert_eq!(
+            resolve(&format!("/api/records/governance/{token}")),
+            Some((method, json!(["governance", token, 25])))
+        );
+        assert!(!read_route(&format!("/api/records/pools/{token}")));
+        for path in [
+            "",
+            "nfts/",
+            "accounts",
+            "../roles",
+            "contracts/1",
+            "nfts?limit=2",
+            "invoices/%00",
+            "tokens//",
+            "Nfts",
+            "payments",
+            "nfts/anything/else",
+        ] {
+            assert!(!read_route(&format!("/api/records/{path}")));
+        }
+    }
 }

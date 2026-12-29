@@ -11,6 +11,12 @@ use std::{
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
+  oth validators apply NEW_DIRECTORY SEAT PRIVATE_IPV4 GENESIS ROSTER_PIN CHALLENGE
+  oth validators review ROSTER_DIR ROSTER_PIN CHALLENGE NEW_MANIFEST APPLICATION...
+  oth catalog DIRECTORY MANIFEST_SHA256   Verify a pinned hybrid release and all members
+  oth archive delta ROSTER COMMITMENT NEWER NEWER_SHA3 BASE BASE_SHA3 NEW_DELTA
+  oth archive check-delta ROSTER COMMITMENT DELTA NEWER_SHA3 BASE BASE_SHA3
+  oth archive expand ROSTER COMMITMENT DELTA NEWER_SHA3 BASE BASE_SHA3 NEW_SNAPSHOT
   oth archive verify|split|join   Verify and transfer a pinned public archive
   oth site GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Integrated Rust Devnet site
   oth portal GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Local wallet and paired mining
@@ -107,6 +113,10 @@ fn run() -> Result<()> {
     let command = args.first().map_or("help", String::as_str);
     let params = &args[args.len().min(1)..];
     match (command, params) {
+        #[cfg(feature = "node")]
+        ("catalog", args) => orethium_local::distribution::verify_catalog(args)?,
+        #[cfg(feature = "node")]
+        ("validators", args) => println!("{}", orethium_local::validator_applications(args)?),
         #[cfg(feature = "node")]
         ("archive", args) => orethium_local::archive::command(args)?,
         ("storage", args) => storage::command(args)?,

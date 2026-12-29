@@ -265,6 +265,7 @@ impl Portal {
 }
 
 struct Frame {
+    head: bool,
     path: String,
     offset: usize,
     size: usize,
@@ -343,18 +344,26 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
                 && (browser::asset(path).is_some()
                     || gateway::read_route(path)
                     || path == "/api/capabilities") => {}
+        (Some("GET" | "HEAD"), _, None | Some(0))
+            if website && crate::distribution::route(path) => {}
         (Some("POST"), "/rpc", Some(1..=MAX)) if json && origin && marker && same => {}
         (Some("POST"), "/api/mining/worker", Some(1..=1024))
             if json && !origin && !browser && !marker => {}
         _ => return Err("Unsupported request".into()),
     }
     Ok(Some(Frame {
+        head: req.method == Some("HEAD"),
         path: path.into(),
         offset,
         size: size.unwrap_or(0),
     }))
 }
-fn serve(socket: &mut TcpStream, shared: &Mutex<Portal>, website: bool) -> Result<()> {
+fn serve(
+    socket: &mut TcpStream,
+    shared: &Mutex<Portal>,
+    website: bool,
+    catalog: Option<&crate::distribution::Catalog>,
+) -> Result<()> {
     let port = socket.local_addr()?.port();
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut buf = [0; 8192];
@@ -372,6 +381,31 @@ fn serve(socket: &mut TcpStream, shared: &Mutex<Portal>, website: bool) -> Resul
     };
     if end - frame.offset > frame.size {
         return Err("Unframed request".into());
+    }
+    if website && crate::distribution::route(&frame.path) {
+        return match catalog {
+            Some(release) => release.serve(socket, &frame.path, frame.head),
+            None if frame.path == "/api/downloads" => {
+                // The site is usable without a mounted catalog. Report an empty
+                // index explicitly instead of treating that mode as an outage.
+                let bytes = br#"{"mounted":false,"items":[]}"#;
+                socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+                write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\nX-Content-Type-Options: nosniff\r\nCross-Origin-Resource-Policy: same-origin\r\n\r\n",
+                    bytes.len()
+                )?;
+                if !frame.head {
+                    socket.write_all(bytes)?;
+                }
+                Ok(())
+            }
+            None => http::respond(
+                socket,
+                503,
+                json!({"error":"No authenticated distribution is mounted"}),
+            ),
+        };
     }
     let asset: Option<(&str, &[u8])> = match frame.path.as_str() {
         "/" if !website => Some(("text/html", include_bytes!("portal.html"))),
@@ -450,6 +484,11 @@ fn run(args: &[String], website: bool) -> Result<()> {
     if supervised {
         crate::cluster::watch_parent()?
     }
+    let catalog = if website {
+        crate::distribution::Catalog::configured()?.map(Arc::new)
+    } else {
+        None
+    };
     let shared = Arc::new(Mutex::new(Portal {
         sources,
         pair: None,
@@ -468,9 +507,10 @@ fn run(args: &[String], website: bool) -> Result<()> {
             continue;
         }
         let portal = shared.clone();
+        let release = catalog.clone();
         thread::Builder::new().stack_size(8 << 20).spawn(move || {
             let _permit = permit;
-            if serve(&mut stream, &portal, website).is_err() {
+            if serve(&mut stream, &portal, website, release.as_deref()).is_err() {
                 let _ = http::respond(&mut stream, 400, json!({"error":"Portal request rejected"}));
             }
         })?;
@@ -518,6 +558,8 @@ mod tests {
             "/api/overview",
             "/api/token/EXAMPLE",
             "/api/capabilities",
+            "/api/downloads",
+            "/api/downloads/rust",
         ] {
             assert!(check(path, true));
             assert!(!check(path, false));
@@ -527,6 +569,7 @@ mod tests {
             "/api/token/oth",
             "/api/portfolio/invalid",
             "/api/submit",
+            "/api/downloads/../",
             "/api/mining/worker",
             "/api/overview?tip=old",
             "/assets/../portal.rs",

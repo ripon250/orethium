@@ -446,6 +446,15 @@ impl Registration {
 
 /// Generate a local key. Only the public registration leaves the operator.
 pub(crate) fn register(dir: &Path, id: u8, ip: Ipv4Addr, pass: &[u8]) -> Result<Value> {
+    register_with_context(dir, id, ip, pass, None)
+}
+fn register_with_context(
+    dir: &Path,
+    id: u8,
+    ip: Ipv4Addr,
+    pass: &[u8],
+    context: Option<(&str, &str, &str)>,
+) -> Result<Value> {
     if id > 7 || !private_endpoint(ip) {
         return Err("Use a private IPv4 address and seat 0..7".into());
     }
@@ -475,7 +484,135 @@ pub(crate) fn register(dir: &Path, id: u8, ip: Ipv4Addr, pass: &[u8]) -> Result<
         &dir.join("registration.json"),
         &serde_json::to_vec(&public)?,
     )?;
+    if let Some((genesis, roster, challenge)) = context {
+        let mut app = Application {
+            registration: serde_json::from_value(public.clone())?,
+            genesis: genesis.into(),
+            roster: roster.into(),
+            challenge: challenge.into(),
+            issued_ms: clock_ms()?,
+            proof: String::new(),
+        };
+        app.proof = BASE64.encode(&signer.sign_envelope(&app.message()?)?);
+        app.check(genesis, roster, challenge, clock_ms()?)?;
+        create(&dir.join("application.json"), &serde_json::to_vec(&app)?)?;
+    }
     Ok(public)
+}
+
+// Submission is open to new operators. Voting rights still require the normal
+// successor validation, stake vote and certified handoff.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Application {
+    registration: Registration,
+    genesis: String,
+    roster: String,
+    challenge: String,
+    issued_ms: u64,
+    proof: String,
+}
+fn clock_ms() -> Result<u64> {
+    Ok(std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_millis()
+        .try_into()?)
+}
+impl Application {
+    fn message(&self) -> Result<Vec<u8>> {
+        Ok(serde_json::to_vec(&(
+            "OTH/operator/apply/25",
+            &self.genesis,
+            &self.roster,
+            &self.challenge,
+            self.issued_ms,
+            &self.registration,
+        ))?)
+    }
+    fn check(&self, genesis: &str, roster: &str, challenge: &str, now: u64) -> Result<()> {
+        if self.genesis != genesis
+            || self.roster != roster
+            || self.challenge != challenge
+            || ![genesis, roster, challenge]
+                .into_iter()
+                .all(crate::valid_hash)
+            || now
+                .checked_sub(self.issued_ms)
+                .is_none_or(|age| age >= 86_400_000)
+            || !(1..=7).contains(&self.registration.id)
+            || self.proof.len() != 51968
+        {
+            return Err("Invalid or expired validator application".into());
+        }
+        self.registration.check(self.registration.id)?;
+        let proof = BASE64.decode(self.proof.as_bytes())?;
+        if BASE64.encode(&proof) != self.proof {
+            return Err("Non-canonical application signature".into());
+        }
+        crate::verify::verify_envelope(
+            &BASE64.decode(self.registration.key.as_bytes())?,
+            &self.message()?,
+            &proof,
+        )
+    }
+}
+pub(crate) fn applications(args: &[String]) -> Result<Value> {
+    match args {
+        [cmd, dir, seat, host, genesis, roster, challenge] if cmd == "apply" => {
+            let seat = seat.parse::<u8>()?;
+            if !(1..=7).contains(&seat)
+                || ![genesis, roster, challenge]
+                    .into_iter()
+                    .all(|s| crate::valid_hash(s))
+            {
+                return Err(
+                    "Expected a seat, genesis, roster commitment and fresh challenge".into(),
+                );
+            }
+            let secret = read_password()?;
+            register_with_context(
+                Path::new(dir),
+                seat,
+                host.parse()?,
+                &secret,
+                Some((genesis, roster, challenge)),
+            )?;
+            Ok(json!({"file":"application.json","seat":seat,"roster":roster,"active":false}))
+        }
+        [cmd, dir, pin, challenge, target, entries @ ..]
+            if cmd == "review" && (1..=6).contains(&entries.len()) =>
+        {
+            let roster = Enrollment::load(Path::new(dir), pin)?;
+            let mut selected = Vec::new();
+            let time = clock_ms()?;
+            for path in entries {
+                let meta = fs::symlink_metadata(path)?;
+                if !meta.is_file() || meta.len() > 120_000 {
+                    return Err("Invalid application file".into());
+                }
+                let mut raw = Vec::new();
+                File::open(path)?.take(120_001).read_to_end(&mut raw)?;
+                if meta.len() != raw.len() as u64 {
+                    return Err("Application changed".into());
+                }
+                let app: Application = serde_json::from_slice(&raw)?;
+                app.check(&roster.pin, pin, challenge, time)?;
+                selected.push(app.registration)
+            }
+            selected.sort_by_key(|r| r.id);
+            let seats: Vec<_> = selected.iter().map(|r| r.id).collect();
+            let updated = replacements(&roster, &selected)?;
+            let bytes = serde_json::to_vec(&selected)?;
+            let commitment = updated.commitment()?;
+            create(Path::new(target), &bytes)?;
+            Ok(
+                json!({"genesis":roster.pin,"roster":pin,"target":commitment,"seats":seats,"active":false,"governanceRequired":true}),
+            )
+        }
+        _ => Err(
+            "Use validators apply or validators review. See the Build 25 operator guide.".into(),
+        ),
+    }
 }
 
 fn registrations(list: &Path) -> Result<Vec<Registration>> {
@@ -490,6 +627,9 @@ fn registrations(list: &Path) -> Result<Vec<Registration>> {
 /// seats exclusively from the independently pinned roster, never the manifest.
 pub(crate) fn replace(dir: &Path, old: &Enrollment, list: &Path) -> Result<Value> {
     let entries = registrations(list)?;
+    write_roster(dir, &replacements(old, &entries)?)
+}
+fn replacements(old: &Enrollment, entries: &[Registration]) -> Result<Enrollment> {
     let n = old.transport_keys.len();
     if entries.is_empty() || entries.len() >= n {
         return Err("Select at least one but fewer than all seats".into());
@@ -507,13 +647,13 @@ pub(crate) fn replace(dir: &Path, old: &Enrollment, list: &Path) -> Result<Value
         entry.check(entry.id)?;
         previous = entry.id;
         let i = usize::from(entry.id) - 1;
-        target.successors[i] = entry.key;
-        target.transport_keys[i] = entry.transport;
+        target.successors[i].clone_from(&entry.key);
+        target.transport_keys[i].clone_from(&entry.transport);
         target.hosts[i] = entry.ip;
         target.retained.retain(|&seat| seat != entry.id);
     }
     old.check_successor(&target)?;
-    write_roster(dir, &target)
+    Ok(target)
 }
 
 pub(crate) fn assemble(
@@ -633,6 +773,49 @@ pub(crate) fn enroll(dir: &Path, cfg: &Enrollment, pass: &[u8]) -> Result<Value>
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn public_application_is_bound_to_parent_and_challenge() -> Result<()> {
+        let dir = std::env::temp_dir().join(format!(
+            "oth-review-{}",
+            data_encoding::HEXLOWER.encode(random::<16>()?.as_ref())
+        ));
+        let pin = "b".repeat(64);
+        let genesis = "a".repeat(64);
+        let challenge = "c".repeat(64);
+        let secret = random::<48>()?;
+        register_with_context(
+            &dir,
+            3,
+            "127.0.0.3".parse()?,
+            secret.as_ref(),
+            Some((&genesis, &pin, &challenge)),
+        )?;
+        let mut app: Application =
+            serde_json::from_slice(&fs::read(dir.join("application.json"))?)?;
+        let now = app.issued_ms;
+        app.check(&genesis, &pin, &challenge, now)?;
+        assert!(
+            app.check(&genesis, &pin, &challenge, now + 86_400_000)
+                .is_err()
+        );
+        assert!(app.check(&genesis, &pin, &challenge, now - 1).is_err());
+        assert!(app.check(&genesis, &pin, &"e".repeat(64), now).is_err());
+        app.roster = "d".repeat(64);
+        assert!(app.check(&genesis, &app.roster, &challenge, now).is_err());
+        app.roster = pin.clone();
+        let mut sig = BASE64.decode(app.proof.as_bytes())?;
+        for i in [1, sig.len() - 1] {
+            sig[i] ^= 1;
+            app.proof = BASE64.encode(&sig);
+            sig[i] ^= 1;
+            assert!(app.check(&genesis, &pin, &challenge, now).is_err());
+        }
+        for file in ["enrollment.oth", "application.json", "registration.json"] {
+            fs::remove_file(dir.join(file))?;
+        }
+        fs::remove_dir(dir)?;
+        Ok(())
+    }
     #[test]
     fn peer_registration_rejects_public_wildcard_multicast_and_link_local() {
         for ip in [

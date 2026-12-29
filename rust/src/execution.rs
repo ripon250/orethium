@@ -1503,7 +1503,7 @@ fn check_list(txs: &[Value]) -> Result<()> {
     let mut bytes = 2;
     let (mut payouts, mut settlements, mut claims) = (0usize, 0, 0);
     for (i, tx) in txs.iter().enumerate() {
-        bytes += usize::from(i > 0) + serde_json::to_vec(tx)?.len();
+        bytes += usize::from(i > 0) + crate::verify::encoded_len(tx)?;
         check(bytes <= MAX_BLOCK_BYTES, "Proposal exceeds 3 MiB")?;
         let a = &tx["action"];
         if a["type"] == "mine" {

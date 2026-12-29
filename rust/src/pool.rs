@@ -42,6 +42,8 @@ struct Config {
     genesis: String,
     from: String,
     operator_sha256: String,
+    #[serde(default)]
+    enrollment: Option<String>,
     workers: Vec<Worker>,
 }
 
@@ -60,7 +62,9 @@ impl Config {
             || cfg.genesis != pin
             || !valid_address(&cfg.from)
             || !valid_hash(&cfg.operator_sha256)
-            || !(1..=64).contains(&cfg.workers.len())
+            || cfg.workers.len() > 64
+            || (cfg.workers.is_empty() && cfg.enrollment.is_none())
+            || cfg.enrollment.as_ref().is_some_and(|id| !valid_hash(id))
         {
             return Err("Invalid pool identity, roster or enrollment".into());
         }
@@ -314,6 +318,9 @@ struct Signed {
 #[derive(Deserialize)]
 #[serde(tag = "method", rename_all = "camelCase", deny_unknown_fields)]
 enum Call {
+    Join {
+        registration: Registration,
+    },
     Status {},
     Job {},
     Submit {
@@ -343,6 +350,106 @@ fn verify_pair(orders: &[Value; 2], signed: &[Signed; 2]) -> Result<Vec<Value>> 
         }
     }
     Ok(txs)
+}
+
+/// A payout wallet can authorize one independent worker, never a payment.
+/// Bind the genesis, claimant and operator's enrollment challenge as well as
+/// the worker credential digest. The raw bearer never enters the journal.
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+struct Registration {
+    token_sha256: String,
+    share_bits: u8,
+    public: String,
+    signature: String,
+}
+fn registration_message(
+    genesis: &str,
+    claimant: &str,
+    enrollment: &str,
+    digest: &str,
+    bits: u8,
+) -> Result<Vec<u8>> {
+    if !valid_hash(genesis)
+        || !valid_address(claimant)
+        || !valid_hash(enrollment)
+        || !valid_hash(digest)
+        || !(13..=16).contains(&bits)
+    {
+        return Err("Invalid registration target".into());
+    }
+    Ok(
+        format!("OTH/POOL/REGISTER/04\0{genesis}\0{claimant}\0{enrollment}\0{digest}\0{bits}")
+            .into_bytes(),
+    )
+}
+/// Return a JSON body for POST /rpc with a fresh, separate worker bearer.
+/// Authorize only a known claimant, genesis and enrollment identifier.
+pub fn worker_registration(
+    key: &crate::HybridSigningKey,
+    genesis: &str,
+    claimant: &str,
+    enrollment: &str,
+    token_sha256: &str,
+    share_bits: u8,
+) -> Result<Value> {
+    let msg = registration_message(genesis, claimant, enrollment, token_sha256, share_bits)?;
+    let public = data_encoding::BASE64.encode(&key.public_key());
+    let signature = data_encoding::BASE64.encode(&key.sign_envelope(&msg)?);
+    Ok(
+        json!({"method":"join","registration":{"public":public,"signature":signature,"tokenSha256":token_sha256,"shareBits":share_bits}}),
+    )
+}
+impl Config {
+    fn candidate(&self, r: &Registration) -> Result<Worker> {
+        let enrollment = self
+            .enrollment
+            .as_deref()
+            .ok_or("Self-enrollment disabled")?;
+        if self.workers.len() >= 64
+            || r.token_sha256 == self.operator_sha256
+            || self
+                .workers
+                .iter()
+                .any(|w| w.token_sha256 == r.token_sha256)
+            || r.public.len() > 3000
+            || r.signature.len() > 65000
+        {
+            return Err("Invalid worker or capacity reached".into());
+        }
+        let message = registration_message(
+            &self.genesis,
+            &self.from,
+            enrollment,
+            &r.token_sha256,
+            r.share_bits,
+        )?;
+        let public = data_encoding::BASE64.decode(r.public.as_bytes())?;
+        let signature = data_encoding::BASE64.decode(r.signature.as_bytes())?;
+        crate::verify::verify_envelope(&public, &message, &signature)?;
+        let payout = crate::transfer::address_from_bytes(&public)?;
+        let name = format!("oth_{}", &r.token_sha256[..24]);
+        if payout == self.from
+            || self
+                .workers
+                .iter()
+                .any(|w| w.payout == payout || w.name == name)
+        {
+            return Err("Duplicate or reserved payout".into());
+        }
+        Ok(Worker {
+            name,
+            payout,
+            token_sha256: r.token_sha256.clone(),
+            share_bits: r.share_bits,
+        })
+    }
+    fn add_worker(&mut self, round: &mut Option<Round>, worker: Worker) {
+        self.workers.push(worker);
+        if let Some(r) = round {
+            r.logs.push(WorkLog::default());
+        }
+    }
 }
 
 struct Service {
@@ -505,12 +612,12 @@ fn receive(socket: &mut TcpStream, service: &mut Service) -> Result<(u16, Value)
     if !req.parse(&header[..frame.start])?.is_complete() {
         return Err("Missing authentication header".into());
     }
-    let role = req
+    let auth = req
         .headers
         .iter()
         .find(|h| h.name.eq_ignore_ascii_case("authorization"))
-        .and_then(|h| std::str::from_utf8(h.value).ok())
-        .and_then(|value| service.cfg.role(value));
+        .and_then(|h| std::str::from_utf8(h.value).ok());
+    let role = auth.and_then(|value| service.cfg.role(value));
     // Drain even an unauthorized, bounded body before responding. Closing a socket
     // with unread data can discard the HTTP status on Windows.
     let mut body = vec![0; frame.size];
@@ -525,6 +632,21 @@ fn receive(socket: &mut TcpStream, service: &mut Service) -> Result<(u16, Value)
         offset += n;
     }
     let Some(role) = role else {
+        if service.cfg.enrollment.is_some()
+            && !service.uncertain
+            && !service.log.failed
+            && let Some(token) = auth
+                .and_then(|v| v.strip_prefix("Bearer "))
+                .filter(|v| valid_hash(v))
+            && let Ok(Call::Join { registration }) = serde_json::from_slice::<Call>(&body)
+            && registration.token_sha256 == HEXLOWER.encode(&Sha256::digest(token.as_bytes()))
+            && let Ok(worker) = service.cfg.candidate(&registration)
+        {
+            let answer = json!({"result":{"name":worker.name,"payout":worker.payout,"shareBits":worker.share_bits}});
+            service.log.record(Entry::Join { registration })?;
+            service.cfg.add_worker(&mut service.round, worker);
+            return Ok((200, answer));
+        }
         return Ok((403, json!({"error":"Invalid pool credential"})));
     };
     let call: Call = serde_json::from_slice(&body)?;
@@ -593,7 +715,7 @@ pub fn command(args: &[String]) -> Result<()> {
     if bytes.len() > 32768 {
         return Err("Oversized configuration".into());
     }
-    let cfg = Config::parse(&bytes, pin)?;
+    let mut cfg = Config::parse(&bytes, pin)?;
     let source = Client::with_timeout(source_port, Duration::from_secs(3));
     let mut replica = Replica::connect(&source, pin)?;
     let head = replica.sync(&source)?;
@@ -603,7 +725,7 @@ pub fn command(args: &[String]) -> Result<()> {
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, bind_port))?;
     let mut path = std::path::Path::new(file).canonicalize()?.into_os_string();
     path.push(".poolstate");
-    let (log, recovered) = settlements::Log::open(std::path::Path::new(&path), &cfg, &bytes)?;
+    let (log, recovered) = settlements::Log::open(std::path::Path::new(&path), &mut cfg, &bytes)?;
     if !recovered.uncertain && !recovered.receipt.is_null() {
         settlements::reconcile(&source, &cfg, &recovered.receipt)?;
     }

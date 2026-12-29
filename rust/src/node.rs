@@ -9,7 +9,7 @@ use crate::{
     quorum_for,
     validator::Progress,
     vault::{self, Enrollment},
-    verify::{verify_envelope, vote_message},
+    verify::{encoded_len, verify_envelope, vote_message},
 };
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
@@ -124,6 +124,36 @@ fn request_votes(
     })
 }
 
+// Fields are in canonical JSON order. Borrow large payloads directly and
+// serialize each multicast frame once for all authenticated streams.
+fn proposal_frame(candidate: &Value, eligible: &[u8]) -> Result<PeerFrame> {
+    #[derive(Serialize)]
+    struct Request<'a> {
+        candidate: &'a Value,
+        eligible: &'a [u8],
+        op: &'static str,
+    }
+    PeerFrame::encode(&Request {
+        candidate,
+        eligible,
+        op: "vote",
+    })
+}
+
+fn seal_frame(block: &Value) -> Result<PeerFrame> {
+    #[derive(Serialize)]
+    struct Request<'a> {
+        hash: &'a Value,
+        op: &'static str,
+        votes: &'a Value,
+    }
+    PeerFrame::encode(&Request {
+        hash: &block["hash"],
+        op: "seal",
+        votes: &block["votes"],
+    })
+}
+
 // Bound fan-out by the enrolled committee size. Each worker owns a separate
 // authenticated socket and results stay in the original peer order.
 fn exchange(peers: &mut [Session], request: &Value) -> Vec<(u8, Value)> {
@@ -158,17 +188,17 @@ fn exchange_using(
 // if the reservation is unavailable or the acknowledgement does not match.
 fn send_certificate(
     block: &Value,
-    compact: bool,
-    mut post: impl FnMut(Value) -> Result<Value>,
+    compact: Option<&PeerFrame>,
+    mut post: impl FnMut(&PeerFrame) -> Result<Value>,
 ) -> Result<Value> {
-    if compact
-        && let Ok(report) = post(json!({"op":"seal","hash":block["hash"],"votes":block["votes"]}))
+    if let Some(seal) = compact
+        && let Ok(report) = post(seal)
         && report["tip"] == block["hash"]
         && report["height"] == block["height"]
     {
         return Ok(report);
     }
-    post(json!({"op":"commit","block":block}))
+    post(&PeerFrame::encode(&json!({"op":"commit","block":block}))?)
 }
 
 impl Seat {
@@ -372,7 +402,7 @@ impl Seat {
         self.chain()?.propose(head, txs, handoff, now()?)
     }
     fn propose(&self, txs: Vec<Value>, forward: bool) -> Result<Value> {
-        if txs.is_empty() || txs.len() > 4096 || serde_json::to_vec(&txs)?.len() > 3 * 1024 * 1024 {
+        if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
             return Err("Invalid batch size".into());
         }
         self.consensus(txs, forward, None)
@@ -387,7 +417,7 @@ impl Seat {
                 .iter()
                 .any(|s| s.channel.peer() == id && s.info.permit.as_deref() == Some(pin))
                 && target["commitment"] == pin
-                && serde_json::to_vec(&target)?.len() <= 32 * 1024
+                && encoded_len(&target)? <= 32 * 1024
                 && serde_json::from_value::<execution::Handoff>(target.clone()).is_ok()
             {
                 matching.push(target);
@@ -569,8 +599,7 @@ impl Seat {
         let mut compact = std::collections::BTreeSet::new();
         let locks = self.locks(&body)?;
         let keys = self.cfg.keys()?;
-        let proposal =
-            PeerFrame::encode(&json!({"op":"vote","candidate":body,"eligible":eligible}))?;
+        let proposal = proposal_frame(&body, &eligible)?;
         let remote = if pending.as_ref().is_none_or(|p| p == &body)
             && permit.as_ref() == body.get("handoff")
         {
@@ -615,11 +644,14 @@ impl Seat {
         if votes.len() < threshold {
             return Err("Certificate incomplete. Retry the exact signed batch".into());
         }
-        body["votes"] = json!(votes);
+        body["votes"] = Value::Array(votes);
+        let seal = seal_frame(&body)?;
         self.chain()?.commit(body.clone())?;
         let acknowledgements = exchange_using(&mut peers, |channel| {
-            send_certificate(&body, compact.contains(&channel.peer()), |request| {
-                ask(channel, request)
+            let frame = compact.contains(&channel.peer()).then_some(&seal);
+            send_certificate(&body, frame, |request| {
+                channel.send_frame(request)?;
+                reply(channel)
             })
         });
         if warm.is_some() && body.get("handoff").is_none() {
@@ -707,7 +739,7 @@ pub(crate) fn submit_verified(
 ) -> Result<Progress> {
     let head = replica.progress()?;
     let client = crate::Client::with_timeout(port, std::time::Duration::from_secs(45));
-    if txs.is_empty() || txs.len() > 4096 || serde_json::to_vec(&txs)?.len() > 3 * 1024 * 1024 {
+    if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
         return Err("Invalid transaction count or size".into());
     }
     let method = json!({"jsonrpc":"2.0","method":"oth_submit","id":1,"params":[txs]});
@@ -934,18 +966,24 @@ mod compact_tests {
     fn commit_compatibility_and_missing_reservation_fallback() -> Result<()> {
         let block = json!({"hash":"e".repeat(64),"height":6,"txs":[{"signature":"A".repeat(51_968)}],"votes":[{"id":1}]});
         let ack = json!({"tip":block["hash"],"height":6});
-        let full = json!({"op":"commit","block":block});
-        let seal = json!({"op":"seal","hash":block["hash"],"votes":block["votes"]});
-        assert!(serde_json::to_vec(&seal)?.len() < serde_json::to_vec(&full)?.len());
+        let full = PeerFrame::encode(&json!({"op":"commit","block":block}))?;
+        let mut payload = json!({"op":"seal","hash":block["hash"],"votes":block["votes"]});
+        let seal = seal_frame(&block)?;
+        assert_eq!(seal, PeerFrame::encode(&payload)?);
+        assert_eq!(
+            proposal_frame(&block, &[1, 2, 3, 4])?,
+            PeerFrame::encode(&json!({"op":"vote","candidate":block,"eligible":[1,2,3,4]}))?
+        );
+        assert!(serde_json::to_vec(&payload)?.len() < serde_json::to_vec(&block)?.len());
         let mut calls = vec![];
-        send_certificate(&block, false, |message| {
-            calls.push(message);
+        send_certificate(&block, None, |message| {
+            calls.push(message.clone());
             Ok(ack.clone())
         })?;
         assert_eq!(calls, std::slice::from_ref(&full));
         calls.clear();
-        send_certificate(&block, true, |message| {
-            calls.push(message);
+        send_certificate(&block, Some(&seal), |message| {
+            calls.push(message.clone());
             Ok(ack.clone())
         })?;
         assert_eq!(calls, std::slice::from_ref(&seal));
@@ -955,8 +993,8 @@ mod compact_tests {
             Some(json!({"tip":"wrong","height":6})),
         ] {
             calls.clear();
-            send_certificate(&block, true, |message| {
-                calls.push(message);
+            send_certificate(&block, Some(&seal), |message| {
+                calls.push(message.clone());
                 if calls.len() == 1 {
                     rejected.clone().ok_or("No reservation".into())
                 } else {
@@ -965,9 +1003,8 @@ mod compact_tests {
             })?;
             assert_eq!(calls, [seal.clone(), full.clone()]);
         }
-        let mut extra = seal;
-        extra["txs"] = block["txs"].clone();
-        assert!(serde_json::from_value::<Call>(extra).is_err());
+        payload["txs"] = block["txs"].clone();
+        assert!(serde_json::from_value::<Call>(payload).is_err());
         Ok(())
     }
 }

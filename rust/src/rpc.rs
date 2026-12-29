@@ -124,6 +124,7 @@ impl Sources {
                 | "oth_getStake"
                 | "oth_getValidators"
                 | "oth_listTokens"
+                | "oth_listRecords"
                 | "oth_getToken"
                 | "oth_portfolio"
                 | "oth_getAccounts"

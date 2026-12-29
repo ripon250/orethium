@@ -61,7 +61,10 @@ const CSS: &str = concat!(
 );
 pub(super) fn asset(path: &str) -> Option<(&'static str, &'static [u8])> {
     match path {
-        "/" | "/explorer" | "/network" | "/tokens" | "/developers" | "/faucet" => {
+        "/" | "/explorer" | "/network" | "/tokens" | "/developers" | "/faucet" | "/apps"
+        | "/downloads" | "/operations" | "/nfts" | "/contracts" | "/governance" | "/pools"
+        | "/invoices" | "/orders" | "/streams" | "/milestones" | "/escrows" | "/names"
+        | "/certificates" | "/changes" => {
             Some(("text/html; charset=utf-8", include_bytes!("site.html")))
         }
         "/native-site.css" => Some(("text/css; charset=utf-8", CSS.as_bytes())),

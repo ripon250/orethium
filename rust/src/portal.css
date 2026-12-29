@@ -33,3 +33,19 @@ dialog{width:min(92vw,520px);color:white}dialog::backdrop{background:#040819d9}f
 #site-links{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 16px}
 #site-links a{color:#c3d6f2;border:1px solid var(--b);padding:6px 12px;border-radius:8px;font-size:12px;text-decoration:none}
 #site-links a:focus-visible,#site-links a:hover{color:var(--m);border-color:currentColor}
+
+.columns{align-items:start;grid-template-columns:repeat(2,minmax(0,1fr))}
+#operation{border-color:#386e80;background-color:#0e2131;color:var(--m);font-weight:500}
+optgroup{color:#e8c683;background:#111a2e}option{color:#f0f8ff;background:#10192e}
+#operation-tip,.approval-hint{font-size:13px;line-height:1.6;border-radius:10px;padding:12px 14px;color:#badde5;background:#70f4da0a;border:1px solid #274356}
+.approval-hint{margin-bottom:0;color:#a6b7d8;background:none;border:0;border-top:1px solid var(--b);border-radius:0;padding:14px 0 0}
+#operation-fields{min-width:0}#operation-fields details{padding:13px;border-radius:10px;background:#091426;border:1px solid #354362}
+textarea{display:block;width:100%;min-height:96px;font:14px/1.55 monospace;color:#eff8fc;padding:12px;border-radius:9px;border:1px solid #34486c;background:#090f20;margin-top:6px;resize:vertical}
+input,select,textarea{max-width:100%}input:hover,select:hover,textarea:hover{border-color:#6b86a6}
+#approve{max-height:90vh;max-height:90dvh;overscroll-behavior:contain}
+#approve p{font-size:13px}#approve code{line-height:1.6;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;font-size:13px}
+#summary{border-color:#2a5f61;background:linear-gradient(160deg,#123039,#0b1329);padding:16px}
+#intent{max-height:34vh;overflow:auto;overscroll-behavior:contain}
+#sealed{margin-top:14px;padding:13px;border:1px solid #775840;border-radius:10px;background:#332933}
+#secret{color:var(--g);user-select:all}#approve .row{padding-top:8px}
+@media(max-width:730px){.columns{grid-template-columns:minmax(0,1fr)}#approve{padding:17px}#approve .row button{flex:1 0 auto}input[type=datetime-local]{font-size:12px;padding:10px 6px}}

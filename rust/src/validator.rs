@@ -97,27 +97,48 @@ fn check_election(
     Ok(())
 }
 
-// Private, single-use execution result. Only this replica can produce it from
-// its current parent. Never accept state supplied by a peer, the wallet or a
-// disk checkpoint. Keep the full transaction values, including both signatures,
-// so even a matching identifier alone can never select a cached result.
+// Private, single-use result bound to the current parent. The authoritative
+// bytes include every transaction field and both signatures. Neither a
+// supplied identifier nor any external snapshot can populate this slot.
 struct Prepared {
-    proposal: Block,
+    hash: String,
+    canonical: Vec<u8>,
     next: Value,
 }
 
-impl Prepared {
-    fn matches(&self, block: &Block) -> bool {
-        let p = &self.proposal;
-        block.handoff.is_none()
-            && p.handoff.is_none()
-            && block.hash == p.hash
-            && block.prev_hash == p.prev_hash
-            && block.height == p.height
-            && block.timestamp == p.timestamp
-            && block.state_root == p.state_root
-            && block.txs == p.txs
+enum CheckedBody {
+    Fresh(Vec<u8>),
+    ExactPrepared,
+}
+
+// The ordinary block is already a sorted sequence of five fields. Avoid
+// building an extra Value with megabytes of cloned signatures. Keep the
+// general canonicalizer for operator changes and preserve_order builds.
+fn canonical_body(block: &Block) -> Result<Vec<u8>> {
+    #[derive(Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Body<'a> {
+        height: u64,
+        prev_hash: &'a str,
+        state_root: &'a str,
+        timestamp: u64,
+        txs: &'a [Value],
     }
+    if block.handoff.is_some() || block.height > MAX_SAFE || block.timestamp > MAX_SAFE {
+        return super::canonical(&block.body());
+    }
+    for tx in &block.txs {
+        if !super::canonical_order(tx)? {
+            return super::canonical(&block.body());
+        }
+    }
+    Ok(serde_json::to_vec(&Body {
+        height: block.height,
+        prev_hash: &block.prev_hash,
+        state_root: &block.state_root,
+        timestamp: block.timestamp,
+        txs: &block.txs,
+    })?)
 }
 
 /// In-memory state can only be initialized at pinned genesis. Reopen by
@@ -213,7 +234,7 @@ impl Replica {
         Ok(out)
     }
 
-    fn check_header(&self, block: &Block) -> Result<()> {
+    fn check_position(&self, block: &Block) -> Result<()> {
         if self.head.height.checked_add(1) != Some(block.height)
             || block.prev_hash != self.head.tip
             || block.timestamp <= self.timestamp
@@ -221,11 +242,27 @@ impl Replica {
             || block.txs.len() > 4096
             || !valid_hash(&block.state_root)
             || !valid_hash(&block.hash)
-            || block.hash != digest("BLOCK", &block.body())?
         {
             return Err("Invalid block link, height, timestamp or commitment".into());
         }
         block.check_limits(4)
+    }
+
+    fn check_header(&self, block: &Block) -> Result<CheckedBody> {
+        self.check_position(block)?;
+        let bytes = canonical_body(block)?;
+        if block.handoff.is_none()
+            && self
+                .prepared
+                .as_ref()
+                .is_some_and(|p| p.hash == block.hash && p.canonical == bytes)
+        {
+            return Ok(CheckedBody::ExactPrepared);
+        }
+        if block.hash != super::digest_canonical("BLOCK", &bytes) {
+            return Err("Invalid block link, height, timestamp or commitment".into());
+        }
+        Ok(CheckedBody::Fresh(bytes))
     }
 
     fn execute(&self, block: &Block) -> Result<Value> {
@@ -253,7 +290,7 @@ impl Replica {
         body: Value,
         now: u64,
     ) -> Result<(String, String)> {
-        let block = self.inspect(proposer, eligible, locks, body, now)?;
+        let (block, _) = self.inspect(proposer, eligible, locks, body, now)?;
         self.execute(&block)?;
         Ok((block.hash, block.state_root))
     }
@@ -265,7 +302,7 @@ impl Replica {
         locks: &[u8],
         body: Value,
         now: u64,
-    ) -> Result<Block> {
+    ) -> Result<(Block, CheckedBody)> {
         let proposal: Proposal =
             serde_json::from_value(body).map_err(|_| "Invalid unsigned proposal fields")?;
         let block = Block::from(proposal);
@@ -277,13 +314,13 @@ impl Replica {
             block.timestamp,
             now,
         )?;
-        self.check_header(&block)?;
-        Ok(block)
+        let checked = self.check_header(&block)?;
+        Ok((block, checked))
     }
 
     // Validate election and time on every attempt, even for a repeated
-    // proposal. A cache hit replaces only deterministic execution, never the
-    // reservation, signer authorization, quorum or certificate checks.
+    // proposal. Only identical bytes reuse the digest and execution result.
+    // Reservation, signer authorization and certificate checks still run.
     pub(crate) fn prepare_proposal(
         &mut self,
         proposer: u8,
@@ -292,12 +329,13 @@ impl Replica {
         body: Value,
         now: u64,
     ) -> Result<(String, String)> {
-        let block = self.inspect(proposer, eligible, locks, body, now)?;
+        let (block, checked) = self.inspect(proposer, eligible, locks, body, now)?;
         let result = (block.hash.clone(), block.state_root.clone());
-        if self.prepared.as_ref().is_none_or(|p| !p.matches(&block)) {
+        if let CheckedBody::Fresh(canonical) = checked {
             let next = self.execute(&block)?;
             self.prepared = block.handoff.is_none().then_some(Prepared {
-                proposal: block,
+                hash: block.hash,
+                canonical,
                 next,
             });
         }
@@ -338,11 +376,16 @@ impl Replica {
         if let Some(change) = handoff {
             body["handoff"] = change.clone();
         }
-        block.hash = digest("BLOCK", &body)?;
+        let canonical = super::canonical(&body)?;
+        block.hash = super::digest_canonical("BLOCK", &canonical);
         body["hash"] = json!(block.hash);
-        self.check_header(&block)?;
+        self.check_position(&block)?;
+        if block.handoff.is_some() && canonical != canonical_body(&block)? {
+            return Err("Invalid operator handoff commitment".into());
+        }
         self.prepared = block.handoff.is_none().then_some(Prepared {
-            proposal: block,
+            hash: block.hash,
+            canonical,
             next,
         });
         Ok(body)
@@ -376,16 +419,17 @@ impl Replica {
         block: Block,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<Progress> {
-        self.check_header(&block)?;
+        let checked = self.check_header(&block)?;
         verify_votes(&block, &self.keys)?;
-        let next = match self.prepared.take() {
-            Some(p) if p.matches(&block) => {
+        let next = match (checked, self.prepared.take()) {
+            (CheckedBody::ExactPrepared, Some(p)) => {
                 if state_root(&p.next)? != block.state_root {
                     return Err("Prepared state commitment mismatch".into());
                 }
                 p.next
             }
-            _ => self.execute(&block)?,
+            (CheckedBody::ExactPrepared, None) => return Err("Missing prepared state".into()),
+            (CheckedBody::Fresh(_), _) => self.execute(&block)?,
         };
         let head = Progress {
             height: block.height,
@@ -580,6 +624,120 @@ pub fn serve(pin: &str) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn borrowed_body_matches_the_full_canonical_encoder() -> Result<()> {
+        let mut block = Block {
+            hash: "a".repeat(64),
+            prev_hash: "b".repeat(64),
+            state_root: "c".repeat(64),
+            height: 12,
+            timestamp: 34,
+            handoff: None,
+            votes: vec![],
+            txs: vec![],
+        };
+        for tx in [
+            json!({"z":"π\n\"","nested":{"y":1,"a":[-3,4]}}),
+            json!({"signature":"A".repeat(51_968),"memo":"\r\n"}),
+        ] {
+            block.txs.push(tx);
+            let bytes = canonical_body(&block)?;
+            assert_eq!(bytes, super::super::canonical(&block.body())?);
+            assert_eq!(
+                super::super::digest_canonical("BLOCK", &bytes),
+                digest("BLOCK", &block.body())?
+            );
+        }
+        for invalid in [json!({"a":[0.25]}), json!({"ü":1}), json!(MAX_SAFE + 1)] {
+            block.txs[1] = invalid;
+            assert!(canonical_body(&block).is_err());
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "node")]
+    #[test]
+    fn prepared_digest_requires_the_entire_body_and_does_not_survive_replay() -> Result<()> {
+        use crate::{HybridSigningKey, execution};
+        use data_encoding::BASE64;
+        let payer = HybridSigningKey::generate()?;
+        let voters = (0..4)
+            .map(|_| HybridSigningKey::generate())
+            .collect::<Result<Vec<_>>>()?;
+        let keys = voters
+            .iter()
+            .map(|k| BASE64.encode(&k.public_key()))
+            .collect::<Vec<_>>();
+        let state = execution::genesis(&payer.address()?, &keys)?;
+        let pin = digest(
+            "GENESIS",
+            &json!({"keys":keys,"block":{
+                "height":0,"timestamp":0,"prevHash":"0".repeat(64),"txs":[],
+                "stateRoot":state_root(&state)?
+            }}),
+        )?;
+        let mut replica = Replica::from_genesis(&pin, state.clone())?;
+        let parent = replica.progress()?;
+        let tx = payer.sign_transfer(&parent.network, 1, &voters[0].address()?, 42, "payment")?;
+        let body = replica.propose(&parent, &[tx], None, 1)?;
+        let inspect = |r: &Replica, v: Value| {
+            r.inspect(1, &[1, 2, 3, 4], &[], v, 1)
+                .map(|(_, checked)| checked)
+        };
+        assert!(matches!(
+            inspect(&replica, body.clone())?,
+            CheckedBody::ExactPrepared
+        ));
+        assert!(matches!(
+            inspect(&Replica::from_genesis(&pin, state)?, body.clone())?,
+            CheckedBody::Fresh(_)
+        ));
+        for (pointer, value) in [
+            ("/hash", json!("f".repeat(64))),
+            ("/prevHash", json!("f".repeat(64))),
+            ("/stateRoot", json!("f".repeat(64))),
+            ("/height", json!(2)),
+            ("/timestamp", json!(2)),
+            ("/txs/0/nonce", json!(2)),
+            ("/txs/0/action/amount", json!(41)),
+            ("/txs/0/signature", json!("A".repeat(51_968))),
+            ("/txs/0/publicKey", json!(keys[0])),
+        ] {
+            let mut changed = body.clone();
+            *changed.pointer_mut(pointer).unwrap() = value;
+            assert!(inspect(&replica, changed).is_err(), "{pointer}");
+        }
+        assert!(
+            replica
+                .inspect(2, &[1, 2, 3, 4], &[], body.clone(), 1)
+                .is_err()
+        );
+        assert!(
+            replica
+                .inspect(1, &[1, 2, 3, 4], &[], body.clone(), 50_000)
+                .is_err()
+        );
+        let mut certified = body.clone();
+        let hash = body["hash"].as_str().unwrap();
+        let mut votes = vec![];
+        for id in 1..=3u8 {
+            let message = super::super::vote_message(id, hash);
+            let signature = voters[usize::from(id) - 1].sign_envelope(&message)?;
+            votes.push(json!({"id":id,"signature":BASE64.encode(&signature)}));
+        }
+        certified["votes"] = Value::Array(votes);
+        let mut invalid = certified.clone();
+        invalid["votes"][2]["signature"] = json!("A".repeat(51_968));
+        assert!(replica.commit(invalid).is_err());
+        assert_eq!(replica.progress()?.height, 0);
+        assert_eq!(replica.commit(certified.clone())?.height, 1);
+        assert!(replica.prepared.is_none());
+        assert!(replica.commit(certified).is_err());
+        assert!(inspect(&replica, body).is_err());
+        Ok(())
+    }
+
     #[test]
     fn ranked_fallback_requires_full_seat_quorum() {
         let order = [3, 1, 2, 4];

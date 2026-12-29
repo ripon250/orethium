@@ -4,6 +4,12 @@
 pub mod archive;
 #[cfg(feature = "node")]
 pub mod cluster;
+#[cfg(feature = "node")]
+pub fn validator_applications(args: &[String]) -> Result<serde_json::Value> {
+    vault::applications(args)
+}
+#[cfg(feature = "node")]
+pub mod distribution;
 pub mod execution;
 #[cfg(feature = "node")]
 mod journal;

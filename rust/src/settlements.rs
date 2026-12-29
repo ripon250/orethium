@@ -7,6 +7,9 @@ use std::path::Path;
 #[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields, tag = "kind")]
 pub(super) enum Entry {
+    Join {
+        registration: Registration,
+    },
     Begin {
         network: String,
         sequence: u64,
@@ -41,7 +44,7 @@ pub(super) struct Log {
 }
 
 impl Log {
-    pub fn open(path: &Path, cfg: &Config, config: &[u8]) -> Result<(Self, Recovered)> {
+    pub fn open(path: &Path, cfg: &mut Config, config: &[u8]) -> Result<(Self, Recovered)> {
         let header = format!("OTH/POOL/1/{}\n", HEXLOWER.encode(&Sha256::digest(config)));
         let mut opts = OpenOptions::new();
         opts.write(true).read(true).create_new(true);
@@ -101,6 +104,10 @@ impl Log {
                 return Err("Unreconciled pool entry".into());
             }
             match entry {
+                Entry::Join { registration } => {
+                    let worker = cfg.candidate(&registration)?;
+                    cfg.add_worker(&mut recovered.round, worker);
+                }
                 Entry::Begin {
                     network,
                     sequence,

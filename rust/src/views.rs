@@ -59,10 +59,180 @@ fn list_tokens(state: &Value, account: Option<&str>, after: &str, limit: usize) 
     Ok(json!({"rows":rows,"next":next}))
 }
 
+// Only public scalars may leave these endpoints. Keeping the response schema
+// independent of the state schema prevents future private fields leaking.
+const RECORDS: &[(&str, &str, &[&str])] = &[
+    ("nfts", "nfts", &["name", "owner", "creator"]),
+    (
+        "contracts",
+        "contracts",
+        &["name", "owner", "calls", "value"],
+    ),
+    (
+        "governance",
+        "proposals",
+        &["title", "author", "yes", "no", "endsAt"],
+    ),
+    (
+        "pools",
+        "pools",
+        &["symbol", "owner", "oth", "token", "feeBps", "creatorFeeBps"],
+    ),
+    (
+        "tokens",
+        "tokens",
+        &["symbol", "name", "owner", "supply", "creatorFeeBps"],
+    ),
+    (
+        "orders",
+        "limitOrders",
+        &["maker", "symbol", "side", "oth", "token", "expiresAt"],
+    ),
+    (
+        "streams",
+        "streams",
+        &["from", "to", "amount", "symbol", "claimed", "endsAt"],
+    ),
+    (
+        "milestones",
+        "milestones",
+        &["from", "to", "amount", "stages", "expiresAt"],
+    ),
+    (
+        "escrows",
+        "escrows",
+        &["from", "to", "amount", "status", "unlockAt", "expiresAt"],
+    ),
+    ("names", "names", &["owner", "until"]),
+    (
+        "certificates",
+        "certificates",
+        &["title", "issuer", "kind", "size", "height", "revokedAt"],
+    ),
+    (
+        "changes",
+        "changes",
+        &["title", "author", "category", "yes", "no", "closes"],
+    ),
+    // Invoice keys contain merchant memo text. Use a separate projection.
+    ("invoices", "accounts", &[]),
+];
+
+// Cursors contain public navigation information only. Reject stale and
+// cross-collection positions. No private memo is ever encoded in a URL.
+fn cursor_position(collection: &str, cursor: &str, tip: Option<&str>) -> Result<(usize, usize)> {
+    if cursor.is_empty() {
+        return Ok((0, 0));
+    }
+    let mut parts = cursor.split('-');
+    let head = parts.next().ok_or("Missing record cursor")?;
+    if !crate::valid_hash(head)
+        || tip.is_some_and(|t| t != head)
+        || parts.next() != Some(collection)
+    {
+        return Err("Invalid or stale record cursor".into());
+    }
+    let mut index = || -> Result<usize> {
+        let raw = parts.next().ok_or("Missing record position")?;
+        let n = raw.parse::<u32>()?;
+        if n.to_string() != raw {
+            return Err("Noncanonical record position".into());
+        }
+        Ok(n as usize)
+    };
+    let (outer, inner) = (index()?, index()?);
+    if parts.next().is_some()
+        || (outer == 0 && inner == 0)
+        || (collection != "invoices" && inner != 0)
+    {
+        return Err("Invalid record position".into());
+    }
+    Ok((outer, inner))
+}
+
+#[cfg(feature = "node")]
+pub(crate) fn record_route(collection: &str, cursor: &str) -> bool {
+    RECORDS.iter().any(|(name, ..)| *name == collection)
+        && cursor_position(collection, cursor, None).is_ok()
+}
+
+fn list_records(
+    state: &Value,
+    tip: &str,
+    collection: &str,
+    cursor: &str,
+    n: &Value,
+) -> Result<Value> {
+    let &(_, field, keys) = RECORDS
+        .iter()
+        .find(|&&(name, ..)| name == collection)
+        .ok_or("Unknown public collection")?;
+    let limit = limit(n)?;
+    let (start, inner) = cursor_position(collection, cursor, Some(tip))?;
+    let registry = state[field].as_object();
+    let count = registry.map_or(0, serde_json::Map::len);
+    if !cursor.is_empty() && start >= count {
+        return Err("Record cursor outside registry".into());
+    }
+    let mut rows = Vec::with_capacity(limit);
+    let mut next = None;
+    let resume = |outer: usize, index: usize| Some(format!("{tip}-{collection}-{outer}-{index}"));
+    // Stop after at most 512 candidate accounts even for a sparse invoice
+    // registry. A page can be empty but have a continuation.
+    'page: for (i, (id, item)) in registry.into_iter().flatten().enumerate().skip(start) {
+        if rows.len() == limit || i - start >= 512 {
+            next = resume(i, 0);
+            break;
+        }
+        if collection == "invoices" {
+            let start_at = if i == start { inner } else { 0 };
+            let claims = item["settledInvoices"].as_object();
+            if start_at > 0 && start_at >= claims.map_or(0, serde_json::Map::len) {
+                return Err("Invoice cursor outside registry".into());
+            }
+            for (j, (reference, tx)) in claims.into_iter().flatten().enumerate().skip(start_at) {
+                if rows.len() == limit {
+                    next = resume(i, j);
+                    break 'page;
+                }
+                let tx = tx
+                    .as_str()
+                    .filter(|v| transaction_id(v))
+                    .ok_or("Invalid settlement ID")?;
+                let (amount, _) = reference.split_once('/').ok_or("Missing invoice amount")?;
+                let amount = amount.parse::<u64>()?;
+                if !valid_address(id) || !(1..=crate::SUPPLY).contains(&amount) {
+                    return Err("Invalid settlement".into());
+                }
+                rows.push(json!({"id":tx,"to":id,"amount":amount}));
+            }
+        } else {
+            if id.len() > 128 || !item.is_object() {
+                return Err("Invalid public record".into());
+            }
+            let mut row = json!({"id":id});
+            for &key in keys {
+                let v = &item[key];
+                if v.is_object() || v.is_array() || v.as_str().is_some_and(|s| s.len() > 400) {
+                    return Err("Record field outside projection".into());
+                }
+                row[key] = v.clone();
+            }
+            rows.push(row);
+        }
+    }
+    Ok(json!({"collection":collection,"rows":rows,"next":next}))
+}
+
 pub(crate) fn state_query(reader: &Replica, method: &str, params: &[Value]) -> Result<Value> {
     let head = reader.progress()?;
     let count = head.leader_order.len();
     match (method, params) {
+        ("oth_listRecords", [Value::String(collection), Value::String(cursor), n]) => {
+            let mut page = list_records(reader.state(), &head.tip, collection, cursor, n)?;
+            page["head"] = json!(head);
+            Ok(page)
+        }
         ("oth_getAccounts", [Value::Array(addresses)]) if (1..=16).contains(&addresses.len()) => {
             let mut seen = std::collections::BTreeSet::new();
             let mut accounts = Vec::with_capacity(addresses.len());
@@ -201,6 +371,162 @@ pub(crate) fn state_query(reader: &Replica, method: &str, params: &[Value]) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn records_are_bounded_and_only_expose_declared_scalars() -> Result<()> {
+        let tip = "a".repeat(64);
+        assert_eq!(RECORDS.len(), 13);
+        let mut state = json!({});
+        for &(collection, field, keys) in RECORDS {
+            let empty = list_records(&state, &tip, collection, "", &json!(3))?;
+            assert_eq!(
+                empty,
+                json!({"rows":[],"next":null,"collection":collection})
+            );
+            if collection == "invoices" {
+                continue;
+            }
+            let mut item = json!({"code":"private","reference":"private","memo":"private","balances":{"sender":"private"},"votes":["private"],"uri":"private"});
+            for &k in keys {
+                item[k] = json!("visible");
+            }
+            state[field] = json!({"id-1":item});
+            let data = list_records(&state, &tip, collection, "", &json!(1))?;
+            assert_eq!(data["rows"][0].as_object().unwrap().len(), keys.len() + 1);
+            assert!(!data.to_string().contains("private"));
+        }
+        for collection in [
+            "accounts",
+            "safes",
+            "multisigs",
+            "validatorKeys",
+            "shieldSends",
+            "operators",
+            "settledInvoices",
+            "grants",
+            "__proto__",
+        ] {
+            assert!(list_records(&state, &tip, collection, "", &json!(2)).is_err());
+        }
+        for n in [
+            json!(0),
+            json!(-2),
+            json!(101),
+            json!("1"),
+            json!(1.2),
+            json!(null),
+        ] {
+            assert!(list_records(&state, &tip, "contracts", "", &n).is_err());
+        }
+        for bad in [
+            json!({"data":"private"}),
+            json!(["private"]),
+            json!("x".repeat(401)),
+        ] {
+            state["contracts"]["id-1"]["name"] = bad;
+            assert!(list_records(&state, &tip, "contracts", "", &json!(2)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn records_reject_stale_cross_collection_and_invalid_positions() -> Result<()> {
+        let tip = "a".repeat(64);
+        let state =
+            json!({"nfts":{"B":{"name":"Two"},"A":{"name":"One"}},"tokens":{"XY":{},"YZ":{}}});
+        let query = |head: &str, collection: &str, position: &str| {
+            list_records(&state, head, collection, position, &json!(1))
+        };
+        let first = query(&tip, "nfts", "")?;
+        assert_eq!(first["rows"][0]["id"], "A");
+        let next = first["next"].as_str().unwrap();
+        let last = query(&tip, "nfts", next)?;
+        assert_eq!(last["rows"][0]["id"], "B");
+        assert!(last["next"].is_null());
+        assert!(query(&"b".repeat(64), "nfts", next).is_err());
+        assert!(query(&tip, "tokens", next).is_err());
+        for suffix in [
+            "0-0",
+            "2-0",
+            "1-1",
+            "01-0",
+            "1-0-extra",
+            "+1-0",
+            "4294967296-0",
+        ] {
+            assert!(query(&tip, "nfts", &format!("{tip}-nfts-{suffix}")).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn records_resume_sparse_invoices_without_exporting_references() -> Result<()> {
+        let tip = "b".repeat(64);
+        let mut state = json!({"accounts":{}});
+        for i in 0..512 {
+            state["accounts"][format!("A{i}")] = json!({});
+        }
+        let to = crate::transfer::address_from_bytes(b"recipient")?;
+        state["accounts"][&to] = json!({"balance":12345,"settledInvoices":{"1/confidential-00000000":"A".repeat(64),"2/confidential-11111111":"B".repeat(64)}});
+        let page = |after: &str| list_records(&state, &tip, "invoices", after, &json!(1));
+        let sparse = page("")?;
+        assert_eq!(sparse["rows"], json!([]));
+        let a = page(sparse["next"].as_str().unwrap())?;
+        let b = page(a["next"].as_str().unwrap())?;
+        assert_eq!(a["rows"], json!([{"id":"A".repeat(64),"amount":1,"to":to}]));
+        assert_eq!(b["rows"], json!([{"id":"B".repeat(64),"amount":2,"to":to}]));
+        assert!(!a.to_string().contains("confidential"));
+        assert!(b["next"].is_null());
+        assert!(page(&format!("{tip}-invoices-512-2")).is_err());
+        Ok(())
+    }
+
+    #[cfg(feature = "node")]
+    #[test]
+    fn records_follow_a_certified_invoice_at_the_verified_tip() -> Result<()> {
+        use crate::{
+            HybridSigningKey, execution,
+            verify::{digest, vote_message},
+        };
+        let from = HybridSigningKey::generate()?;
+        let voters = (0..4)
+            .map(|_| HybridSigningKey::generate())
+            .collect::<Result<Vec<_>>>()?;
+        let keys: Vec<_> = voters
+            .iter()
+            .map(|k| BASE64.encode(&k.public_key()))
+            .collect();
+        let genesis = execution::genesis(&from.address()?, &keys)?;
+        let pin = digest(
+            "GENESIS",
+            &json!({"keys":keys,"block":{"height":0,"timestamp":0,
+            "prevHash":"0".repeat(64),"txs":[],"stateRoot":execution::state_root(&genesis)?}}),
+        )?;
+        let mut replica = Replica::from_genesis(&pin, genesis)?;
+        let params = [json!("invoices"), json!(""), json!(5)];
+        let read = |replica: &Replica| state_query(replica, "oth_listRecords", &params);
+        assert_eq!(read(&replica)?["rows"], json!([]));
+        let to = voters[1].address()?;
+        let h = replica.progress()?;
+        let tx = from.sign_transfer(&h.network, 1, &to, 17, "shop-deadbeef")?;
+        let id = tx["id"].clone();
+        let mut block = replica.propose(&h, &[tx], None, 1)?;
+        let mut votes = Vec::new();
+        for seat in 1..=3 {
+            let sig = voters[seat as usize - 1]
+                .sign_envelope(&vote_message(seat, block["hash"].as_str().unwrap()))?;
+            votes.push(json!({"id":seat,"signature":BASE64.encode(&sig)}));
+        }
+        // The proposal is invisible until the committee has certified it.
+        assert_eq!(read(&replica)?["rows"], json!([]));
+        block["votes"] = Value::Array(votes);
+        let head = replica.commit(block)?;
+        let page = read(&replica)?;
+        assert_eq!(page["head"]["tip"], head.tip);
+        assert_eq!(page["rows"], json!([{"id":id,"to":to,"amount":17}]));
+        assert!(!page.to_string().contains("shop-deadbeef"));
+        Ok(())
+    }
+
     #[test]
     fn bounded_token_pagination_and_owned_assets() -> Result<()> {
         let state = json!({"tokens":{"AA":{"balances":{"x":0}},"BB":{"balances":{"x":6}},"CC":{"balances":{"x":5}}}});

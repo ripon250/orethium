@@ -187,7 +187,7 @@ impl Block {
                 _ => {}
             }
         }
-        if payments > 4096 || (bounded && serde_json::to_vec(&self.txs)?.len() > 3 * 1024 * 1024) {
+        if payments > 4096 || (bounded && encoded_len(&self.txs)? > 3 * 1024 * 1024) {
             return Err("Block exceeds payment count or encoded size limit".into());
         }
         Ok(())
@@ -200,22 +200,62 @@ struct Vote {
     signature: String,
 }
 
-// Numeric v1 fields are safe integers and object keys use ASCII. Sorting
-// keys explicitly also preserves the format if another crate enables
-// serde_json's preserve_order feature in the same workspace.
-pub(crate) fn canonical(value: &Value) -> Result<Vec<u8>> {
-    fn check(v: &Value) -> bool {
-        match v {
-            Value::Object(map) => map
-                .iter()
-                .all(|(key, value)| key.is_ascii() && check(value)),
-            Value::Array(items) => items.iter().all(check),
-            Value::Number(n) => n.as_i64().is_some_and(|i| i.unsigned_abs() <= MAX_SAFE),
-            _ => true,
+// Apply the normal wire encoder, including all escapes, without allocating
+// a second block-sized buffer solely to check its length.
+pub(crate) fn encoded_len(value: &impl serde::Serialize) -> Result<usize> {
+    #[derive(Default)]
+    struct Count(usize);
+    impl std::io::Write for Count {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0 = self
+                .0
+                .checked_add(bytes.len())
+                .ok_or_else(|| std::io::Error::other("Encoded size overflow"))?;
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
         }
     }
-    if !check(value) {
-        return Err("Unsupported field name or numeric representation".into());
+    let mut count = Count::default();
+    serde_json::to_writer(&mut count, value)?;
+    Ok(count.0)
+}
+
+// Numeric v1 fields are safe integers and object keys use ASCII. Usually
+// serde_json stores sorted maps, so the original borrowed data can be
+// serialized without cloning the signatures. Check all descendants even if
+// another dependency has enabled preserve_order and a key is out of order.
+fn canonical_order(value: &Value) -> Result<bool> {
+    let mut ordered = true;
+    match value {
+        Value::Object(map) => {
+            let mut previous = None;
+            for (key, child) in map {
+                if !key.is_ascii() {
+                    return Err("Unsupported field name or numeric representation".into());
+                }
+                ordered &= previous.is_none_or(|last| last < key);
+                previous = Some(key);
+                ordered &= canonical_order(child)?;
+            }
+        }
+        Value::Array(values) => {
+            for child in values {
+                ordered &= canonical_order(child)?;
+            }
+        }
+        Value::Number(n) if !n.as_i64().is_some_and(|i| i.unsigned_abs() <= MAX_SAFE) => {
+            return Err("Unsupported field name or numeric representation".into());
+        }
+        _ => {}
+    }
+    Ok(ordered)
+}
+
+pub(crate) fn canonical(value: &Value) -> Result<Vec<u8>> {
+    if canonical_order(value)? {
+        return Ok(serde_json::to_vec(value)?);
     }
     let mut sorted = value.clone();
     sorted.sort_all_objects();
@@ -223,11 +263,15 @@ pub(crate) fn canonical(value: &Value) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn digest(domain: &str, value: &Value) -> Result<String> {
+    Ok(digest_canonical(domain, &canonical(value)?))
+}
+
+fn digest_canonical(domain: &str, bytes: &[u8]) -> String {
     let bytes = Sha3_256::new()
         .chain_update(format!("{PREFIX}{domain}\0"))
-        .chain_update(canonical(value)?)
+        .chain_update(bytes)
         .finalize();
-    Ok(HEXLOWER.encode(&bytes))
+    HEXLOWER.encode(&bytes)
 }
 
 fn parse_key(encoded: &str) -> Result<PublicKey> {
@@ -1345,6 +1389,20 @@ mod tests {
             r#"{"a":1,"z":[{"a":"π","y":3}]}"#.as_bytes()
         );
         assert!(canonical(&json!({"fee": 0.1})).is_err());
+    }
+
+    #[test]
+    fn encoded_size_matches_exact_json_even_with_escapes() -> Result<()> {
+        for payload in [
+            json!({"quote":"\"\\\r\n\0","utf8":"π","amount":MAX_SAFE}),
+            json!([{"signature":"A".repeat(51_968),"memo":"\t"}]),
+            json!(vec![json!({"data":"B".repeat(1024)}); 64]),
+        ] {
+            assert_eq!(encoded_len(&payload)?, serde_json::to_vec(&payload)?.len());
+            assert_eq!(canonical(&payload)?, serde_json::to_vec(&payload)?);
+        }
+        assert!(canonical(&json!({"invalid":[{"fee":MAX_SAFE+1}]})).is_err());
+        Ok(())
     }
 
     #[test]

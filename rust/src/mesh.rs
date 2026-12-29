@@ -25,6 +25,7 @@ use rustls::{
     sign::{self, CertifiedKey},
     version::TLS13,
 };
+use serde::Serialize;
 use serde_json::Value;
 use sha3::{Digest, Sha3_256};
 use std::{
@@ -289,15 +290,44 @@ impl Wire {
 
 /// A single bounded serialization for the same immutable proposal on several
 /// independently authenticated channels. Never construct one from raw wire bytes.
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 pub(crate) struct PeerFrame(Vec<u8>);
 impl PeerFrame {
-    pub(crate) fn encode(message: &Value) -> Result<Self> {
-        let bytes = serde_json::to_vec(message)?;
-        if bytes.len() > FRAME_LIMIT {
+    pub(crate) fn encode(message: &impl Serialize) -> Result<Self> {
+        // Supply the length prefix together with the payload to avoid a
+        // separate four-byte TLS write on every round trip.
+        let mut bytes = vec![0; 4];
+        serde_json::to_writer(&mut bytes, message)?;
+        let size = bytes.len() - 4;
+        if size == 0 || size > FRAME_LIMIT {
             return Err("Oversized peer frame".into());
         }
+        bytes[..4].copy_from_slice(&u32::try_from(size)?.to_be_bytes());
         Ok(Self(bytes))
     }
+}
+
+// Require the complete canonical reserialization, including object order,
+// escaping and lengths, without allocating another multi-megabyte buffer.
+struct MatchBytes<'a>(&'a [u8]);
+
+impl Write for MatchBytes<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.strip_prefix(buf).ok_or(io::ErrorKind::InvalidData)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn decode_message(bytes: &[u8]) -> Result<Value> {
+    let message: Value = serde_json::from_slice(bytes)?;
+    let mut remaining = MatchBytes(bytes);
+    if serde_json::to_writer(&mut remaining, &message).is_err() || !remaining.0.is_empty() {
+        return Err("Noncanonical peer JSON".into());
+    }
+    Ok(message)
 }
 
 /// A channel is returned only after authentication. A partial, oversized or
@@ -321,10 +351,8 @@ impl Channel {
     }
     pub(crate) fn send_frame(&mut self, message: &PeerFrame) -> Result<()> {
         let mut wire = self.wire.take().ok_or("Closed peer channel")?;
-        let bytes = &message.0;
         let frame = wire.frame();
-        frame.write_all(&u32::try_from(bytes.len())?.to_be_bytes())?;
-        frame.write_all(bytes)?;
+        frame.write_all(&message.0)?;
         frame.flush()?;
         self.sent = self.sent.saturating_add(1);
         self.wire = Some(wire);
@@ -342,10 +370,7 @@ impl Channel {
         }
         let mut bytes = vec![0; size];
         frame.read_exact(&mut bytes)?;
-        let message: Value = serde_json::from_slice(&bytes)?;
-        if serde_json::to_vec(&message)? != bytes {
-            return Err("Noncanonical peer JSON".into());
-        }
+        let message = decode_message(&bytes)?;
         self.wire = Some(wire);
         Ok(message)
     }
@@ -895,6 +920,24 @@ mod tests {
             socket.read(&mut [0; 1]).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
+    }
+
+    #[test]
+    fn framed_bytes_match_canonical_wire_and_all_input_must_be_consumed() -> Result<()> {
+        let payload = json!({"op":"vote","candidate":{"txs":[{
+            "memo":"quoted \"\nπ", "signature":"A".repeat(51_968)
+        }]}});
+        let frame = PeerFrame::encode(&payload)?;
+        let raw = serde_json::to_vec(&payload)?;
+        assert_eq!(frame.0[..4], (raw.len() as u32).to_be_bytes());
+        assert_eq!(&frame.0[4..], &raw);
+        assert_eq!(decode_message(&raw)?, payload);
+        assert!(PeerFrame::encode(&"A".repeat(FRAME_LIMIT)).is_err());
+        assert!(decode_message(&[raw, vec![b' ']].concat()).is_err());
+        for noncanonical in [r#"{"x":1,"x":1}"#, r#"{"s":"\u0061"}"#, " 1", "1\n"] {
+            assert!(decode_message(noncanonical.as_bytes()).is_err());
+        }
+        Ok(())
     }
 
     #[test]

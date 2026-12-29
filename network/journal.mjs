@@ -28,6 +28,7 @@ export function journalJSON(value) {
 // A pending record is durable before any vote is signed. Only certification
 // and commit can advance the height and remove that record.
 export class Journal {
+
   constructor(path,{compact=false,readOnly=false,prunable=false}={}) {
     this.compact=compact;
     this.db = new DatabaseSync(path,{readOnly});

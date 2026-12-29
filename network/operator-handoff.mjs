@@ -203,6 +203,7 @@ function schema(db) {
   `);
 }
 export class OperatorJournal extends Journal {
+
   constructor({dir,id,proposal}) {
     super(filename(dir,id),{compact:true});
     try {

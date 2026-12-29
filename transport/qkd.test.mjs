@@ -14,6 +14,8 @@ import {tmpdir} from 'node:os';
 import {setTimeout as wait} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import {openQKD} from './qkd.mjs';
+import {socketEvent} from './session.mjs';
+import {PassThrough} from 'node:stream';
 import {initialize,plan,approve,install} from '../network/server-ceremony.mjs';
 import {generateEnvelopeWallet,keyVersion,signTx,verifyTx} from '../ledger/index.mjs';
 import {FAST,HYBRID} from '../ledger/envelope.mjs';
@@ -34,7 +36,7 @@ async function fixture(t,count=4) {
   const root=temp.path;
   const files=name=>readFileSync(join(root,name));
   const registry=new Map();
-  const log={enc:0,dec:0,status:0,ids:new Set()};
+  const log={enc:0,dec:0,status:0,ids:new Set(),mismatched:new Map(),matched:new Set()};
   let fault='';
   const children=new Set(),ports=[];
   let kme;
@@ -103,7 +105,10 @@ async function fixture(t,count=4) {
       log.ids.add(key_ID);
       const entry={...record.entry};
       if(fault==='wrong-id')entry.key_ID=randomUUID();
-      if(fault==='mismatch')entry.key=randomBytes(32).toString('base64');
+      if(fault==='mismatch'){
+        entry.key=randomBytes(32).toString('base64');
+        log.mismatched.set(key_ID,other);
+      }else if(self==='sae-4')log.matched.add(other);
       return send({keys:[entry]});
     }
     send({},400);
@@ -205,6 +210,22 @@ async function views(peers,accept,limit=15000) {
   throw Error('Test mesh did not converge. '+JSON.stringify(records?.map(v=>[v?.links,v?.qkd,v?.issue])));
 }
 
+test('TLS event waits settle on EOF, destruction, errors and cancellation and detach listeners',async()=>{
+  for(const event of ['secureConnect','readable']){
+    for(const reason of ['end','close','error','abort','ready']){
+      const socket=new PassThrough();
+      const controller=new AbortController();
+      const pending=socketEvent(socket,event,controller.signal);
+      if(reason==='abort')controller.abort();
+      else socket.emit(reason==='ready'?event:reason,new Error('test transport failure'));
+      if(reason==='ready')await pending;
+      else await assert.rejects(pending,/disconnected|abort|transport failure/i);
+      for(const e of [event,'end','close','error'])assert.equal(socket.listenerCount(e),0);
+      socket.destroy();
+    }
+  }
+});
+
 test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit dual-signed payments',async t=>{
   const f=await fixture(t);
   const {peers,treasury,network}=await enroll(f);
@@ -229,15 +250,22 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   assert.equal(blocked[3].ready,false);
   assert.deepEqual(blocked[3].links,[]);
   assert.equal(f.log.ids.size,6);
+  f.log.matched.clear();
   f.setFault('mismatch');
-  await views(peers,records=>records[3].qkd.received>=3);
+  const expected=new Set(['sae-1','sae-2','sae-3']);
+  // Retries are asynchronous. Require a distinct failed exchange with each
+  // peer, even if the first peer has already retried more than once.
+  await views(peers,records=>new Set(f.log.mismatched.values()).size===3 &&
+    records[3].qkd.received>=f.log.mismatched.size,30000);
+  assert.deepEqual(new Set(f.log.mismatched.values()),expected);
   await wait(300);
   assert.deepEqual((await views(peers,()=>true))[3].links,[]);
   f.setFault('');
-  const resumed=await views(peers,all);
+  const resumed=await views(peers,all,30000);
   assert(f.log.ids.size>=12);
   assert.equal(f.log.ids.size,f.log.dec);
-  assert.equal(resumed[3].qkd.received,6);
+  assert.deepEqual(f.log.matched,expected);
+  assert.equal(resumed[3].qkd.received,f.log.mismatched.size+3);
   const {keys,validatorSuite}=await (await fetch(peers[3].url+'/committee')).json();
   assert.equal(validatorSuite,FAST);
   const voters=committee(keys);

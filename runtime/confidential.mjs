@@ -11,7 +11,7 @@ const check = (ok) => { if (!ok) throw Error('Invalid confidential envelope'); }
 const hash = bytes => createHash('sha3-256').update(bytes).digest('hex');
 export const digestField = s => typeof s==='string' && s.length===64 && /^[a-f0-9]+$/.test(s);
 export function exactObject(obj, fields) {
-  check(obj && Object.getPrototypeOf(obj)===Object.prototype &&
+  check(obj && typeof obj==='object' && Object.getPrototypeOf(obj)===Object.prototype &&
     Object.keys(obj).length===fields.length && fields.every(k=>Object.hasOwn(obj,k)));
 }
 function canonicalBase64(s,limit) {

@@ -1,4 +1,4 @@
-# Orethium 0.8.0 · Local release rehearsal
+# Orethium 0.11.0 · Local release rehearsal
 
 This kit exercises release review, advisory votes and failure recovery on one machine. It has no deployment or payment command. The validators run real local code. The reviewers, grant, bounty tickets and upgrade are synthetic exercises. The rehearsal uses suite 04 for validator identities, peer proofs, block votes, the treasury transfer and advisory approvals. Each signature envelope requires both ML-DSA-65 and SLH-DSA-SHA2-192f.
 
@@ -25,6 +25,44 @@ The first rehearsal prints JSON. The second replaces [the local evidence snapsho
 | Invalid input or failed local check | Exit 1 with the failed check or error |
 
 A passing local check covers the supplied summary and current files. The JSON summary is unsigned. For fresh evidence, run the exercise yourself. Independent audit, multi-host operation, public genesis and funding decisions all remain open. This tool cannot clear those blockers.
+
+## Collect independent private trial reports
+
+Build 19 includes a separate offline collector in the complete source checkout. It verifies detached Suite 04 statements from preselected reviewers. It cannot confirm who controls a key, where a host runs, whether a device is physical or whether a human performed the declared tests. Keep the test evidence and authenticate the reviewers independently. This workflow has no signing, network, publication or release-approval command. Successful verification always returns `publicLaunch: false`.
+
+Arrange an isolated trial with at least two host operators and one Android or iOS tester. Check that the reviewed client and node build match their trusted artifact digests. Use a disposable wallet to sign a single OTH payment or a multi-recipient payment. Choose a certified block containing only that payment. Obtain the trusted previous hash, height, network ID and ordered committee independently of the downloaded block. Verify the full chain on a trusted node. The collector checks one certificate and the payment signature. It cannot replay the previous history or prove receipt of funds.
+
+Prepare compact UTF-8 JSON using `JSON.stringify` without indentation, with an optional final newline. Authenticate the context separately from any submitted evidence. Keep wallet backups, signing keys, raw logs, host addresses and device identifiers outside these files.
+
+| Context field | Value |
+|---|---|
+| `format`, `build` | `OTH-FIELD-1` and number `19` |
+| `manifestSHA256` | The `sha256` returned by `manifest()` in `release-tools/checks.mjs` from the reviewed checkout |
+| `challenge`, `expiresAt` | Fresh random 32-byte challenge encoded as lowercase hex and an expiry in Unix milliseconds within 14 days. Retire each challenge after one trial. |
+| `network`, `prevHash`, `height` | Lowercase hexadecimal network and parent hashes and a positive integer trial height |
+| `transaction` | The full uppercase hexadecimal transaction ID |
+| `committee` | Ordered array of four or seven canonical base64 Suite 04 public bundles for this height |
+| `reviewers` | Array of 3–16 objects with `id` such as `r01`, `role` of `host`, `android` or `ios`, canonical base64 `publicKey` and lowercase `artifactSHA256` of the exact tested file |
+
+Use distinct reviewer keys provisioned solely for this trial. Reusing either signing component across reviewers, committee members or the paying wallet fails. The trial block file is the complete public block with its `txs` and `votes`. Each reviewer writes a report named after their assigned ID. Include exactly `id`, the certified `blockHash` and an ordered `tests` array. Submit a report only after every listed observation succeeds.
+
+- Host reviewers use `["isolatedHost","outage","quorumProgress","rejoined","matchingTip"]`. Test the outage of one host, progress on the remaining quorum, rejoining and exact tip agreement.
+- Device reviewers use `["physicalDevice","coldLaunch","review","cancel","tamperRejected","signedPayment"]`. Check the native details against the trusted node, cancel once and confirm that an edited request fails before approving the correct payment.
+
+Each reviewer runs the following with their own report and artifact. The output path must be new. The collector hashes the artifact locally and refuses a mismatched pin.
+
+```sh
+node tools/field-evidence.mts prepare context.json block.json reports/r01.json tested-artifact.zip r01.bin
+```
+
+Inspect the message against the authenticated context, block and report. A separate trusted reviewer signer must sign the exact binary bytes of `r01.bin` with both Suite 04 keys. The domain is `OTH/FIELD-EVIDENCE/1` followed by a zero byte and canonical JSON. Do not use a payment wallet, validator key or generic web signer. Save the single versioned signature envelope as canonical base64 in `reports/r01.sig`. Repeat for each reviewer. The verifier reconstructs the message from the inputs and requires every configured signature.
+
+```sh
+node tools/field-evidence.mts verify context.json block.json reports
+node --test tools/field-evidence.test.mjs
+```
+
+The second command uses synthetic reports and ephemeral keys in one process. It exercises rejection paths without producing independent evidence or changing any release gate.
 
 ## Check recovery
 

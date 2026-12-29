@@ -59,7 +59,7 @@ function prepare(home: string, seats: number, base: number, password?: string) {
   } finally { key.fill(0); }
 }
 
-export async function startNative({home=resolve('data-local-native-18'), seats=4, base=23800,
+export async function startNative({home=resolve('data-local-native-19'), seats=4, base=23800,
   password=process.env.OTH_KEY_PASSWORD} = {}) {
   const digest = verifyRuntime();
   const {enrollment,chain,secret} = prepare(home,seats,base,password);
@@ -143,7 +143,7 @@ export function fundOnce(home:string, to:string, sequence:string, password=proce
 
 if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
   if (process.argv.length===5 && process.argv[2]==='fund'){
-    console.log(JSON.stringify(fundOnce(process.env.OTH_NATIVE_HOME??resolve('data-local-native-18'),process.argv[3],process.argv[4])));
+    console.log(JSON.stringify(fundOnce(process.env.OTH_NATIVE_HOME??resolve('data-local-native-19'),process.argv[3],process.argv[4])));
   } else {
   if (process.argv.length!==2) throw Error('Usage: npm start or npm run fund -- ADDRESS SEQUENCE');
   const server = await startNative({home:process.env.OTH_NATIVE_HOME, seats:Number(process.env.OTH_SEATS??4),

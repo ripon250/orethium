@@ -17,6 +17,7 @@ export function historyOptions({hotBlocks=8,pruneEvery=0}={}) {
 const voteDigest=block=>createHash('sha3-256').update(canonical(block.votes)).digest('hex');
 
 export class Projection {
+
   constructor(guard,first,limit) {
     guard.exec(`
       CREATE TEMP TABLE verified(

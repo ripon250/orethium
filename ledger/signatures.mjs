@@ -9,6 +9,8 @@ import {
 } from 'node:crypto';
 import { promisify } from 'node:util';
 
+
+
 export const CHAIN_ID = 'orethium-local-1';
 const BASE32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 const SCHEME = 'ml-dsa-65';
@@ -63,7 +65,7 @@ function encodeAddress(raw, legacy = false) {
 }
 
 export function validAddress(value) {
-  if (addresses.has(value)) return true;
+  if (typeof value==='string' && addresses.has(value)) return true;
   if (
     typeof value !== 'string' ||
     !/^OTH[A-Za-z2-7]{51}[AQaq][A-Za-z2-7]{6}$/.test(value) ||
@@ -135,7 +137,8 @@ export function addressFromPublicKey(publicKey) {
 }
 
 export function keyVersion(publicKey) {
-  return parseKey(publicKey).key.tag ?? 0;
+  const {key}=parseKey(publicKey);
+  return key instanceof HybridVerifier ? key.tag : 0;
 }
 export function generateFastWallet() {
   return generateEnvelopeWallet(4);
@@ -184,7 +187,8 @@ function encode(value, depth = 0, scope = '') {
       ']'
     );
   }
-  if (value && Object.getPrototypeOf(value) === Object.prototype) {
+  if (value && typeof value === "object" && Object.getPrototypeOf(value) === Object.prototype) {
+    const record=value;
     const keys = Object.keys(value).sort();
     if (keys.length > 16 || keys.some((k) => !/^[a-zA-Z][a-zA-Z0-9]{0,31}$/.test(k))) {
       throw new Error('Invalid signing fields');
@@ -198,20 +202,20 @@ function encode(value, depth = 0, scope = '') {
           let field = '';
           if (
             depth === 1 &&
-            (value.type === 'createSafe' || value.type === 'withdrawSafe') &&
+            (record.type === 'createSafe' || record.type === 'withdrawSafe') &&
             k === 'proof'
           )
             field = 'safeProof';
-          if (depth === 1 && value.type === 'publish' && k === 'data') field='publication';
-          if (depth === 1 && (value.type === 'multiTransfer'||value.type==='atomicPayout') && k === 'payments') field='payments';
-          if (depth === 1 && value.type === 'reportDoubleVote' && (k === 'first' || k === 'second'))
+          if (depth === 1 && record.type === 'publish' && k === 'data') field='publication';
+          if (depth === 1 && (record.type === 'multiTransfer'||record.type==='atomicPayout') && k === 'payments') field='payments';
+          if (depth === 1 && record.type === 'reportDoubleVote' && (k === 'first' || k === 'second'))
             field = 'evidence';
-          if (depth === 1 && value.type === 'createToken' && k === 'profile') field = 'profile';
-          if (depth === 1 && value.type === 'createToken' && k === 'feePolicy') field = 'policy';
+          if (depth === 1 && record.type === 'createToken' && k === 'profile') field = 'profile';
+          if (depth === 1 && record.type === 'createToken' && k === 'feePolicy') field = 'policy';
           if (depth === 2 && scope === 'policy' && k === 'shares') field = 'shares';
           if (depth === 4 && scope === 'share' && (k === 'address' || k === 'bps')) field = 'shareField';
           if (depth === 2 && scope === 'profile' && (k === 'logo' || k === 'banner')) field = k;
-          return JSON.stringify(k) + ':' + encode(value[k], depth + 1, field);
+          return JSON.stringify(k) + ':' + encode(record[k], depth + 1, field);
         })
         .join(',') +
       '}'

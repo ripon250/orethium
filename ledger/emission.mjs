@@ -12,7 +12,7 @@ export const HALVING_SLOTS = 105_192;
 export const ERA_YEARS = 2;
 export const ECONOMY_DOMAIN = 'OTH/EMISSION/3';
 const slots = BigInt(HALVING_SLOTS);
-const ceilSlots = units => Number((units + slots - 1n) / slots);
+const ceilSlots = (units) => Number((units + slots - 1n) / slots);
 
 // Aggregate the geometric series before rounding, so all atomic units
 // are accounted for once and the last period reaches the cap exactly.
@@ -61,9 +61,12 @@ export function emissionStatus(state, asOf = state.timestamp) {
   const startedAt = anchor ?? asOf;
   if (!Number.isSafeInteger(asOf) || asOf < startedAt) throw new Error('Invalid emission timestamp');
   const eras = emissionSchedule(startedAt);
-  const endsAt = eras.at(-1).endsAt;
+  const last=eras.at(-1);
+  if (!last) throw new Error('Missing issuance calendar');
+  const endsAt = last.endsAt;
   const closed = asOf >= endsAt;
-  const active = closed ? eras.at(-1) : eras.find(row => asOf < row.endsAt);
+  const active = closed ? last : eras.find(row => asOf < row.endsAt);
+  if (!active) throw new Error('No matching issuance period');
   const {era, budget, cumulative, startsAt} = active;
   // Round a cumulative fraction up once, never each individual release.
   const open = closed ? HALVING_SLOTS :
@@ -93,7 +96,7 @@ export function checkIssuance(state) {
   }
   if (!e) return;
   if (state.height === 0 ? e.startedAt !== null || mined !== 0 :
-      !Number.isSafeInteger(e.startedAt) || e.startedAt < 0 || e.startedAt > state.timestamp ||
+      !Number.isSafeInteger(e.startedAt) || e.startedAt === null || e.startedAt < 0 || e.startedAt > state.timestamp ||
       (state.height === 1 && e.startedAt !== state.timestamp) ||
       mined > emissionStatus(state).unlocked) {
     throw new Error('Mining schedule invariant failed');

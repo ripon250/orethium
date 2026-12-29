@@ -5,14 +5,15 @@ import {join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import ts from 'typescript';
 import {checkTypeScript} from './typescript.mjs';
-const migration=checkTypeScript();
+import {checkBackend} from './backend.mts';
+const migration={...checkTypeScript(),backend:checkBackend()};
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const generated=new Set([
   'web/crypto.js','web/agility-crypto.js','web/safe-crypto.js','web/icons.js',
   'web/pow-worker.js','wallets/extension/ui/wallet.js','services/websocket.cjs',
 ]);
-const ignored=new Set(['.git','typescript','node_modules','.gradle','DerivedData','target','build']);
+const ignored=new Set(['.git','typescript','backend','node_modules','.gradle','DerivedData','target','build']);
 const paths=[];
 function visit(base=''){
   for(const entry of readdirSync(join(root,base),{withFileTypes:true})){
@@ -65,6 +66,6 @@ if(process.argv.includes('--json')){
 }else{
   for(const {path,line,column,code,message} of diagnostics)
     console.error(path+'('+line+','+column+') '+code+' '+message);
-  console.log('TypeScript '+ts.version+' · '+paths.length+' compatibility files · '+migration.outputs+' TypeScript modules · '+diagnostics.length+' diagnostics');
+  console.log('TypeScript '+ts.version+' Â· '+paths.length+' compatibility files Â· '+(migration.outputs+migration.backend.outputs)+' TypeScript modules Â· '+diagnostics.length+' diagnostics');
 }
 if(diagnostics.length)process.exitCode=1;

@@ -16,6 +16,7 @@ import {GROUP,CIPHER} from '../transport/session.mjs';
 
 const validatorURL=new URL('./mesh-validator.mjs',import.meta.url);
 class Process {
+
   /** @type {string | undefined} */
   error;
   /** @type {((draft: {parent:string, timestamp:number}) => void) | null} */
@@ -319,7 +320,7 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
     historyStats:()=>({...settings,cachedBlocks:history.hot.size,archives:[...archives],
       validators:peers.map(p=>({id:p.id,online:p.online,...p.info.storage}))}),
     // Return only copies. Avoid cloning the whole signed chain for a single receipt.
-    performance:now=>recentPerformance({length:tip().height+1},now,h=>history.get(h)),
+    performance:(now)=>recentPerformance({length:tip().height+1},now,h=>history.get(h)),
     tipHash:()=>tip().hash,
     height:()=>tip().height,
     account:address=>structuredClone(mirror.accounts[address]),

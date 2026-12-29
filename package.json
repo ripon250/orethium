@@ -7,7 +7,13 @@
     "node": ">=24.21.0"
   },
   "scripts": {
-    "start": "node server.mjs",
+    "start": "node tools/devnet.mts",
+    "fund": "node tools/devnet.mts fund",
+    "install:native": "node tools/install-native.mts",
+    "start:web": "node server.mjs",
+    "check:typescript": "node tools/typescript.mjs",
+    "build:typescript": "node tools/typescript.mjs --write",
+    "benchmark:native": "node tools/native-rate.mjs rust/target/release/oth",
     "preview": "node tools/preview.mjs",
     "mirror": "node tools/mirror.mjs",
     "test:mirror-ui": "node tools/mirror-ui.mjs",

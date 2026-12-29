@@ -18,6 +18,8 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "query.rs"]
+mod query;
 const MAX_BODY: usize = 3 * 1024 * 1024 + 4096;
 const MAX_HEADER: usize = 8192;
 struct Lease(Arc<AtomicUsize>);
@@ -34,7 +36,12 @@ pub(super) fn listen(listener: TcpListener, node: Arc<Seat>, peer: bool) -> Resu
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
             Err(e) => return Err(e.into()),
         };
-        if !stream.peer_addr()?.ip().is_loopback() {
+        let Ok(std::net::SocketAddr::V4(remote)) = stream.peer_addr() else {
+            continue;
+        };
+        if (!peer && !remote.ip().is_loopback())
+            || (peer && !remote.ip().is_loopback() && !node.cfg.hosts.contains(remote.ip()))
+        {
             continue;
         }
         let permit = Lease(busy.clone());
@@ -107,13 +114,13 @@ fn get(node: &Seat, path: &str) -> Result<Value> {
     let head = reader.progress()?;
     let count = node.cfg.transport_keys.len();
     match path {
-        "/api/committee" => Ok(json!({"keys":node.cfg.keys()?,"genesis":node.cfg.genesis})),
+        "/api/committee" => Ok(json!({"keys":node.cfg.genesis_keys()?,"genesis":node.cfg.genesis})),
         "/api/status" => Ok(
             json!({"chainId":CHAIN_ID,"genesis":head.genesis,"network":head.network,"tip":head.tip,
             "height":head.height,"stateRoot":head.state_root,"validatorCount":count,"validatorSuite":4,
             "profile":if count==4{"devnet"}else{"testnet"},"gateway":true,"validators":[],"quorum":node.quorum()?,
             "treasury":state["treasury"],"supply":SUPPLY,"issued":state["issued"],"emission":emission(state)?,
-            "decimals":6,"nativeSeat":node.id,"publicLaunch":false,"reserved":chain.pending().is_some()}),
+            "decimals":6,"nativeSeat":node.id,"active":chain.active(&node.cfg)?,"enrollment":node.cfg.commitment()?,"publicLaunch":false,"reserved":chain.pending().is_some()}),
         ),
         "/api/block/0" => Ok(
             json!({"height":0,"prevHash":"0".repeat(64),"timestamp":0,"votes":[],"txs":[],
@@ -136,6 +143,23 @@ struct Request {
 }
 fn query(node: &Seat, r: &Request) -> Result<Value> {
     match (r.method.as_str(), r.params.as_slice()) {
+        ("oth_handoff", [Value::String(commitment)]) if crate::valid_hash(commitment) => {
+            node.consensus(vec![], true, Some(commitment.clone()))
+        }
+        ("oth_getOperators", []) => {
+            let guard = node.chain()?;
+            let state = guard.reader()?.state();
+            let latest = state["operators"].as_array().and_then(|rows| rows.last());
+            let keys = latest.map_or(&state["validatorKeys"], |row| &row["roster"]["keys"]);
+            Ok(json!({
+                "head":guard.progress()?,
+                "active":guard.active(&node.cfg)?,
+                "keys":keys,
+                "handoffHeight":latest.map_or(0,|row|row["height"].as_u64().unwrap_or(0)),
+                "commitment":latest.map_or_else(|| node.cfg.commitment(), |row|Ok(row["roster"]["commitment"].as_str().ok_or("Missing roster pin")?.to_owned()))?
+            }))
+        }
+        ("oth_recover", []) => node.consensus(vec![], true, None),
         ("oth_sync", []) => Ok(json!({"head":node.sync()?})),
         ("oth_submit", [Value::Array(txs)]) => node.propose(txs.to_vec(), true),
         ("oth_getBlock", [Value::Number(n)]) if n.as_u64() == Some(0) => get(node, "/api/block/0"),
@@ -162,11 +186,17 @@ fn query(node: &Seat, r: &Request) -> Result<Value> {
             Ok(json!({"head":r.progress()?,"emission":emission(state)?,
                 "epoch":state["economy"]["epoch"],"bits":state["difficulty"]["bits"].as_u64().unwrap_or(18)}))
         }
-        _ => Err("Invalid method or params".into()),
+        _ => query::extra(node, &r.method, &r.params),
     }
 }
 
-fn parse(input: &[u8], port: u16) -> Result<Option<(usize, usize, String)>> {
+struct Header {
+    start: usize,
+    size: usize,
+    path: String,
+    websocket: Option<String>,
+}
+fn parse(input: &[u8], port: u16) -> Result<Option<Header>> {
     let mut fields = [httparse::EMPTY_HEADER; 32];
     let mut req = httparse::Request::new(&mut fields);
     let httparse::Status::Complete(offset) = req.parse(input).map_err(|_| "Malformed request")?
@@ -181,6 +211,10 @@ fn parse(input: &[u8], port: u16) -> Result<Option<(usize, usize, String)>> {
     let mut size = None;
     let mut json = false;
     let mut host = false;
+    let mut connection = false;
+    let mut upgrade = false;
+    let mut version = false;
+    let mut key = None;
     for field in req.headers.iter() {
         let name = field.name.to_ascii_lowercase();
         if !seen.insert(name.clone()) {
@@ -191,12 +225,21 @@ fn parse(input: &[u8], port: u16) -> Result<Option<(usize, usize, String)>> {
             "origin"
             | "transfer-encoding"
             | "content-encoding"
-            | "upgrade"
             | "expect"
             | "proxy-authorization"
             | "forwarded"
             | "x-forwarded-for"
             | "sec-fetch-site" => return Err("Local clients only".into()),
+            "upgrade" => upgrade = value.eq_ignore_ascii_case("websocket"),
+            "connection" => connection = value.eq_ignore_ascii_case("upgrade"),
+            "sec-websocket-version" => version = value == "13",
+            "sec-websocket-key" => {
+                let decoded = data_encoding::BASE64.decode(value.as_bytes())?;
+                if decoded.len() != 16 || data_encoding::BASE64.encode(&decoded) != value {
+                    return Err("Invalid WebSocket key".into());
+                }
+                key = Some(value.to_owned());
+            }
             "host" => host = value == format!("127.0.0.1:{port}"),
             "content-type" => {
                 json = matches!(
@@ -216,20 +259,46 @@ fn parse(input: &[u8], port: u16) -> Result<Option<(usize, usize, String)>> {
     if !host {
         return Err("Host mismatch".into());
     }
+    if path != "/ws"
+        && (seen.contains("upgrade")
+            || seen.iter().any(|k| k.starts_with("sec-websocket-"))
+            || connection)
+    {
+        return Err("Unexpected upgrade".into());
+    }
     match req.method {
+        Some("GET")
+            if path == "/ws"
+                && upgrade
+                && connection
+                && version
+                && key.is_some()
+                && size.is_none()
+                && !seen.contains("content-type")
+                && !seen.contains("sec-websocket-protocol") => {}
         Some("POST")
             if path == "/rpc" && json && size.is_some_and(|s| (1..=MAX_BODY).contains(&s)) => {}
         Some("GET") if path.starts_with("/api/") && size.unwrap_or(0) == 0 => {}
         _ => return Err("Unsupported route or framing".into()),
     }
-    Ok(Some((offset, size.unwrap_or(0), path.to_owned())))
+    Ok(Some(Header {
+        start: offset,
+        size: size.unwrap_or(0),
+        path: path.to_owned(),
+        websocket: key,
+    }))
 }
 
 fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut header = [0; MAX_HEADER];
     let mut used = 0;
-    let (start, size, path) = loop {
+    let Header {
+        start,
+        size,
+        path,
+        websocket,
+    } = loop {
         stream.set_read_timeout(Some(deadline.saturating_duration_since(Instant::now())))?;
         let n = stream.read(&mut header[used..])?;
         if n == 0 {
@@ -242,6 +311,11 @@ fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
     };
     if used - start > size {
         return Err("Unframed request".into());
+    }
+    if let Some(key) = websocket {
+        // The head feed is read-only. There is no RPC or signing path on this socket.
+        let _ = stream_heads(stream, node, &key);
+        return Ok((101, Value::Null));
     }
     if size == 0 {
         return Ok(match get(node, &path) {
@@ -274,9 +348,79 @@ fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
     Ok((200, reply))
 }
 
+fn stream_heads(stream: &mut TcpStream, node: &Seat, key: &str) -> Result<()> {
+    use std::sync::OnceLock;
+    use tungstenite::{
+        Message, WebSocket,
+        handshake::derive_accept_key,
+        protocol::{Role, WebSocketConfig},
+    };
+    static WATCHERS: OnceLock<Arc<AtomicUsize>> = OnceLock::new();
+    stream.set_write_timeout(Some(Duration::from_secs(5)))?;
+    let lease = Lease(
+        WATCHERS
+            .get_or_init(|| Arc::new(AtomicUsize::new(0)))
+            .clone(),
+    );
+    if lease.0.fetch_add(1, Ordering::AcqRel) >= 4 {
+        stream.write_all(
+            b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
+        )?;
+        return Ok(());
+    }
+    write!(
+        stream,
+        "HTTP/1.1 101 Switching Protocols\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Accept: {}\r\n\r\n",
+        derive_accept_key(key.as_bytes())
+    )?;
+    stream.set_read_timeout(Some(Duration::from_millis(200)))?;
+    let config = WebSocketConfig::default()
+        .max_frame_size(Some(2048))
+        .max_message_size(Some(2048));
+    let mut ws = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
+    let mut reported = None;
+    let mut ping = Instant::now();
+    let mut pong = Instant::now();
+    loop {
+        let head = node.chain()?.progress()?;
+        if reported != Some(head.height) {
+            reported = Some(head.height);
+            let notice = json!({"jsonrpc":"2.0","method":"oth_head","params":{"head":head}});
+            ws.send(Message::Text(notice.to_string().into()))?;
+        }
+        if ping.elapsed() >= Duration::from_secs(15) {
+            ws.send(Message::Ping(vec![18].into()))?;
+            ping = Instant::now();
+        }
+        if pong.elapsed() > Duration::from_secs(45) {
+            break;
+        }
+        match ws.read() {
+            Ok(Message::Pong(payload)) if payload.as_ref() == [18] => pong = Instant::now(),
+            Ok(Message::Ping(_)) => ws.flush()?,
+            Ok(Message::Close(_)) => {
+                ws.flush()?;
+                return Ok(());
+            }
+            Err(tungstenite::Error::Io(e))
+                if matches!(
+                    e.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) => {}
+            Err(e) => return Err(e.into()),
+            _ => break,
+        }
+    }
+    ws.close(None)?;
+    Ok(())
+}
+
 fn serve(mut socket: TcpStream, node: &Seat) -> Result<()> {
     let (status, value) = receive(&mut socket, node)
         .unwrap_or_else(|_| (400, json!({"error":"Invalid loopback request"})));
+    if status == 101 {
+        return Ok(());
+    }
     let bytes = serde_json::to_vec(&value)?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let reason = match status {
@@ -296,6 +440,30 @@ fn serve(mut socket: TcpStream, node: &Seat) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn websocket_only_accepts_strict_loopback_upgrades() {
+        let input = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:19800\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: AQIDBAUGBwgJCgsMDQ4PEA==\r\nSec-WebSocket-Version: 13\r\n\r\n";
+        assert!(
+            parse(input.as_bytes(), 19800)
+                .unwrap()
+                .unwrap()
+                .websocket
+                .is_some()
+        );
+        for (old, new) in [
+            ("GET /ws", "GET /api/status"),
+            ("GET /ws", "POST /ws"),
+            ("127.0.0.1", "10.0.0.4"),
+            ("Upgrade: websocket", "Upgrade: other"),
+            ("Version: 13", "Version: 12"),
+            ("Version: 13", "Version: 13\r\nOrigin: null"),
+            ("Version: 13", "Version: 13\r\nContent-Length: 0"),
+            ("Version: 13", "Version: 13\r\nSec-WebSocket-Version: 13"),
+            ("AQID", "AB"),
+        ] {
+            assert!(parse(input.replace(old, new).as_bytes(), 19800).is_err());
+        }
+    }
     #[test]
     fn strict_framing() {
         let request=b"POST /rpc HTTP/1.1\r\nHost: 127.0.0.1:19800\r\nContent-Type: application/json\r\nContent-Length: 2\r\n";

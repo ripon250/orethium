@@ -2,9 +2,9 @@
 
 Use these clients with local test OTH only. The same bundled wallet runs in a Chromium extension, on a standalone HTML page and inside the Android and iPhone shells. It has no node access. The separate Orethium website reads balances, checks the sender's next nonce, simulates transfers and submits them after confirmation.
 
-## Verify build 17 before signing
+## Verify build 18 before signing
 
-Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 15 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
+Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 18 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
 
 After an update, open the offline client and compare the full mixed-case receiving address with your verified backup. Check that a new wallet shows Hybrid 04. If another tab changes the encrypted record while you are signing, the client locks and discards the pending review. Unlock the intended wallet and review a fresh request.
 
@@ -27,7 +27,7 @@ The shared encrypted format also works in the [matching web wallet](http://127.0
 | Chrome or Edge | Extract the extension ZIP, open `chrome://extensions` or `edge://extensions`, enable Developer mode and use Load unpacked on the directory containing `manifest.json`. From the source tree select `wallets/extension`. Pin the extension for access to its popup. |
 | Standalone | Extract the offline ZIP and open `index.html`, or open `wallets/extension/ui/index.html` from source, in a browser with Web Crypto and local storage. File-origin storage can vary by browser or path. Export a backup before moving the files. |
 | Android | The test APK is signed with a local debug certificate. It targets API 36 and requires API 28 or later with a current system WebView. The only permission is USE_BIOMETRIC. |
-| iPhone | The source ZIP includes `ios/Orethium.xcodeproj` and its sibling `extension/ui` assets. Keep these together. Build the Orethium target with Xcode on macOS, select an iOS 16+ simulator or configure your own signing team for a device. |
+| iPhone | The source ZIP includes `wallets/ios/Orethium.xcodeproj`, `wallets/extension/ui` and the `rust/mobile` bindings. Keep these together. Build the Orethium target with Xcode on macOS, select an iOS 16+ simulator or configure your own signing team for a device. |
 
 Each portable client holds one local vault. Use a fresh profile or device to import another wallet, keeping the original installation and its backup. The web wallet supports multiple accounts. Choose **Create wallet**, set a unique password of at least 12 characters, then open **Encrypted backup**. Copy or save the encrypted JSON and keep the password separately. Use **Restore backup** on a fresh client with that JSON and password. The same encrypted file works across clients. A backup does not contain the password. Clearing browser storage, uninstalling an extension or removing the Android app can destroy the only local copy. The iOS Keychain item may survive reinstallation on the same device.
 
@@ -94,11 +94,31 @@ Orethium uses [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.medi
 4. The plaintext format is `OTHSK1.<suite>.<seed>.<address>`. Suite is the literal string `03` or `04`. The seed is the 80-byte or 104-byte combined signing seed respectively, encoded in unpadded canonical base64url. Regenerate the full public address and reject any mismatch. The address comparison catches transcription errors. It does not authenticate the supplier.
 5. Keep all key derivation local. Never pass passwords, phrases or private keys to RPC or Explorer. Signatures are domain-separated by transaction or message type. Validate the intended network ID and destination on a trusted device before approval.
 
+## Native transfer confirmation
+
+On Android and iOS, use **Transfer** from a Hybrid 04 account. Paste a direct handoff request or prepare it manually. **Review on device** opens a second, native confirmation. Check the entire recipient, network, nonce, amount and memo against a trusted node. The offline wallet does not know your available funds or active spending rules. Enter the wallet password in that native prompt. A cancellation, lock, invalid encrypted backup or missing Rust library stops the request. There is no automatic fallback signer.
+
+The browser extension and standalone page sign in JavaScript. Device creation, unlock, backup, restore and historical wallet formats still use the bundled interface. Each new mobile direct-transfer approval decrypts the encrypted backup again inside Rust. Only the public order and signed JSON cross the transfer bridge. The dialog never broadcasts. Use disposable test accounts and review the signed result on your own node.
+
 ## Developer notes
 
 The shared assets already exist in `extension/ui`. Rebuild them from the Orethium project root with `npm ci` followed by `node wallets/build.mjs`. The optional `--icons` switch uses a local Chromium browser to render the Orethium mark into application icons. The Android and iOS projects reference the same directory, so keep the relative paths intact.
 
-For Android, open the `android` directory in Android Studio with JDK 17, Android SDK 36 and a Gradle version compatible with Android Gradle Plugin 8.11.1. Build the app's debug variant. Android Studio generates a separate debug certificate. Preserve a verified encrypted backup before replacing an app signed with another certificate.
+For Android install the Rust targets `aarch64-linux-android` and `x86_64-linux-android`, a current Android NDK and cargo-ndk. From the full source root, build the two native libraries before assembling the APK.
+
+```sh
+cd rust/mobile
+cargo ndk -t arm64-v8a -t x86_64 -p 28 -o ../../wallets/android/app/build/othLibs rustc --locked --release --features android --lib --crate-type cdylib -- -C link-arg=-Wl,-z,max-page-size=16384
+```
+
+The Android app loads `liboth_wallet.so` only from its own installation. Verify both native ABIs and 16 KiB load segment alignment in the finished APK. Open the `wallets/android` directory in Android Studio with JDK 17, Android SDK 36 and a Gradle version compatible with Android Gradle Plugin 8.11.1. Build the app's debug variant. Android Studio generates a separate debug certificate. Preserve a verified encrypted backup before replacing an app signed with another certificate.
+
+The iOS source package includes an ARM64 device archive and the Swift binding. To rebuild or use a simulator, start at the full source root. Replace the target with `aarch64-apple-ios-sim` for an Apple silicon simulator or `x86_64-apple-ios` for an Intel simulator.
+
+```sh
+rustup target add aarch64-apple-ios
+cargo rustc --manifest-path rust/mobile/Cargo.toml --release --locked --target-dir rust/mobile/target --target aarch64-apple-ios --lib --crate-type staticlib
+```
 
 For the cross-client test, use Node.js 24.21+ and a Chromium build supporting development extensions. The default Playwright browser channel is Chromium. From the full Orethium source root, run the following commands.
 

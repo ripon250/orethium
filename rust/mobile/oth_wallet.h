@@ -17,6 +17,14 @@ size_t oth_wallet_v1(uint8_t *secret, size_t secret_len,
                      const uint8_t *input, size_t input_len,
                      uint8_t *output, size_t output_len);
 
+/* Encrypted backup + OTH-REQUEST-1. Empty password means review.
+ * Input is a JSON pair [backup, order] up to 4096 bytes. Present the reply
+ * after its first 64 bytes, then prefix the same input with those 64 bytes
+ * for approval with 1..1024 password bytes. Same buffer rules as above. */
+size_t oth_handoff_v1(uint8_t *password, size_t password_len,
+                      const uint8_t *input, size_t input_len,
+                      uint8_t *output, size_t output_len);
+
 #ifdef __cplusplus
 }
 #endif

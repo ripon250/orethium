@@ -6,7 +6,7 @@ use super::{
     Block, Client, Committee, DAY, MAX_SAFE, Result, ValidatorKey, digest, quorum_for,
     valid_address, valid_hash, validator_keys, verify_votes,
 };
-use crate::execution::{apply_block, leader_order, state_root, validate_state};
+use crate::execution::{apply_candidate, leader_order, state_root, validate_state};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -44,6 +44,8 @@ struct Proposal {
     timestamp: u64,
     state_root: String,
     txs: Vec<Value>,
+    #[serde(default, deserialize_with = "super::parse_handoff")]
+    handoff: Option<crate::execution::Handoff>,
 }
 
 impl From<Proposal> for Block {
@@ -56,6 +58,7 @@ impl From<Proposal> for Block {
             state_root: p.state_root,
             txs: p.txs,
             votes: vec![],
+            handoff: p.handoff,
         }
     }
 }
@@ -199,7 +202,13 @@ impl Replica {
     }
 
     fn execute(&self, block: &Block) -> Result<Value> {
-        let next = apply_block(&self.state, &block.txs, block.height, block.timestamp)?;
+        let next = apply_candidate(
+            &self.state,
+            &block.txs,
+            block.height,
+            block.timestamp,
+            block.handoff.as_ref(),
+        )?;
         if state_root(&next)? != block.state_root {
             return Err("Native execution disagrees with proposed state root".into());
         }
@@ -281,7 +290,15 @@ impl Replica {
             leader_order: leader_order(&next)?,
             ..self.head.clone()
         };
+        let successor = block
+            .handoff
+            .as_ref()
+            .map(|h| validator_keys(&h.keys))
+            .transpose()?;
         persist()?;
+        if let Some(keys) = successor {
+            self.keys = keys;
+        }
         self.timestamp = block.timestamp;
         self.state = next;
         self.head = head;

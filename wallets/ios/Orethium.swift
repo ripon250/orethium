@@ -43,6 +43,7 @@ final class WalletController: UIViewController, WKNavigationDelegate {
     override func viewDidLoad() {
         super.viewDidLoad()
         view.backgroundColor = UIColor(red: 0.047, green: 0.047, blue: 0.098, alpha: 1)
+        bridge.controller = self
         let config = WKWebViewConfiguration()
         config.websiteDataStore = .nonPersistent()
         config.preferences.javaScriptCanOpenWindowsAutomatically = false
@@ -95,7 +96,13 @@ final class WalletController: UIViewController, WKNavigationDelegate {
         decisionHandler(local && action.targetFrame?.isMainFrame == true ? .allow : .cancel)
     }
 
+    var canApprove: Bool {
+        return hasAccess && isViewLoaded && !web.isHidden &&
+            UIApplication.shared.applicationState == .active && presentedViewController == nil
+    }
+
     func hideWallet() {
+        bridge.cancel()
         guard isViewLoaded else { return }
         privacy.isHidden = false
         web.isHidden = true
@@ -137,7 +144,117 @@ final class WalletController: UIViewController, WKNavigationDelegate {
     }
 }
 
-final class WalletBridge: NSObject, WKScriptMessageHandlerWithReply {
+// Only the review text and the resulting signed JSON are public. The native
+// password field is unrelated to the HTML controls used for account setup.
+private final class TransferSheet: UIViewController {
+    let password = UITextField()
+    private let details = UITextView()
+    private let sign = UIButton(type: .system)
+    private let cancel = UIButton(type: .system)
+    private var approved: [UInt8]
+    private var completion: ((String) -> Void)?
+
+    init(payload: [UInt8], review: [UInt8], reply: @escaping (String) -> Void) {
+        self.approved = Array(review.prefix(64)) + payload
+        self.completion = reply
+        super.init(nibName: nil, bundle: nil)
+        modalPresentationStyle = .overFullScreen
+        details.text = String(decoding: review.dropFirst(64), as: UTF8.self)
+    }
+    required init?(coder: NSCoder) { return nil }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        overrideUserInterfaceStyle = .dark
+        view.backgroundColor = UIColor(red:0.05, green:0.07, blue:0.14, alpha:1)
+        let heading = UILabel()
+        heading.font = .monospacedSystemFont(ofSize:16, weight:.medium)
+        heading.text = "RUST   /   HYBRID 04"
+        heading.textColor = .systemMint
+        details.isEditable = false
+        details.isSelectable = false
+        details.backgroundColor = .clear
+        details.font = .monospacedSystemFont(ofSize:14, weight:.regular)
+        details.textColor = .white
+        details.setContentCompressionResistancePriority(.defaultLow, for: .vertical)
+        password.isSecureTextEntry = true
+        password.placeholder = "Wallet password"
+        password.borderStyle = .roundedRect
+        password.autocorrectionType = .no
+        password.autocapitalizationType = .none
+        password.smartQuotesType = .no
+        password.smartDashesType = .no
+        sign.setTitle("SIGN TRANSFER", for: .normal)
+        sign.backgroundColor = .systemYellow
+        sign.setTitleColor(.black, for: .normal)
+        sign.layer.cornerRadius = 10
+        sign.addTarget(self, action:#selector(approve), for:.touchUpInside)
+        cancel.setTitle("CANCEL", for:.normal)
+        cancel.addTarget(self, action:#selector(reject), for:.touchUpInside)
+        let row = UIStackView(arrangedSubviews:[cancel,sign])
+        row.spacing = 10
+        row.distribution = .fillEqually
+        let stack = UIStackView(arrangedSubviews:[heading, details, password, row])
+        stack.axis = .vertical
+        stack.spacing = 12
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(stack)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo:safe.leadingAnchor,constant:18),
+            stack.trailingAnchor.constraint(equalTo:safe.trailingAnchor,constant:-18),
+            stack.topAnchor.constraint(equalTo:safe.topAnchor,constant:12),
+            stack.bottomAnchor.constraint(equalTo:view.keyboardLayoutGuide.topAnchor,constant:-12),
+            password.heightAnchor.constraint(equalToConstant:44),
+            row.heightAnchor.constraint(equalToConstant:46)
+        ])
+    }
+
+    @objc func reject() { finish("") }
+
+    private func finish(_ result: String) {
+        guard let reply = completion else { return }
+        completion = nil
+        password.text = nil
+        dismiss(animated:false)
+        reply(result)
+    }
+
+    private final class Work {
+        var pass: [UInt8]
+        let input: [UInt8]
+        @MainActor init(_ field: UITextField, _ data: [UInt8]) {
+            pass = Array((field.text ?? "").utf8)
+            field.text = nil
+            input = data
+        }
+        func perform() -> String {
+            guard let result = try? OthWallet.handoff(password: &pass, input:input) else { return "" }
+            return String(decoding:result,as:UTF8.self)
+        }
+    }
+
+    @objc private func approve() {
+        guard completion != nil, sign.isEnabled, UIApplication.shared.applicationState == .active,
+              let count = password.text?.utf8.count, (1...1024).contains(count) else { return }
+        sign.isEnabled = false
+        password.isEnabled = false
+        let job = Work(password,approved)
+        let worker = Thread { [weak self] in
+            let result = job.perform()
+            DispatchQueue.main.async { [weak self] in
+                self?.finish(UIApplication.shared.applicationState == .active ? result : "")
+            }
+        }
+        worker.stackSize = 4 * 1024 * 1024
+        worker.start()
+    }
+}
+
+@MainActor final class WalletBridge: NSObject, WKScriptMessageHandlerWithReply {
+    weak var controller: WalletController?
+    private var sheet: TransferSheet?
+    func cancel() { sheet?.reject() }
     private func canonical(_ value: String?, bytes: Int) -> Bool {
         guard let encoded = value, let data = Data(base64Encoded: encoded) else { return false }
         return data.count == bytes && data.base64EncodedString() == encoded
@@ -160,6 +277,36 @@ final class WalletBridge: NSObject, WKScriptMessageHandlerWithReply {
         }
         var query = lookup
         switch command {
+        case "cancelTransfer":
+            cancel()
+            replyHandler(true, nil)
+        case "reviewTransfer":
+            query[kSecReturnData as String] = true
+            query[kSecMatchLimit as String] = kSecMatchLimitOne
+            var stored: CFTypeRef?
+            guard fields.count == 2, let owner = controller, owner.canApprove, sheet == nil,
+                  let order = fields["text"], order.utf8.count <= 4096,
+                  SecItemCopyMatching(query as CFDictionary, &stored) == errSecSuccess,
+                  let backup = stored as? Data, backup.count <= 512 else {
+                replyHandler(nil, "Unlock the device and review a fresh request")
+                return
+            }
+            var payload = [UInt8]("[".utf8)
+            payload.append(contentsOf: backup)
+            payload.append(contentsOf: ",".utf8)
+            payload.append(contentsOf: order.utf8)
+            payload.append(contentsOf: "]".utf8)
+            var empty: [UInt8] = []
+            guard let review = try? OthWallet.handoff(password:&empty, input:payload) else {
+                replyHandler(nil, "Device rejected transfer")
+                return
+            }
+            let prompt = TransferSheet(payload:payload, review:review) { [weak self] signed in
+                self?.sheet = nil
+                replyHandler(signed, nil)
+            }
+            sheet = prompt
+            owner.present(prompt, animated:false)
         case "load":
             query[kSecReturnData as String] = true
             query[kSecMatchLimit as String] = kSecMatchLimitOne

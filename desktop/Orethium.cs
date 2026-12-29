@@ -1,4 +1,4 @@
-// Windows x64, .NET Framework 4.8 + WebView2. No OS host bridge or native key handling.
+// Windows x64, .NET Framework 4.8 + WebView2. Native handoff runs separately from WebView2.
 using System;
 using System.IO;
 using System.Drawing;
@@ -8,17 +8,20 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.17")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.17")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.18")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.18")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
-internal sealed class Orethium : Form {
+internal sealed class OrethiumApp : Form {
 #if MINER
     const string Page = "/mining", Product = "Miner";
 #else
     const string Page = "/wallet", Product = "Wallet";
 #endif
     const string Origin = "http://127.0.0.1:19748";
+#if WALLET
+    TransferDialog transfer;
+#endif
     readonly WebView2 view = new WebView2();
     readonly bool check;
     readonly Timer limit = new Timer { Interval=25000 };
@@ -38,6 +41,9 @@ internal sealed class Orethium : Form {
         try {
             BeginInvoke(new Action(delegate {
                 if(IsDisposed || Disposing || view.IsDisposed) return;
+#if WALLET
+                if(transfer!=null)transfer.Close();
+#endif
                 if(view.CoreWebView2!=null) view.CoreWebView2.Navigate(Origin+Page);
             }));
         } catch(InvalidOperationException) { /* Window closed during notification. */ }
@@ -57,7 +63,7 @@ internal sealed class Orethium : Form {
             (raw.StartsWith(Origin+"/api/",StringComparison.Ordinal) &&
              Regex.IsMatch(raw.Substring((Origin+"/api/").Length),@"\A(?:block/(?:0|[1-9][0-9]{0,14})|transaction/[A-Fa-f0-9]{64})\z"));
     }
-    Orethium(bool testing) {
+    OrethiumApp(bool testing) {
         check=testing;
         Text="Orethium "+Product+"   |   Local devnet 0.11.0";
         Size=new Size(1220,890); MinimumSize=new Size(470,550);
@@ -66,6 +72,21 @@ internal sealed class Orethium : Form {
         BackColor=Color.FromArgb(8,14,31);
         view.Dock=DockStyle.Fill;
         Controls.Add(view);
+#if WALLET
+        var native=new Button { Dock=DockStyle.Top, Height=38, Font=new Font("Consolas",10),
+            ForeColor=Color.FromArgb(91,238,211), BackColor=Color.FromArgb(19,29,53),
+            FlatStyle=FlatStyle.Flat, Text="RUST   /   OFFLINE TRANSFER    >    SIGN A HANDOFF REQUEST",
+            TextAlign=ContentAlignment.MiddleCenter, Cursor=Cursors.Hand };
+        native.FlatAppearance.BorderSize=0;
+        native.Click+=(s,e)=>{
+            if(check || transfer!=null)return;
+            using(var dialog=new TransferDialog()) {
+                transfer=dialog;
+                try {dialog.ShowDialog(this);} finally {transfer=null;}
+            }
+        };
+        Controls.Add(native);
+#endif
         if(!check) {
             SystemEvents.SessionSwitch+=SessionChange;
             SystemEvents.PowerModeChanged+=PowerChange;
@@ -79,6 +100,9 @@ internal sealed class Orethium : Form {
         Shown+=async (sender,args)=>{
             try {
                 if(check){
+#if WALLET
+                    TransferDialog.CheckLibrary();
+#endif
                     Opacity=0;ShowInTaskbar=false;
                     limit.Tick+=(s,e)=>{Environment.ExitCode=3;Close();};
                     limit.Start();
@@ -176,6 +200,6 @@ internal sealed class Orethium : Form {
         Application.SetCompatibleTextRenderingDefault(false);
         bool test=args.Length==1&&args[0]=="--self-test";
         if(test) Environment.ExitCode=1;
-        using(var app=new Orethium(test)) Application.Run(app);
+        using(var app=new OrethiumApp(test)) Application.Run(app);
     }
 }

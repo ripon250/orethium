@@ -14,7 +14,14 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth node sign TREASURY_DIRECTORY COMMITMENT SEQUENCE ADDRESS MICRO_OTH  Offline test transfer
   oth node inspect SEAT_DIRECTORY COMMITMENT  Replay the stopped validator archive
   oth node submit PORT GENESIS_HASH         Read signed JSON on stdin and verify finality
-  Node keys require a private passphrase via standard input. See docs/BUILD-17.md.
+  oth node register DIRECTORY ID PRIVATE_IPV4       Create an independent operator
+  oth node assemble DIR BASE TREASURY MANIFEST      Build a pinned enrollment
+  oth node successor DIR BASE OLD_DIR PIN MANIFEST  Prepare a replacement roster
+  oth node enroll DIR ROSTER_DIR PIN                Install pinned public configuration
+  oth node authorize DIR PIN NEW_ROSTER_DIR NEW_PIN  Permit handoff at the current head
+  oth node snapshot DIR PIN FILE                    Export a public certified snapshot
+  oth node bootstrap DIR PIN FILE SHA3_DIGEST       Verify and import a pinned archive
+  Node keys require a private passphrase via standard input. See docs/NATIVE-18.md.
   oth status [GENESIS_HASH]     Read chain status and committee size
   oth account ADDRESS [GENESIS_HASH]  Check an account without printing details
   oth account --show ADDRESS [GENESIS_HASH]  Show holdings on a private terminal
@@ -32,7 +39,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth to-units AMOUNT           Convert OTH to integer micro-OTH offline
   oth from-units INTEGER        Format integer micro-OTH offline
 
-Network requests use 127.0.0.1 only. Set OTH_PORT to change port 19748.";
+Client RPC uses 127.0.0.1 only. Operator links require explicitly enrolled private IPs. Set OTH_PORT to change port 19748.";
 
 fn client() -> Result<Client> {
     let port = match env::var("OTH_PORT") {

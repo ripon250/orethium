@@ -21,7 +21,7 @@ export const guides = [
     sections:[
       {
         title:'Check the runtime',
-        text:'Open a terminal in the folder containing server.mjs and package.json. The packaged server and web client include their runtime dependencies.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
+        text:'Open a terminal in the folder containing server.mjs and package.json. Build 18 starts a native Rust committee with npm start. The wallet and explorer use a separate web Devnet with Rust vote checks. Each network has its own genesis, keys and balances.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
         lang:'Shell',
         code:`node --version
 node -e "for (const key of ['ml-dsa-65','slh-dsa-sha2-192f']) console.log(require('node:crypto').generateKeyPairSync(key).publicKey.asymmetricKeyType)"
@@ -29,7 +29,13 @@ node -e "console.log(typeof require('node:sqlite').DatabaseSync)"`,
         note:'The last two checks should print ml-dsa-65, slh-dsa-sha2-192f and function. The temporary key pairs are discarded.'
       },
       {
-        title:'Start the development network',
+        title:'Install the verified Rust executable',
+        text:'On Windows x64, extract the Build 18 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
+        code:'npm run install:native -- "C:\\path\\to\\oth.exe"', lang:'PowerShell',
+        note:'Keep the binary in rust/target/release. A missing binary or a different digest stops startup. See docs/BUILD-18.md for native node settings.'
+      },
+      {
+        title:'Start the web development network',
         text:'Windows protects node keys with DPAPI under your current user profile.\nOn other systems, set OTH_KEY_PASSWORD before the first launch. Use a unique passphrase of at least 16 characters. This enables the scrypt vault, which also works on Windows. Keep this passphrase separate from wallet passwords and use it on every restart.\nRun the command below once to start the HTTP server and four local validators. Leave that terminal open.',
         code:'node server.mjs', lang:'Shell',
         rows:[
@@ -708,7 +714,7 @@ node tools/mirror.mjs verify $file`,
     sections:[
       {
         title:'Select the installation',
-        text:'Run one network per data directory. Version 0.11.0 defaults to port 19748. When server.mjs sits in a project directly inside outputs, the default data path is ../../work/orethium-run-v12. Other installations default to data-local-v12 inside the project. Keep older journals separate. Set OTH_DATA explicitly for an isolated installation.',
+        text:'Run one network per data directory. The web server defaults to port 19748 and requires the verified Rust executable described in Quick start. When server.mjs sits in a project directly inside outputs, the default data path is ../../work/orethium-run-v12. Other installations default to data-local-v12 inside the project. Keep older journals separate. Set OTH_DATA explicitly for an isolated installation.',
         lang:'PowerShell',code:`$env:OTH_PORT = '19748'
 $env:OTH_DATA = Join-Path $env:LOCALAPPDATA 'Orethium\\Lab-080-19748'
 node server.mjs`,
@@ -792,18 +798,18 @@ if ($LASTEXITCODE -ne 0) { throw 'History check failed' }`,
         text:'The native validator runs separately from the web preview. Test both committee sizes in a disposable directory. The test sends signed OTH, stops the active proposer, checks that payments halt below quorum and replays each journal.',
         lang:'PowerShell',code:`cargo build --locked --release --manifest-path rust/Cargo.toml --bin oth
 node rust/node-interop.mjs rust/target/release/oth.exe`,
-        note:'For persistent local seats, use the Build 17 operator guide. Keep the enrollment commitment offline. Never copy a voting identity into two running validators.'
+        note:'For persistent local seats, use the Build 18 operator guide. Keep the enrollment commitment offline. Never copy a voting identity into two running validators.'
       },
       {
         title:'Require agreement before signing',
-        text:'Build 17 can run an independent Rust verifier beside each local validator. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
+        text:'The Build 18 web launcher requires a Rust execution check before each local validator vote. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
         lang:'PowerShell',code:`$bin = Resolve-Path rust/target/release/oth.exe
 $env:OTH_RUST_SHA256 = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
-$env:OTH_DATA = Join-Path $PWD 'data-local-native17'
+$env:OTH_DATA = Join-Path $PWD 'data-local-native18'
 $env:OTH_RUST_VALIDATOR = '1'
 $env:OTH_TESTNET_PORT = '0'
 $env:OTH_PORT = '19848'
-npm start`,
+npm run start:web`,
         note:'Use the full application profile for tokens, smart contracts, protected accounts and governance. Never reuse a live wallet or copy a private key into an RPC request.'
       },
       {
@@ -820,7 +826,7 @@ node tools/native-rpc.mjs $pin 19848 19779`,
         text:'Download the Rust tools for Windows or build locally. Export a pairing ticket in the mining dashboard and limit access to the file. The wallet keeps its signing keys. Start with two CPU threads. Stop with Ctrl+C and revoke pairing in the wallet.',
         lang:'PowerShell',code:`$pin = Read-Host 'Trusted genesis hash'
 & ./rust/target/release/oth.exe mine ./pair.json $pin 2`,
-        note:'Use proof for offline solo and pool jobs. The GPU commands prepare browser work and verify the result. See docs/BUILD-17.md for the complete workflow.'
+        note:'Use proof for offline solo and pool jobs. The GPU commands prepare browser work and verify the result. See docs/BUILD-18.md for the complete workflow.'
       },
       {
         title:'Reproduce cross-language checks',

@@ -43,7 +43,7 @@ const FRAME_LIMIT: usize = 5 * 1024 * 1024;
 const AUTH_BYTES: usize = 38_974;
 const AUTH_DEADLINE: Duration = Duration::from_secs(10);
 const IO_DEADLINE: Duration = Duration::from_secs(15);
-// This transport only dials loopback. A dead Windows listener can otherwise
+// Loopback gets a short timeout. A dead Windows listener can otherwise
 // consume several seconds per priority probe before a replacement can vote.
 const CONNECT_LIMIT: Duration = Duration::from_millis(350);
 
@@ -53,7 +53,7 @@ pub fn transport_public_key(seed: &[u8; 32]) -> Result<String> {
     Ok(BASE64.encode(key.verifying_key().to_public_key_der()?.as_bytes()))
 }
 
-fn decode_pin(text: &str) -> Result<Vec<u8>> {
+pub(crate) fn decode_pin(text: &str) -> Result<Vec<u8>> {
     if text.len() != 60 {
         return Err("Invalid transport public key length".into());
     }
@@ -217,9 +217,10 @@ struct Deadline {
 
 impl Deadline {
     fn new(stream: TcpStream) -> Result<Self> {
-        let local = IpAddr::V4(Ipv4Addr::LOCALHOST);
-        if stream.peer_addr()?.ip() != local || stream.local_addr()?.ip() != local {
-            return Err("Native Devnet links require IPv4 loopback".into());
+        for addr in [stream.peer_addr()?, stream.local_addr()?] {
+            if !matches!(addr.ip(),IpAddr::V4(ip) if crate::vault::private_endpoint(ip)) {
+                return Err("Native Devnet requires enrolled private IPv4 links".into());
+            }
         }
         stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
@@ -466,7 +467,14 @@ impl Mesh {
         Ok(seat)
     }
 
+    #[cfg(test)]
     pub fn connect(&self, port: u16, expected: u8) -> Result<Channel> {
+        self.connect_host(Ipv4Addr::LOCALHOST, port, expected)
+    }
+    pub fn connect_host(&self, host: Ipv4Addr, port: u16, expected: u8) -> Result<Channel> {
+        if !crate::vault::private_endpoint(host) {
+            return Err("Unapproved host".into());
+        }
         if port == 0
             || expected == self.seat
             || expected == 0
@@ -474,8 +482,13 @@ impl Mesh {
         {
             return Err("Invalid destination seat or port".into());
         }
-        let addr = SocketAddr::from((Ipv4Addr::LOCALHOST, port));
-        let mut sock = Deadline::new(TcpStream::connect_timeout(&addr, CONNECT_LIMIT)?)?;
+        let addr = SocketAddr::from((host, port));
+        let deadline = if host.is_loopback() {
+            CONNECT_LIMIT
+        } else {
+            Duration::from_millis(1200)
+        };
+        let mut sock = Deadline::new(TcpStream::connect_timeout(&addr, deadline)?)?;
         let mut tls = ClientConnection::new(
             self.clients[usize::from(expected - 1)].clone(),
             ServerName::try_from(HOST)?,

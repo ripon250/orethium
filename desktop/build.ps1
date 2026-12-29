@@ -1,5 +1,5 @@
 # Run on x64 Windows from PowerShell. Supply a fresh output directory and an official NuGet archive.
-param([Parameter(Mandatory)][string]$NugetZip,[Parameter(Mandatory)][string]$Destination)
+param([Parameter(Mandatory)][string]$NugetZip,[Parameter(Mandatory)][string]$Destination,[string]$WalletDll)
 $ErrorActionPreference='Stop'
 $source=Split-Path -Parent $PSScriptRoot
 if(Test-Path -LiteralPath $Destination){throw 'Choose a new build directory'}
@@ -18,6 +18,11 @@ foreach($file in 'lib/net462/Microsoft.Web.WebView2.Core.dll','lib/net462/Micros
 }
 foreach($file in 'LICENSE.txt','NOTICE.txt'){Copy-Item -LiteralPath "$folder/sdk/$file" -Destination "$bin/WebView2-$file"}
 Copy-Item -LiteralPath "$source/THIRD-PARTY.txt","$PSScriptRoot/README.md" -Destination $bin
+if($WalletDll) {
+    Copy-Item -LiteralPath $WalletDll -Destination "$bin/oth_wallet.dll"
+} else {
+    Write-Warning "Compile-only build. Supply -WalletDll with the verified Rust library for packaging."
+}
 Copy-Item -LiteralPath "$source/web" -Recurse -Destination $bin
 Add-Type -AssemblyName System.Drawing
 $original=[System.Drawing.Bitmap]::FromFile("$source/web/assets/oth.png")
@@ -28,7 +33,7 @@ try{$icon.Save($file)}finally{$file.Dispose();$bmp.Dispose();$original.Dispose()
 $compiler="$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 foreach ($product in 'Wallet','Miner') {
     $program="$bin/Orethium-$product.exe"
-    & $compiler /nologo /target:winexe /optimize+ /platform:x64 "/define:$($product.ToUpperInvariant())" "/win32icon:$folder/oth.ico" "/out:$program" "/reference:$bin/Microsoft.Web.WebView2.Core.dll" "/reference:$bin/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.dll /reference:System.Core.dll "$PSScriptRoot\Orethium.cs"
+    & $compiler /nologo /target:winexe /optimize+ /platform:x64 "/define:$($product.ToUpperInvariant())" "/win32icon:$folder/oth.ico" "/out:$program" "/reference:$bin/Microsoft.Web.WebView2.Core.dll" "/reference:$bin/Microsoft.Web.WebView2.WinForms.dll" /reference:System.Windows.Forms.dll /reference:System.Drawing.dll /reference:System.dll /reference:System.Core.dll "$PSScriptRoot\Orethium.cs" "$PSScriptRoot\TransferDialog.cs" "$source\rust\mobile\OthWallet.cs"
     if($LASTEXITCODE -ne 0){throw 'Desktop compile failed'}
     Write-Output "Built $program"
 }

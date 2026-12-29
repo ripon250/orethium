@@ -111,6 +111,8 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
     'Usage: node tools/preview.mjs [--pool]');
   const poolDir=process.env.OTH_POOL_DIR||(process.argv[2]==='--pool'
     ?resolve(process.env.OTH_DATA||localDir)+'-pool':undefined);
+  const {requireRustVotes}=await import('../network/runtime.mts');
+  requireRustVotes();
   const service=await startPreview({poolDir});
   const {reader,pool}=service.companions();
   console.log('Orethium local preview · test assets only');

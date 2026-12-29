@@ -28,8 +28,40 @@ public static class BindingCheck
         return text.Substring(start, text.IndexOf('"', start) - start);
     }
 
-    public static void Main()
+    private static void Handoff()
     {
+        using (var input = new System.IO.BinaryReader(Console.OpenStandardInput()))
+        {
+            byte[] pass = input.ReadBytes(32);
+            try
+            {
+                int count = (input.ReadByte() << 8) | input.ReadByte();
+                if (count > 4096) throw new InvalidOperationException("Oversized transfer");
+                byte[] data = input.ReadBytes(count);
+                byte[] review = OthWallet.Handoff(new byte[0], data);
+                if (!Encoding.UTF8.GetString(review, 64, review.Length-64).StartsWith("1.100001 OTH", StringComparison.Ordinal))
+                    throw new InvalidOperationException("Invalid review");
+                byte[] pay = new byte[64 + data.Length];
+                Buffer.BlockCopy(review, 0, pay, 0, 64);
+                Buffer.BlockCopy(data, 0, pay, 64, data.Length);
+                pay[0] ^= 1;
+                try
+                {
+                    OthWallet.Handoff((byte[])pass.Clone(), pay);
+                    throw new InvalidOperationException("Mismatched review allowed");
+                }
+                catch (ArgumentException) { pay[0] ^= 1; }
+                byte[] signed = OthWallet.Handoff(pass, pay);
+                if (Array.Exists(pass, b => b != 0)) throw new InvalidOperationException("Password retained");
+                Console.OpenStandardOutput().Write(signed, 0, signed.Length);
+            }
+            finally { Array.Clear(pass, 0, pass.Length); }
+        }
+    }
+
+    public static void Main(string[] args)
+    {
+        if (args.Length == 1 && args[0] == "--handoff") { Handoff(); return; }
         byte[] seed = new byte[104];
         byte[] other = new byte[104];
         try

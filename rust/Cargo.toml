@@ -26,10 +26,11 @@ serde_json = "1"
 sha2 = { version = "0.11", default-features = false }
 sha3 = "0.10"
 ureq = { version = "3", default-features = false }
+tungstenite = { version = "=0.30.0", default-features = false, features = ["handshake"], optional = true }
 
 [features]
 default = ["node"]
-node = ["dep:argon2", "dep:aes-gcm", "dep:rustls", "dep:rustls-pure", "dep:ed25519-dalek", "dep:httparse"]
+node = ["dep:argon2", "dep:aes-gcm", "dep:rustls", "dep:rustls-pure", "dep:ed25519-dalek", "dep:httparse", "dep:tungstenite"]
 
 [profile.release]
 strip = true

@@ -1,4 +1,4 @@
-//! Standalone, single-host validator. Every seat owns an encrypted identity,
+//! Standalone, privately enrolled validator. Every seat owns an encrypted identity,
 //! independent journal and verifier. Peer sockets and the JSON service are separate.
 use crate::{
     HybridSigningKey, Result, execution,
@@ -21,6 +21,8 @@ use std::{
     thread,
     time::{SystemTime, UNIX_EPOCH},
 };
+#[path = "checkpoint.rs"]
+mod checkpoint;
 #[path = "http.rs"]
 mod http;
 
@@ -57,6 +59,8 @@ enum Call {
     Vote { candidate: Value, eligible: Vec<u8> },
     Commit { block: Value },
     Forward { txs: Vec<Value> },
+    Recover,
+    Handoff { commitment: String },
 }
 
 struct Session {
@@ -112,7 +116,9 @@ impl Seat {
         Ok(usize::from(quorum_for(self.cfg.transport_keys.len())?))
     }
     fn probe(&self, id: u8) -> Result<Session> {
-        let mut channel = self.mesh.connect(self.cfg.peer(id), id)?;
+        let mut channel = self
+            .mesh
+            .connect_host(self.cfg.host(id), self.cfg.peer(id), id)?;
         let info = serde_json::from_value(ask(&mut channel, json!({"op":"head"}))?)?;
         Ok(Session { channel, info })
     }
@@ -195,7 +201,9 @@ impl Seat {
         Ok(held)
     }
     fn accept_vote(&self, proposer: u8, eligible: &[u8], candidate: &Value) -> Result<Value> {
-        if candidate["txs"].as_array().is_none_or(Vec::is_empty) {
+        if candidate.get("handoff").is_none()
+            && candidate["txs"].as_array().is_none_or(Vec::is_empty)
+        {
             return Err("Empty or invalid candidate".into());
         }
         let head = self.chain()?.progress()?;
@@ -219,10 +227,17 @@ impl Seat {
             } => self.accept_vote(peer, &eligible, &candidate),
             Call::Commit { block } => Ok(serde_json::to_value(self.chain()?.commit(block)?)?),
             Call::Forward { txs } => self.propose(txs, false),
+            Call::Recover => self.consensus(vec![], false, None),
+            Call::Handoff { commitment } => self.consensus(vec![], false, Some(commitment)),
         }
     }
     fn serve_peer(&self, socket: TcpStream) -> Result<()> {
+        let source = socket.peer_addr()?.ip();
         let mut link = self.mesh.accept(socket)?;
+        let pinned = self.cfg.host(link.peer());
+        if source != pinned && !(source.is_loopback() && pinned.is_loopback()) {
+            return Err("Unenrolled operator source IP".into());
+        }
         for _ in 0..136 {
             let request = link.receive()?;
             let reply = match self.dispatch(link.peer(), serde_json::from_value(request)?) {
@@ -233,7 +248,7 @@ impl Seat {
         }
         Ok(())
     }
-    fn candidate(&self, head: &Progress, txs: &[Value]) -> Result<Value> {
+    fn candidate(&self, head: &Progress, txs: &[Value], handoff: Option<&Value>) -> Result<Value> {
         let chain = self.chain()?;
         let state = chain.reader()?.state();
         let height = head.height.checked_add(1).ok_or("Height overflow")?;
@@ -243,8 +258,12 @@ impl Seat {
                 .ok_or("No block time")?
                 .saturating_add(1),
         );
-        let next = execution::apply_block(state, txs, height, timestamp)?;
+        let transition = handoff.cloned().map(serde_json::from_value).transpose()?;
+        let next = execution::apply_candidate(state, txs, height, timestamp, transition.as_ref())?;
         let mut body = json!({"height":height,"timestamp":timestamp,"prevHash":head.tip,"txs":txs,"stateRoot":execution::state_root(&next)?});
+        if let Some(change) = handoff {
+            body["handoff"] = change.clone();
+        }
         body["hash"] = json!(digest("BLOCK", &body)?);
         Ok(body)
     }
@@ -252,12 +271,19 @@ impl Seat {
         if txs.is_empty() || txs.len() > 4096 || serde_json::to_vec(&txs)?.len() > 3 * 1024 * 1024 {
             return Err("Invalid batch size".into());
         }
+        self.consensus(txs, forward, None)
+    }
+    fn consensus(&self, txs: Vec<Value>, forward: bool, target: Option<String>) -> Result<Value> {
+        let recovering = txs.is_empty() && target.is_none();
         let _round = self
             .round
             .try_lock()
             .map_err(|_| "Another local round is active")?;
         let mut peers = self.peers();
         let head = self.pull(&mut peers)?;
+        if !self.chain()?.active(&self.cfg)? {
+            return Err("This operator roster is inactive".into());
+        }
         peers.retain(|s| s.info.tip == head.tip && s.info.height == head.height);
         let mut eligible = vec![self.id];
         eligible.extend(peers.iter().map(|s| s.channel.peer()));
@@ -278,8 +304,19 @@ impl Seat {
                 .iter_mut()
                 .find(|s| s.channel.peer() == proposer)
                 .ok_or("Lead unavailable")?;
-            let certificate = ask(&mut lead.channel, json!({"op":"forward","txs":txs}))?;
-            if certificate["txs"] != json!(txs) {
+            let job = if let Some(pin) = &target {
+                json!({"op":"handoff","commitment":pin})
+            } else if recovering {
+                json!({"op":"recover"})
+            } else {
+                json!({"op":"forward","txs":txs})
+            };
+            let certificate = ask(&mut lead.channel, job)?;
+            if (!recovering && certificate["txs"] != json!(txs))
+                || target
+                    .as_ref()
+                    .is_some_and(|pin| certificate["handoff"]["commitment"] != *pin)
+            {
                 return Err("Unrelated receipt".into());
             }
             let mut chain = self.chain()?;
@@ -291,48 +328,115 @@ impl Seat {
             }
             // Report only the locally verified certificate from the journal.
             let archived = chain.block(head.height + 1)?;
-            if archived["hash"] != certificate["hash"] || archived["txs"] != certificate["txs"] {
+            if archived["hash"] != certificate["hash"]
+                || archived["txs"] != certificate["txs"]
+                || archived.get("handoff") != certificate.get("handoff")
+            {
                 return Err("Receipt is not on the local chain".into());
             }
             return Ok(archived);
         }
-        // Retry the exact authenticated prior candidate, including timestamp.
-        // Never sign a replacement if this seat already reserved another hash.
-        let mut candidate = self.chain()?.pending().cloned();
-        if candidate.is_none() {
-            let mut held = BTreeMap::new();
-            for s in &peers {
-                if let Some(h) = &s.info.held {
-                    *held.entry(h.clone()).or_insert(0usize) += 1
-                }
+
+        let permit = self.chain()?.permit().cloned();
+        let change = match target.as_ref() {
+            Some(pin) if permit.as_ref().is_some_and(|v| v["commitment"] == *pin) => {
+                permit.as_ref()
             }
-            if let Some((hash, _)) = held.into_iter().max_by_key(|(_, n)| *n) {
-                for s in peers
-                    .iter_mut()
-                    .filter(|s| s.info.held.as_ref() == Some(&hash))
-                {
-                    if let Ok(body) = ask(&mut s.channel, json!({"op":"reserved"}))
-                        && body["hash"] == hash
-                        && body["txs"] == json!(txs)
-                    {
-                        candidate = Some(body);
-                        break;
-                    }
-                }
+            Some(_) => return Err("Leader has no matching handoff permit".into()),
+            None => None,
+        };
+        // Group only authenticated reservations on this parent. A proposer
+        // may relay a competing certificate, but must never sign twice.
+        let pending = self.chain()?.pending().cloned();
+        let mut groups = BTreeMap::<String, usize>::new();
+        if let Some(body) = &pending {
+            groups.insert(body["hash"].as_str().ok_or("Missing local lock")?.into(), 1);
+        }
+        for session in &peers {
+            if let Some(hash) = &session.info.held {
+                *groups.entry(hash.clone()).or_default() += 1;
             }
         }
-        let mut body = match candidate {
-            Some(v) if v["txs"] == json!(txs) => v,
-            Some(_) => return Err("Retry the pending signed batch first".into()),
-            None => self.candidate(&head, &txs)?,
+        let unheld = eligible.len() - groups.values().sum::<usize>();
+        let mut groups = groups.into_iter().collect::<Vec<_>>();
+        groups.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+        let mut selected = None;
+        for (hash, votes) in groups {
+            if votes + unheld < threshold {
+                continue;
+            }
+            let mut body = pending.as_ref().filter(|p| p["hash"] == hash).cloned();
+            for owner in peers
+                .iter_mut()
+                .filter(|p| p.info.held.as_ref() == Some(&hash))
+            {
+                if body.is_some() {
+                    break;
+                }
+                if let Ok(p) = ask(&mut owner.channel, json!({"op":"reserved"}))
+                    && p["hash"] == hash
+                    && p["prevHash"] == head.tip
+                {
+                    body = Some(p)
+                }
+            }
+            let Some(body) = body else { continue };
+            if (!recovering && (body["txs"] != json!(txs) || body.get("handoff") != change))
+                || body.get("handoff") != permit.as_ref()
+            {
+                continue;
+            }
+            let time = body["timestamp"].as_u64().ok_or("Missing held timestamp")?;
+            if time.saturating_add(29_000) < now()?
+                && votes < threshold - self.cfg.transport_keys.len() / 3
+            {
+                // An isolated stale lock cannot authorize old timestamps.
+                // Only enough *unlocked* operators may vote for a fresh time.
+                if unheld < threshold {
+                    continue;
+                }
+                let batch = body["txs"]
+                    .as_array()
+                    .ok_or("Invalid pending transaction list")?;
+                selected = Some(self.candidate(&head, batch, body.get("handoff"))?);
+            } else {
+                selected = Some(body);
+            }
+            break;
+        }
+        let mut body = match selected {
+            Some(v) => v,
+            None if recovering => return Err("No independently recoverable proposal".into()),
+            None if unheld >= threshold && permit.as_ref() == change => {
+                self.candidate(&head, &txs, change)?
+            }
+            None => return Err("Resolve existing reservations before another batch".into()),
         };
+        if body.get("handoff").is_none() && body["txs"].as_array().is_none_or(Vec::is_empty) {
+            return Err("Cannot recover an empty proposal".into());
+        }
         let hash = body["hash"].as_str().ok_or("No commitment")?.to_owned();
-        let locks = self.locks(&body)?;
-        let mut votes =
-            vec![
-                self.chain()?
-                    .vote(&self.signer, self.id, &eligible, &locks, &body, now()?)?,
-            ];
+        let mut votes = Vec::new();
+        if pending.as_ref().is_none_or(|p| p == &body) {
+            let locks = self.locks(&body)?;
+            votes.push(self.chain()?.vote(
+                &self.signer,
+                self.id,
+                &eligible,
+                &locks,
+                &body,
+                now()?,
+            )?);
+        } else {
+            let locks = self.locks(&body)?;
+            self.chain()?.reader()?.check_proposal(
+                self.id,
+                &eligible,
+                &locks,
+                body.clone(),
+                now()?,
+            )?;
+        }
         let keys = self.cfg.keys()?;
         let proposal = json!({"op":"vote","candidate":body,"eligible":eligible});
         for (id, vote) in exchange(&mut peers, &proposal) {
@@ -378,7 +482,10 @@ fn serve(path: &Path, cfg: Enrollment, identity: vault::Identity) -> Result<()> 
         &cfg.transport_keys,
     )?;
     let chain = Journal::open(path, id, &cfg)?;
-    let peer = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, cfg.peer(id)))?;
+    if !chain.active(&cfg)? {
+        return Err("Operator roster is inactive, bootstrap the authorized checkpoint".into());
+    }
+    let peer = TcpListener::bind((cfg.host(id), cfg.peer(id)))?;
     let api = TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, cfg.api(id)))?;
     let service = Arc::new(Seat {
         cfg,
@@ -397,6 +504,9 @@ fn serve(path: &Path, cfg: Enrollment, identity: vault::Identity) -> Result<()> 
             }
         })?;
     let head = service.sync()?;
+    if !service.chain()?.active(&service.cfg)? {
+        return Err("This operator retired during catch-up".into());
+    }
     println!(
         "{}",
         json!({"ready":true,"seat":id,"genesis":head.genesis,"height":head.height,"port":service.cfg.api(id),"peerPort":service.cfg.peer(id)})
@@ -448,6 +558,52 @@ pub fn submit(port: u16, genesis: &str, txs: Vec<Value>) -> Result<Progress> {
 
 pub fn command(args: &[String]) -> Result<()> {
     let result = match args {
+        [op, path, id, ip] if op == "register" => vault::register(
+            Path::new(path),
+            id.parse()?,
+            ip.parse()?,
+            &vault::read_password()?,
+        )?,
+        [op, path, base, treasury, manifest] if op == "assemble" => vault::assemble(
+            Path::new(path),
+            base.parse()?,
+            treasury,
+            Path::new(manifest),
+            None,
+        )?,
+        [op, path, base, old, pin, manifest] if op == "successor" => {
+            let cfg = Enrollment::load(Path::new(old), pin)?;
+            vault::assemble(
+                Path::new(path),
+                base.parse()?,
+                "",
+                Path::new(manifest),
+                Some(&cfg),
+            )?
+        }
+        [op, path, roster, pin] if op == "enroll" => {
+            let cfg = Enrollment::load(Path::new(roster), pin)?;
+            vault::enroll(Path::new(path), &cfg, &vault::read_password()?)?
+        }
+        [op, path, pin, output] if op == "snapshot" => {
+            let dir = Path::new(path);
+            let cfg = Enrollment::load(dir, pin)?;
+            let key = vault::open(dir, &cfg, &vault::read_password()?)?;
+            let mut log = Journal::open(dir, key.id, &cfg)?;
+            checkpoint::export(&mut log, Path::new(output))?
+        }
+        [op, path, pin, file, digest] if op == "bootstrap" || op == "authorize" => {
+            let dir = Path::new(path);
+            let cfg = Enrollment::load(dir, pin)?;
+            let key = vault::open(dir, &cfg, &vault::read_password()?)?;
+            let mut log = Journal::open(dir, key.id, &cfg)?;
+            if op == "bootstrap" {
+                serde_json::to_value(checkpoint::import(&mut log, &cfg, Path::new(file), digest)?)?
+            } else {
+                let target = Enrollment::load(Path::new(file), digest)?;
+                log.authorize(&cfg, &key.signer, &target)?
+            }
+        }
         [op, port, pin] if op == "submit" => {
             use std::io::Read;
             let mut bytes = Vec::new();
@@ -483,7 +639,7 @@ pub fn command(args: &[String]) -> Result<()> {
                 return serve(dir, cfg, identity);
             }
             let journal = Journal::open(dir, identity.id, &cfg)?;
-            json!({"head":journal.progress()?,"reserved":journal.pending().is_some()})
+            json!({"head":journal.progress()?,"reserved":journal.pending().is_some(),"active":journal.active(&cfg)?,"handoff":journal.permit().map(|p|&p["commitment"])})
         }
         [op, path, pin, sequence, to, amount] if op == "sign" => {
             let dir = Path::new(path);
@@ -505,3 +661,7 @@ pub fn command(args: &[String]) -> Result<()> {
     println!("{result}");
     Ok(())
 }
+
+#[cfg(test)]
+#[path = "recovery.rs"]
+mod recovery;

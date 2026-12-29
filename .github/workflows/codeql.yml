@@ -1,0 +1,73 @@
+name: CodeQL
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '23 3 * * 3'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  analyze:
+    name: Analyze (${{ matrix.language }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      actions: read
+      security-events: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {language: actions, runner: ubuntu-latest, mode: none}
+          - {language: csharp, runner: windows-2025, mode: manual}
+          - {language: java-kotlin, runner: ubuntu-latest, mode: none}
+          - {language: javascript-typescript, runner: ubuntu-latest, mode: none}
+          - {language: python, runner: ubuntu-latest, mode: none}
+          - {language: rust, runner: ubuntu-latest, mode: none}
+          - {language: swift, runner: macos-15-intel, mode: manual}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Initialize CodeQL
+        uses: github/codeql-action/init@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          languages: ${{ matrix.language }}
+          build-mode: ${{ matrix.mode }}
+
+      - name: Compile the Windows wallet and miner
+        if: matrix.language == 'csharp'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pkg = Join-Path $env:RUNNER_TEMP 'webview.nupkg'
+          $build = Join-Path $env:RUNNER_TEMP 'desktop-build'
+          $uri = 'https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4443.33/microsoft.web.webview2.1.0.4443.33.nupkg'
+          Invoke-WebRequest -Uri $uri -OutFile $pkg -MaximumRetryCount 3 -RetryIntervalSec 3
+          # build.ps1 verifies the archive digest and Microsoft signatures before compilation.
+          ./desktop/build.ps1 -NugetZip $pkg -Destination $build
+
+      - name: Compile the iOS wallet and miner for the simulator
+        if: matrix.language == 'swift'
+        shell: bash
+        run: |
+          set -euo pipefail
+          xcodebuild -project wallets/ios/Orethium.xcodeproj -target Orethium -sdk iphonesimulator -configuration Debug ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
+          xcodebuild -project miners/ios/OrethiumMiner.xcodeproj -target OrethiumMiner -sdk iphonesimulator -configuration Debug ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
+
+      - name: Analyze and publish findings
+        uses: github/codeql-action/analyze@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+        with:
+          category: /language:${{ matrix.language }}
+          upload: always
+          wait-for-processing: true
+          # The optional JavaScript database archive can stall after result processing.
+          upload-database: ${{ matrix.language != 'javascript-typescript' }}

@@ -15,7 +15,15 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 23 · Test assets only**
+**Experimental Devnet · 0.11.0, Build 24 candidate · Test assets only**
+
+[Build 24 native instructions](docs/BUILD-24.md) · [Signed API guide](API.md)
+
+The new Rust site connects nine pages to one replayed committee history. The browser supports local approvals for payments, mining, staking, token and NFT actions. The verified gateway accepts a larger set of signed actions and can simulate a batch without committing it. Run the native Windows package with PowerShell 7.4 or build the locked Rust source. Keep the enrollment pin separate. Node.js remains necessary for the broader compatibility website and development tools.
+
+Build 24 adds compact finalization records, authenticated peer connection reuse, bounded verification workers, resumable private pool accounting and segmented public archives. Both signature components remain mandatory for payments and votes. Do not open a new journal with an older executable. The storage tools manage development files only. See the guide for limits and test commands.
+
+## Previous release and compatibility network
 
 [Rust validator, RPC and mining guide](docs/BUILD-23.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.23)
 

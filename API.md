@@ -1,5 +1,10 @@
 # Orethium local API changes in 0.11
 
+## Build 24 native application
+Use [the native guide](docs/BUILD-24.md) and the exact enrollment genesis. The site exposes GET /api/overview and /api/capabilities. The latter lists actions accepted by the signed relay. The legacy application endpoints below are on a different ledger. Never switch between origins or pins on submission failure.
+
+The verified gateway checks the current tip, network, ordered batch, action allowlist and both Suite 04 signatures. A simulation executes locally without a vote or commit. Recheck the tip before submission and reconcile every transaction ID after an uncertain outcome. See [the integration test](tools/site-check.mts) and [TypeScript SDK](sdk/native.ts) for request shapes and status checks. No private keys are sent to validators.
+
 ## Build 23 native application services
 
 Use [the native portal](docs/PORTAL-23.md) for browser wallet and mining sessions and [the pool protocol](docs/POOL-23.md) for reviewed mining distributions. The native gateway JSON-RPC method `oth_submitActions` accepts two parameters, a verified head hash and 1 to 48 signed transactions. The action allowlist covers transfer, multiTransfer, stake, unstake, claimRewards, sendToken and mine. The aggregate JSON must fit the three MiB gateway bound. The reply returns the certified head, previous tip and transaction IDs in submission order. Reconcile the IDs on an uncertain result. Never send a seed or password to RPC.

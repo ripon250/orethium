@@ -1,0 +1,84 @@
+#requires -Version 7.4
+# Windows test network only. The launcher never accepts a command-line secret.
+[CmdletBinding()]
+param(
+    [ValidateRange(1024,65519)][int]$BasePort=23800,
+    [ValidateRange(1024,65535)][int]$SitePort=19998,
+    [ValidateSet(4,7)][int]$Seats=4,
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-24'),
+    [string]$Fund,
+    [ValidateRange(1,9007199254740991)][long]$Sequence=1,
+    [switch]$Initialize
+)
+$ErrorActionPreference='Stop'
+if (-not $IsWindows) { throw 'Use the native CLI and your own secret manager outside Windows.' }
+if ($SitePort -ge $BasePort -and $SitePort -lt $BasePort+17) {throw 'Choose a separate site port.'}
+$exe=Join-Path $PSScriptRoot 'rust/target/release/oth.exe'
+$pin=Get-Content -LiteralPath (Join-Path $PSScriptRoot 'network/release-pin.mjs') -Raw
+if ($pin -cnotmatch "^\s*export const windowsPin = '([a-f0-9]{64})'\s*;\s*$" -or (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash -ne $Matches[1]) { throw 'Use the authenticated Windows x64 executable supplied with this checkout.' }
+$dir=[IO.Path]::GetFullPath($DataDirectory)
+$path=Join-Path $dir 'devnet.dpapi'
+$homeDir=Join-Path $dir 'validators'
+$meta=Join-Path $dir 'public.json'
+function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
+    $info=[Diagnostics.ProcessStartInfo]::new($exe)
+    $info.UseShellExecute=$false
+    $info.CreateNoWindow=$true
+    $info.RedirectStandardInput=$true
+    $info.RedirectStandardOutput=$true
+    $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
+    foreach ($item in $Arguments) { $info.ArgumentList.Add($item) }
+    foreach ($name in @('OTH_KEY_PASSWORD','OTH_POOL_PASSWORD')) { [void]$info.Environment.Remove($name) }
+    $process=[Diagnostics.Process]::Start($info)
+    try {
+        if ($WithSecret) {
+            $protected=Get-Content -LiteralPath $path -Raw | ConvertTo-SecureString
+            $secret=[Net.NetworkCredential]::new('', $protected).Password
+            try { $process.StandardInput.WriteLine($secret);$process.StandardInput.Flush() }
+            finally { $secret=$null; $protected.Dispose() }
+        }
+        if ('--supervised' -notin $Arguments) { $process.StandardInput.Close() }
+        $first=$process.StandardOutput.ReadLineAsync()
+        if (-not $first.Wait(120000) -or -not $first.Result) { throw 'Startup failed. Check ports, storage and enrollment.' }
+        $message=$first.Result|ConvertFrom-Json
+        if ('--supervised' -notin $Arguments) {
+            if (-not $process.WaitForExit(60000) -or $process.ExitCode -ne 0) { throw 'Command incomplete. Reconcile before retrying.' }
+        }
+        return @{Process=$process;Message=$message}
+    } catch {
+        $process.StandardInput.Close()
+        throw
+    }
+}
+if ($Initialize) {
+    if ($Fund -or (Test-Path -LiteralPath $dir)) {throw 'Initialization needs an absent dedicated directory. Never replace an existing enrollment.'}
+    [void][IO.Directory]::CreateDirectory($dir)
+    $secure=ConvertTo-SecureString ([Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(48))) -AsPlainText -Force
+    try { $sealed=ConvertFrom-SecureString $secure; [IO.File]::WriteAllText($path,$sealed) } finally { $secure.Dispose() }
+    $enrollment=(Start-OrethiumNativeProcess @('node','init',$homeDir,"$Seats","$BasePort") $true).Message
+    if ($enrollment.genesis -cnotmatch '^[0-9a-f]{64}$' -or $enrollment.commitment -cnotmatch '^[0-9a-f]{64}$') {throw 'Invalid enrollment.'}
+    [IO.File]::WriteAllText($meta,(@{genesis=$enrollment.genesis;commitment=$enrollment.commitment;seats=$Seats;basePort=$BasePort}|ConvertTo-Json))
+}
+$roster=Get-Content -LiteralPath $meta -Raw | ConvertFrom-Json
+if ($roster.basePort -ne $BasePort -or $roster.seats -ne $Seats -or $roster.commitment -cnotmatch '^[a-f0-9]{64}$' -or $roster.genesis -cnotmatch '^[a-f0-9]{64}$') {throw 'Configuration mismatch. Check the original enrollment.'}
+if ($Fund) {
+    (Start-OrethiumNativeProcess @('cluster','fund',$homeDir,$roster.commitment,$Fund,"$Sequence") $true).Message | ConvertTo-Json -Depth 6
+    return
+}
+$group=$null
+$site=$null
+try {
+    $group=Start-OrethiumNativeProcess @('cluster','serve',$homeDir,$roster.commitment,'--supervised') $true
+    if ($group.Message.genesis -cne $roster.genesis -or -not $group.Message.ready -or $group.Message.seats -ne $Seats -or $group.Message.rpcPort -ne ($BasePort+10)) {throw 'Enrollment mismatch.'}
+    $ports=(0..($Seats-1) | ForEach-Object { $BasePort+10+$_ }) -join ','
+    $site=Start-OrethiumNativeProcess @('site',$roster.genesis,$ports,"$SitePort",'--supervised') $false
+    if ($site.Message.genesis -cne $roster.genesis -or $site.Message.suite -ne 4 -or $site.Message.publicLaunch -ne $false) {throw 'Unexpected site policy.'}
+    Write-Output "Orethium local Devnet http://127.0.0.1:$SitePort/"
+    Write-Output "Genesis $($roster.genesis)"
+    while (-not $group.Process.HasExited -and -not $site.Process.HasExited) { Start-Sleep -Milliseconds 500 }
+    throw 'A supervised service exited. Check the logs before restarting.'
+} finally {
+    foreach ($service in @($site,$group)) {
+        if ($service) { $service.Process.StandardInput.Close(); [void]$service.Process.WaitForExit(5000); $service.Process.Dispose() }
+    }
+}

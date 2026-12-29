@@ -1,3 +1,18 @@
+# Build 24 local candidate
+
+The [Build 24 guide](docs/BUILD-24.md) documents a native benchmark including leader discovery, signing, transfer submission and confirmation checks on each local seat. Compare stats.wallTps for the same block size, seats and signer setup. Independent replay is required after timing. The measurements below refer to earlier application releases and use different timing boundaries.
+
+### Local Build 24 pipeline run
+
+One Windows host, one payer and recipient, 32 individually signed transfers per block. One warmup, then 256 measured blocks per committee. Each transaction and vote required both Suite 04 signatures. Wall time includes getting the next leader, preparing every payment, submission and cross-checking all recipient balances and heads. The final independent replay occurs outside the timer. The Rust executable was built before the final browser-only navigation typing correction. These runs use the synthetic benchmark signer and do not measure an end-user mobile wallet or a wide-area network.
+
+| Validators | Payments | Elapsed | Wall TPS | P95 submit to receipt | Journal per seat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 8,192 | 72.793 s | 112.54 | 389.08 ms | 346.44 MiB |
+| 7 | 8,192 | 93.020 s | 88.07 | 502.00 ms | 375.01 MiB |
+
+The shipped Build 23 ZIP used 654.65 and 683.22 MiB per seat for the same number of 32-transfer blocks. Its earlier timer excluded leader discovery and account reconciliation. Use a fresh identical control before attributing a speedup. A short 24-block control without pipelining returned 85.21 and 63.94 wall TPS on Build 23 and 75.86 and 78.31 on the Build 24 candidate. The four-seat non-pipelined result fell in that short trial. All measurements are workload dependent. Neither grouped credits nor votes count as transfers.
+
 # Orethium 0.11.0 performance report
 
 ## Current local measurements

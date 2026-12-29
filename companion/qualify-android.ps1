@@ -27,7 +27,7 @@ if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK digest
 if($LASTEXITCODE -ne 0){throw 'Invalid APK alignment'}
 $metadata=& "$BuildTools/aapt.exe" dump badging $apkPath
 if($LASTEXITCODE -ne 0 -or
-   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='23' versionName='0\.11\.0' ")) -or
+   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='25' versionName='0\.11\.0' ")) -or
    !($metadata -ceq "sdkVersion:'28'") -or !($metadata -ceq "targetSdkVersion:'36'") -or
    ($metadata -match '^application-(debuggable|testOnly)')){throw 'Unexpected APK identity, SDK or flags'}
 $permission=if($Name -eq 'localwallet'){'USE_BIOMETRIC'}else{'INTERNET'}
@@ -101,7 +101,7 @@ if($Mode -eq 'Physical' -and $Name -eq 'localwallet'){
     $hardware='operator-confirmed-round-trip'
 }
 [pscustomobject]@{
-    Build=23; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
+    Build=25; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
     InstalledApkSha256=$InputSha256; CertificateSha256=$CertificateSha256
     DevelopmentCertificate=$development; HardwareCheck=$hardware
     SecurityPatch=$patchDate; RemoteAttestation=$false; CheckedUtc=[datetime]::UtcNow.ToString('o')

@@ -93,7 +93,7 @@ function Confirm-Apk([string]$Path){
     if($LASTEXITCODE -ne 0){throw 'Require a 16 KB aligned APK'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev.orethium\.$Name' versionCode='23' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev.orethium\.$Name' versionCode='25' versionName='0\.11\.0' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
         throw 'Unexpected package, version, SDK or debug settings'
@@ -125,7 +125,7 @@ try {
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        [pscustomobject]@{Package="dev.orethium.$Name";Build=23;InputSha256=$InputSha256;Signed=$false}
+        [pscustomobject]@{Package="dev.orethium.$Name";Build=25;InputSha256=$InputSha256;Signed=$false}
         return
     }
     & $keytool -exportcert -alias $Alias -keystore $store -storepass:env OTH_PUBLISH_STORE_PASS -file $certificate
@@ -151,7 +151,7 @@ try {
     }
     $hash=(Get-FileHash -LiteralPath $signed).Hash
     [IO.File]::Move($signed,$dest)
-    [pscustomobject]@{Package="dev.orethium.$Name";Build=23;Sha256=$hash;CertificateSha256=$PublisherSha256}
+    [pscustomobject]@{Package="dev.orethium.$Name";Build=25;Sha256=$hash;CertificateSha256=$PublisherSha256}
 } finally {
     foreach($path in $copy,$certificate,$signed){
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}

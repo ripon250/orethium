@@ -1,9 +1,10 @@
+import type * as Records from '../records.mjs';
 import {createHash} from 'node:crypto';
 import {validAddress} from './signatures.mjs';
 import {SUPPLY} from './emission.mjs';
 
-export const isAtomic = type => type==='atomicTransfer'||type==='atomicPayout';
-const check=(ok,message)=>{if(!ok)throw Error(message)};
+export const isAtomic = (type:unknown): type is 'atomicTransfer'|'atomicPayout' => type==='atomicTransfer'||type==='atomicPayout';
+const check: Records.Assert =(ok,message)=>{if(!ok)throw Error(message)};
 const hour=3_600_000;
 
 // Commit to the exact ordered instructions, including the distinction between
@@ -38,7 +39,7 @@ export function validatePayout(from:string,payments:{to:string,amount:number}[])
 // Called only after BOTH signatures, chain binding, controller and nonce have
 // been verified. A prefix consumes nonces but never moves or reserves money.
 // The last part causes one debit and all credits within the same block clone.
-export function stagePayment(state,from,signer,version,id,a,{fields,text,guard,settle}){
+export function stagePayment(state:Records.LedgerState,from:string,signer:string,version:number,id:string,a:Records.Instruction<'atomicTransfer'|'atomicPayout'>,{fields,text,guard,settle}:Records.AtomicOps){
   const sender=state.accounts[from],payout=a.type==='atomicPayout';
   const {plan,part,parts,until,prevHeight,type,...body}=a;
   fields(a,['plan','part','parts','until','prevHeight',...(payout?['payments']:['to','amount'])],['memo']);
@@ -50,8 +51,8 @@ export function stagePayment(state,from,signer,version,id,a,{fields,text,guard,s
   check(Number.isSafeInteger(until)&&state.timestamp<until&&until<=state.timestamp+hour,
     'Invalid or expired atomic payment deadline');
   if(body.memo!==undefined&&body.memo!=='')text(body.memo,120,'memo');
-  const action={type:payout?'multiTransfer':'transfer',...body};
-  const units=validatePayout(from,payout?action.payments:[{to:body.to,amount:body.amount}]);
+  const action={type:payout?'multiTransfer':'transfer',...body} as Records.PaymentAction;
+  const units=validatePayout(from,payout?action.payments!:[{to:body.to!,amount:body.amount!}]);
   guard(action);
   if(part===0){
     check(prevHeight===0,'First part cannot reference another block');
@@ -67,13 +68,13 @@ export function stagePayment(state,from,signer,version,id,a,{fields,text,guard,s
   batch.items.push({id,action:structuredClone(action)});
   if(part+1!==parts)return;
   check(planDigest(batch.items.map(item=>item.action))===plan,'Atomic payment commitment mismatch');
-  const seen=payout?new Set():null;
+  const seen=payout?new Set<string>():null;
   for(const item of batch.items){
     // Re-evaluate the entire plan under the policy at the settlement block.
     guard(item.action);
-    if(payout)for(const row of item.action.payments){
-      check(!seen.has(row.to),'Duplicate recipient across payout groups');
-      seen.add(row.to);
+    if(payout)for(const row of item.action.payments!){
+      check(!seen!.has(row.to),'Duplicate recipient across payout groups');
+      seen!.add(row.to);
     }
   }
   delete sender.pendingBatch;

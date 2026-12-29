@@ -1,3 +1,4 @@
+
 import {fork} from 'node:child_process';
 import {mkdirSync} from 'node:fs';
 import {resolve,join} from 'node:path';
@@ -22,7 +23,7 @@ class Peer {
     const pending = new Map();
     let seq = 0;
     this.ended = new Promise(done => {
-      const failed = err => {
+      const failed = (err) => {
         if (this.child === child) this.online = false;
         for (const job of pending.values()) job.reject(err);
         pending.clear();
@@ -90,7 +91,7 @@ export async function openNetwork({dir,genesis,ledgerModule=defaultLedger}) {
   const initial = structuredClone(genesis);
   canonical(initial);
   const peers = ids.map(id => new Peer(id));
-  const getPeer = id => {
+  const getPeer = (id) => {
     check(ids.includes(id),'Unknown validator');
     return peers[id-1];
   };
@@ -133,12 +134,13 @@ export async function openNetwork({dir,genesis,ledgerModule=defaultLedger}) {
       return result;
     }
     catch(e) {
-      p.error = e.message;
+      const failure = e instanceof Error ? e : Error('Validator operation failed');
+      p.error = failure.message;
       // A negative validation result is not a dropped connection. Keep the
       // dissenting peer in the set and refuse this proposal until resolved.
-      if (op === 'vote' && e.code === 'VALIDATOR_REJECTED') {
+      if (op === 'vote' && 'code' in failure && failure.code === 'VALIDATOR_REJECTED') {
         p.disagreed = true;
-        return {rejected:e};
+        return {rejected:failure};
       }
       await p.stop();
       return null;
@@ -148,12 +150,12 @@ export async function openNetwork({dir,genesis,ledgerModule=defaultLedger}) {
     const voters = readyPeers();
     check(voters.length >= threshold,'No quorum. At least three validators must be online.');
     journal.reserve(block);
-    const votes = (await Promise.all(voters.map(p => tryPeer(p,'vote',block)))).filter(Boolean);
-    const disagreement = votes.find(v => v.rejected);
+    const votes = (await Promise.all(voters.map(p => tryPeer(p,'vote',block)))).filter(v=>v!==null);
+    const disagreement = votes.find(v => "rejected" in v);
     if (disagreement) throw new Error('Validator rejected proposal. ' + disagreement.rejected.message);
     check(!peers.some(p=>p.disagreed), 'A dissenting validator must recover before finalization.');
     check(votes.length >= threshold,'Quorum lost. Proposal remains locked until validators recover.');
-    const certified = {...block,votes};
+    const certified = {...block,votes:votes};
     verifyCertificate(keys, certified);
     // Coordinator durable first. A crash before dissemination is repaired by
     // synchronize(), which independently checks every missed certificate.
@@ -162,7 +164,7 @@ export async function openNetwork({dir,genesis,ledgerModule=defaultLedger}) {
     state = after;
     await Promise.all(voters.filter(p=>p.online).map(async p => {
       const entry = await tryPeer(p,'commit',[certified]);
-      if (entry) recordCheckpoint(p,entry);
+      if (entry && !("rejected" in entry)) recordCheckpoint(p,entry);
     }));
     return structuredClone(certified);
   }
@@ -209,15 +211,15 @@ export async function openNetwork({dir,genesis,ledgerModule=defaultLedger}) {
         return certify(block,after);
       });
     },
-    stop:id=>serialize(()=>getPeer(id).stop()),
-    start:id=>serialize(async () => {
+    stop:(id)=>serialize(()=>getPeer(id).stop()),
+    start:(id)=>serialize(async () => {
       const p = getPeer(id);
       if (p.online) return;
       await p.stop();
       try {
         check(await identify(p,false) === publicKeys[p.id-1],'Validator key mismatch');
         await synchronize(p);
-      } catch(e) {p.error=e.message;await p.stop();throw e;}
+      } catch(e) {p.error=e instanceof Error ? e.message : 'Validator restart failed';await p.stop();throw e;}
       if (readyPeers().length >= threshold) await recoverPending();
     }),
     // A concurrent restart must wait for every worker and the exclusive

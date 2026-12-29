@@ -1,3 +1,11 @@
+import type {Block} from './protocol.mjs';
+type Snapshot = Pick<Block,'height'|'hash'>;
+type Connection = Snapshot & {links:number[],port:number};
+interface OperatorResponses {
+  identify:string; init:Connection; status:Connection; sync:Connection;
+  allow:Connection; dial:Connection; block:Block; resume:Snapshot; submit:Snapshot;
+}
+
 // Optional single-host mode. One command process controls exactly one voter.
 // Runtime discovery files contain public endpoint data only.
 import {fork} from 'node:child_process';
@@ -11,20 +19,20 @@ import {applyBlock, createDevGenesis, generateWallet} from '../ledger/index.mjs'
 import {check, committee, genesisBlock, ids, identity} from './protocol.mjs';
 import {Journal} from './journal.mjs';
 
-const read = file => JSON.parse(readFileSync(file, 'utf8'));
-const save = (file, data) => writeFileSync(file, JSON.stringify(data), {mode:0o600, flag:'wx'});
-const privateDir = (root, id) => join(root, 'operator-' + id);
-const endpoint = (root, id) => join(root, 'ports', id + '.json');
-const print = data => console.log(JSON.stringify(data));
+const read = (file:string) => JSON.parse(readFileSync(file, 'utf8'));
+const save = (file:string, data:unknown) => writeFileSync(file, JSON.stringify(data), {mode:0o600, flag:'wx'});
+const privateDir = (root:string, id:number) => join(root, 'operator-' + id);
+const endpoint = (root:string, id:number) => join(root, 'ports', id + '.json');
+const print = (data:unknown) => console.log(JSON.stringify(data));
 
 // This command exits before the four operators are started. Initialization
 // refuses existing paths and cannot overwrite an enrolled installation.
-export function provision(root) {
+export function provision(root:string) {
   mkdirSync(root, {mode:0o700});
   mkdirSync(join(root, 'ports'), {mode:0o700});
   const treasury = generateWallet();
   save(join(root, 'treasury.json'), treasury);
-  const secrets = ids.map(() => ({}));
+  const secrets:Record<number,string>[] = ids.map(() => ({}));
   for (const i of ids) for (const j of ids) {
     if (i < j) secrets[i-1][j] = secrets[j-1][i] = randomBytes(32).toString('base64');
   }
@@ -53,7 +61,7 @@ function validator() {
   const worker = fork(new URL('./mesh-validator.mjs', import.meta.url), [], {
     windowsHide:true, execArgv:['--no-warnings'], stdio:['ignore','ignore','inherit','ipc']
   });
-  let seq = 0, pending;
+  let seq = 0, pending:{seq:number;resolve(value:unknown):void;reject(error:Error):void}|undefined;
   const exited = new Promise<void>(done => {
     worker.once('exit', () => { pending?.reject(Error('Validator disconnected')); done(); });
     worker.once('error', error => { pending?.reject(error); if (!worker.pid) done(); });
@@ -66,11 +74,11 @@ function validator() {
       pending.reject(Error(reason));
     } else pending.resolve(msg.result);
   });
-  async function call(op, data?) {
+  async function call<K extends keyof OperatorResponses>(op:K, data?:unknown):Promise<OperatorResponses[K]> {
     check(!pending && worker.connected, 'Validator unavailable');
-    let timer;
+    let timer:NodeJS.Timeout|undefined;
     try {
-      return await new Promise<{links:number[],height:number,hash:string,port:number}>((resolve, reject) => {
+      return await new Promise<OperatorResponses[K]>((resolve, reject) => {
         pending = {seq:++seq, resolve, reject};
         timer = setTimeout(() => {
           reject(Error('Validator timed out on ' + op));
@@ -89,7 +97,7 @@ function validator() {
   return {call, stop, exited, pid:worker.pid};
 }
 
-async function run(root, id) {
+async function run(root:string, id:number) {
   check(ids.includes(id), 'Choose operator 1, 2, 3 or 4');
   const dir = privateDir(root, id);
   const {treasury, publicKeys, hash, network} = read(join(root, 'manifest.json'));
@@ -104,8 +112,8 @@ async function run(root, id) {
   catch { lock.close(); throw Error('An operator already owns this directory'); }
   const {call, stop, exited, pid} = validator();
   const file = endpoint(root,id);
-  let published = false, timer, queue = Promise.resolve(), finishing = false, issue;
-  const serial = fn => {
+  let published = false, timer:NodeJS.Timeout|undefined, queue:Promise<unknown> = Promise.resolve(), finishing = false, issue:string|undefined;
+  const serial = <T,>(fn:()=>Promise<T>) => {
     const next = queue.then(fn);
     queue = next.catch(() => {});
     return next;
@@ -116,13 +124,13 @@ async function run(root, id) {
       if (peer < id || view.links.includes(peer)) continue;
       let data;
       try { data = read(endpoint(root,peer)); }
-      catch (e) { if (e.code === 'ENOENT') continue; throw e; }
+      catch (e) { if (e instanceof Error && 'code' in e && e.code === 'ENOENT') continue; throw e; }
       check(data.id === peer && data.network === network && Number.isInteger(data.port) &&
         data.port > 0 && data.port <= 65535, 'Invalid endpoint advertisement');
       try { await call('dial', [{peer,port:data.port}]); }
       catch (e) {
         // An interrupted process can leave a stale advertisement.
-        if (!/ECONNREFUSED|ECONNRESET|closed|timed out/i.test(e.message)) throw e;
+        if (!(e instanceof Error) || !/ECONNREFUSED|ECONNRESET|closed|timed out/i.test(e.message)) throw e;
       }
     }
     return call('sync');
@@ -131,11 +139,11 @@ async function run(root, id) {
     if (finishing) return;
     timer = setTimeout(async () => {
       try { await serial(connect); issue = undefined; }
-      catch (e) { issue = e.message; }
+      catch (e) { issue = e instanceof Error ? e.message : 'Sync incomplete'; }
       schedule();
     }, 650);
   }
-  async function command(line) {
+  async function command(line:string) {
     const [op, ...rest] = line.split(/\s+/u);
     if (op === 'status' || op === 'sync') {
       const state = await (op === 'sync' ? connect() : call('status'));
@@ -182,7 +190,7 @@ async function run(root, id) {
       if (line === 'quit') break;
       if (!line) continue;
       try { print({ok:true,result:await serial(() => command(line))}); }
-      catch (error) { print({ok:false,error:error.message}); }
+      catch (error) { print({ok:false,error:error instanceof Error ? error.message : "Operator command failed"}); }
     }
     finish();
   } finally {

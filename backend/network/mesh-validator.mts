@@ -1,3 +1,5 @@
+import type { DevState, Transaction } from '../records.mjs';
+import type { Block, Candidate, Committee, EnvelopeKey, Parent, Proposal, SigningKey, Transition, Vote } from './protocol.mjs';
 // Each process owns a ledger and signing key. Proposal bodies, votes and
 // catch-up records travel directly between these processes over authenticated
 // TLS. The supervisor exposes no vote, lock, import or commit IPC operation.
@@ -27,13 +29,42 @@ import { listenMesh } from '../transport/mesh.mjs';
 import { applyBlock, applyBlockAsync } from '../ledger/index.mjs';
 import { leaderOrder, participationAction, EPOCH_LENGTH } from '../ledger/economy.mjs';
 
-let id, privateKey, publicKey, db, blocks, state, keys, transport, executor, staged;
-let threshold, checkpointHeight=0, replayedBlocks=0, settings=historyOptions(), allowCheckpoint=false;
+type MeshOptions = Parameters<typeof listenMesh>[0];
+type Mesh = Awaited<ReturnType<typeof listenMesh>>;
+type Status = ReturnType<typeof status>;
+type Head = ReturnType<typeof head>;
+type Certificate = Pick<Block,'votes'|'hash'|'height'>;
+type Stage = {next:DevState;body:Proposal;parent:string};
+type Prepared = {state:DevState;block:Proposal};
+type Initialize = Pick<MeshOptions,'secrets'|'port'|'qkd'> & {
+  genesis:DevState;publicKeys:string[];history?:Parameters<typeof historyOptions>[0];prunable?:boolean
+};
+interface Enrollment {
+  dir:string;index:number;enroll:boolean;box?:string;hybridValidators?:number|boolean;
+  validatorCount?:number;prunable?:boolean;
+}
+interface PeerReplies {
+  head:Head;read:Block;locked:Proposal|null;submit:Head;prepare:string;
+  seal:Vote;vote:Vote;certificate:Head;commit:Head;
+}
+export interface SupervisorReplies {
+  identify:string;init:Status;allow:Status;dial:Status;status:Status;sync:Status;
+  checkpoint:Status;block:Block;proof:Pick<Certificate,'hash'|'votes'>;submit:Head;resume:Head;
+}
+type StandaloneConfig = Initialize & Pick<MeshOptions,'privatePlan'|'id'> & {
+  journal?:Journal;dir:string;publicKey:string;privateKey:EnvelopeKey;validatorSuite:number
+};
+type PeerChannel = Omit<Mesh,'request'> & {
+  request<K extends keyof PeerReplies>(peer:number,method:K,data?:unknown,packed?:Buffer|null):Promise<PeerReplies[K]>
+};
+let id:number, privateKey:SigningKey, publicKey:string, db:Journal, blocks:Block[], state:DevState, keys:Committee;
+let transport:PeerChannel, executor:ReturnType<typeof import('../ledger/parallel.mjs').openTransferExecutor>|undefined, staged:Stage|null;
+let threshold:number, checkpointHeight=0, replayedBlocks=0, settings=historyOptions(), allowCheckpoint=false;
 let shuttingDown = false,
   proposing = false,
   voting = false;
-let draft;
-let native, committing=false;
+let draft:(Prepared & {peer:number})|null;
+let native:Awaited<ReturnType<typeof nativeValidator>>|undefined, committing=false;
 const traffic = {
   drafts: 0,
   compactDrafts: 0,
@@ -47,9 +78,9 @@ const traffic = {
   parallel: 0,
   nativeChecks: 0,
 };
-const tip = () => blocks.at(-1);
+const tip = () => blocks.at(-1)!;
 const SKEW_MS = 30_000;
-function elect():void {
+function elect():number|null {
   const eligible = new Set([id, ...transport.links()]);
   if (eligible.size < threshold) return null;
   return leaderOrder(state).find((peer) => eligible.has(peer)) ?? null;
@@ -68,9 +99,9 @@ const status = () => ({
   traffic,
 });
 function notify():void {
-  if (transport && !shuttingDown && process.connected) process.send({ event: status() }, onSend);
+  if (transport && !shuttingDown && process.connected) process.send!({ event: status() }, onSend);
 }
-function identify({ dir, index, enroll, box, hybridValidators,validatorCount=4,prunable=false }) {
+function identify({ dir, index, enroll, box, hybridValidators,validatorCount=4,prunable=false }:Enrollment) {
   check(!id && committeeIds(validatorCount).includes(index), 'Invalid validator index');
   id = index;
   const role = 'validator-' + id,
@@ -103,12 +134,12 @@ function identify({ dir, index, enroll, box, hybridValidators,validatorCount=4,p
         const pair = generateKeyPairSync('ml-dsa-65');
         const raw = pair.privateKey.export({ type: 'pkcs8', format: 'der' });
         try {
-          writeFileSync(path, box ? protect(wrappingKey, role, raw) : raw, { flag: 'wx', mode: 0o600 });
+          writeFileSync(path, box ? protect(wrappingKey!, role, raw) : raw, { flag: 'wx', mode: 0o600 });
         } finally {
           raw.fill(0);
         }
       }
-      const raw = box ? unprotect(wrappingKey, role, readFileSync(path, 'utf8')) : readFileSync(path);
+      const raw = box ? unprotect(wrappingKey!, role, readFileSync(path, 'utf8')) : readFileSync(path);
       try {
         privateKey = createPrivateKey({ key: raw, type: 'pkcs8', format: 'der' });
       } finally {
@@ -125,7 +156,7 @@ function identify({ dir, index, enroll, box, hybridValidators,validatorCount=4,p
   db = new Journal(file,{compact:true,prunable});
   return publicKey;
 }
-async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undefined, prunable=false }, privatePlan?) {
+async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undefined, prunable=false }:Initialize, privatePlan?:MeshOptions["privatePlan"]) {
   check(!transport && publicKeys[id - 1] === publicKey, 'Validator enrollment mismatch');
   threshold=quorumFor(publicKeys.length);
   settings=historyOptions(history);
@@ -156,7 +187,7 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
     secrets,
     onRequest: handlePeer,
     onChange: notify,
-  });
+  }) as PeerChannel;
   // A worker can exit while the listener is still binding. Never announce
   // readiness or join peers with a dead mandatory verifier.
   if (verifierLost) {
@@ -169,12 +200,12 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
 // A lone voter may have locked an uncommitted proposal, gone offline and
 // missed a different certificate from the remaining identities. That
 // voter can adopt the certified history but never signs a second proposal.
-function persist(block) {
+function persist(block:Block) {
   const previous = db.pendingInfo();
   if (!previous || previous.hash === block.hash) return db.commit(block);
   db.supersede(block,id,keys);
 }
-async function commit(block, proof = undefined) {
+async function commit(block:Proposal, proof:Vote[]|undefined = undefined) {
   check(!committing, 'Another certificate is being checked');
   verifyCertificate(keys, proof ? { hash: block.hash, votes: proof } : block);
   if (proof) block.votes = proof;
@@ -186,17 +217,17 @@ async function commit(block, proof = undefined) {
   if (native) {
     committing=true;
     try {
-      await native.commit(block);
-      persist(block);
+      await native.commit(block as Block);
+      persist(block as Block);
     } catch(error) {
       // The replica may have advanced before a local storage failure. Halt
       // signing until a restart can replay the journal from genesis.
       native.close();
       throw error;
     } finally { committing=false; }
-  } else persist(block);
+  } else persist(block as Block);
   state = next;
-  blocks.push(block);
+  blocks.push(block as Block);
   if (blocks.length>settings.hotBlocks+1) blocks.splice(1,1);
   staged = null;
   draft = null;
@@ -241,7 +272,7 @@ async function pull() {
 }
 // All peers compute the block independently before taking a durable vote
 // lock. The proposer must confirm the same commitment to obtain a vote.
-async function preparePeer(peer, request) {
+async function preparePeer(peer:number, request:Candidate) {
   check(peer === elect() && !proposing && !voting, 'Unexpected or concurrent proposal');
   const { txs, timestamp, prevHash } = request;
   check(
@@ -256,14 +287,14 @@ async function preparePeer(peer, request) {
   voting = true;
   draft = null;
   try {
-    let transition = applyBlockAsync;
+    let transition:(...args:Parameters<Transition<DevState>>)=>Promise<DevState> = applyBlockAsync;
     if (txs.length>=8 && keys[0].tag!==FAST && txs.every((t) => t?.action?.type === 'transfer')) {
       if (!executor) {
         const { openTransferExecutor } = await import('../ledger/parallel.mjs');
         executor = openTransferExecutor({ workers: 2 });
       }
       transition = async (...args) => {
-        const run = await executor.run(...args);
+        const run = await executor!.run(...args);
         if (run.mode === 'parallel') traffic.parallel++;
         return run.state;
       };
@@ -277,7 +308,7 @@ async function preparePeer(peer, request) {
     voting = false;
   }
 }
-async function prepareBatch(txs, timestamp) {
+async function prepareBatch(txs:Transaction[], timestamp:number) {
   const prevHash = tip().hash,
     peers = transport.links();
   const proposal = { txs, timestamp, prevHash };
@@ -288,9 +319,9 @@ async function prepareBatch(txs, timestamp) {
     buildChecked(tip(), state, txs, timestamp, applyBlockAsync),
     ...peers.map((peer) => transport.request(peer, 'prepare', proposal, packed)),
   ]);
-  const local = results.shift();
+  const local = results.shift() as PromiseSettledResult<Prepared>;
   if (local.status === 'rejected') throw local.reason;
-  const prepared = new Set();
+  const prepared = new Set<number>();
   for (const [i, r] of results.entries()) {
     if (r.status === 'rejected') {
       if (r.reason?.code === 'DISCONNECTED') continue;
@@ -302,7 +333,7 @@ async function prepareBatch(txs, timestamp) {
   check(prepared.size + 1 >= threshold && tip().hash === prevHash, 'Validator tip or quorum changed');
   return certify(local.value.block, local.value.state, prepared);
 }
-async function vote(proposer, body, verified?) {
+async function vote(proposer:number, body:Proposal, verified?:DevState) {
   check(proposer === elect(), 'Unexpected proposer for this validator set');
   const now = Date.now();
   check(
@@ -329,7 +360,7 @@ async function vote(proposer, body, verified?) {
       );
       const needed=threshold-Math.floor(keys.length/3);
       check(evidence.length >= needed, 'Stale proposal requires '+needed+' matching validator locks');
-      locks=evidence.map(entry=>'peer' in entry ? entry.peer : id);
+      locks=evidence.map(entry=>'peer' in entry ? entry.peer as number : id);
     }
     let next = verified;
     if (
@@ -368,7 +399,7 @@ async function vote(proposer, body, verified?) {
     voting = false;
   }
 }
-async function certify(body, next, prepared?) {
+async function certify(body:Proposal, next:DevState, prepared?:Set<number>) {
   check(id === elect(), 'Validator no longer leads the active committee');
   const roster = transport.links();
   const localVote = vote(id, body, next);
@@ -405,7 +436,7 @@ async function certify(body, next, prepared?) {
   );
   return checkpoint;
 }
-async function lead(txs) {
+async function lead(txs:Transaction[]|null) {
   check(!proposing && elect() === id, 'Peer is not the available proposer');
   proposing = true;
   try {
@@ -431,7 +462,7 @@ async function lead(txs) {
     if (txs === null) return head();
     const timestamp = Math.max(Date.now(), tip().timestamp + 1);
     if (txs.length >= 8 || (keys[0].tag===FAST && txs.length>0)) {
-      if (process.connected) process.send({ preparing: { parent: tip().hash, timestamp } }, onSend);
+      if (process.connected) process.send!({ preparing: { parent: tip().hash, timestamp } }, onSend);
       return await prepareBatch(txs, timestamp);
     }
     const proposal = await buildChecked(tip(), state, txs, timestamp, applyBlockAsync);
@@ -440,29 +471,29 @@ async function lead(txs) {
     proposing = false;
   }
 }
-async function route(txs) {
+async function route(txs:Transaction[]|null) {
   const proposer = elect();
   check(proposer, 'No quorum. At least '+threshold+' linked validators must be online.');
   if (proposer === id) return lead(txs);
   traffic.forwarded++;
   return transport.request(proposer, 'submit', txs);
 }
-async function handlePeer(peer, op, data, compactBytes) {
+async function handlePeer(peer:number, op:string, data:unknown, compactBytes:number) {
   switch (op) {
     case 'head':
       return head();
     case 'read':
-      return readBlock(data);
+      return readBlock(data as number);
     case 'locked':
       return db.pending();
     case 'submit':
-      return lead(data);
+      return lead(data as Transaction[]);
     case 'prepare':
       if (compactBytes) {
         traffic.compactDrafts++;
         traffic.compactBytes+=compactBytes;
       }
-      return preparePeer(peer, data);
+      return preparePeer(peer, data as Candidate);
     case 'seal': {
       const cached = draft;
       check(
@@ -476,24 +507,26 @@ async function handlePeer(peer, op, data, compactBytes) {
       return vote(peer, cached.block, cached.state);
     }
     case 'vote':
-      return vote(peer, data);
+      return vote(peer, data as Proposal);
     case 'certificate': {
-      check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
+      const certificate = data as Certificate;
+      check(certificate.votes?.[0]?.id === peer, 'Unexpected certificate sender');
       check(
         staged &&
           staged.parent === tip().hash &&
-          staged.body.hash === data.hash &&
-          staged.body.height === data.height,
+          staged.body.hash === certificate.hash &&
+          staged.body.height === certificate.height,
         'Certificate has no matching locally verified proposal',
       );
-      const result = await commit(staged.body, data.votes);
+      const result = await commit(staged.body, certificate.votes);
       traffic.certificates++;
       traffic.commits++;
       return result;
     }
     case 'commit': {
-      check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
-      const result = await commit(data);
+      const block = data as Block;
+      check(block.votes?.[0]?.id === peer, 'Unexpected certificate sender');
+      const result = await commit(block);
       traffic.commits++;
       return result;
     }
@@ -501,7 +534,7 @@ async function handlePeer(peer, op, data, compactBytes) {
       throw Error('Unknown peer request');
   }
 }
-function readBlock(height) {
+function readBlock(height:number):Block {
   check(Number.isSafeInteger(height) && height>=0 && height<=tip().height &&
     (height===0 || height>=checkpointHeight), 'Unknown committed block');
   if (!height) return blocks[0];
@@ -514,33 +547,37 @@ function readBlock(height) {
   verifyCertificate(previous?committee(previous.keys):keys,block);
   return block;
 }
-async function handleSupervisor(op, data?) {
-  if (op === 'identify') return identify(data);
-  if (op === 'init') return init(data);
+async function handleSupervisor(op:string, data?:unknown) {
+  if (op === 'identify') return identify(data as Enrollment);
+  if (op === 'init') return init(data as Initialize);
   check(transport && !shuttingDown, 'Validator not started');
   switch (op) {
     case 'allow':
-      transport.allow(data);
+      transport.allow(data as number[]);
       return status();
-    case 'dial':
-      await Promise.all(data.map(({ peer, port }) => transport.dial(peer, port)));
+    case 'dial': {
+      const endpoints = data as {peer:number;port:number}[];
+      await Promise.all(endpoints.map(({ peer, port }) => transport.dial(peer, port)));
       return status();
+    }
     case 'status':
       return status();
     case 'sync':
       return pull();
-    case 'checkpoint':
+    case 'checkpoint': {
+      const checkpoint = data as Pick<Parent,'hash'|'height'>;
       check(allowCheckpoint && settings.pruneEvery>0 && !voting && !proposing &&
-        data.height===tip().height && data.hash===tip().hash &&
-        data.height-checkpointHeight>=settings.pruneEvery,'Invalid checkpoint target');
-      db.prune(data,state,keys);
-      checkpointHeight=data.height;
+        checkpoint.height===tip().height && checkpoint.hash===tip().hash &&
+        checkpoint.height-checkpointHeight>=settings.pruneEvery,'Invalid checkpoint target');
+      db.prune(checkpoint,state,keys);
+      checkpointHeight=checkpoint.height;
       blocks=[blocks[0],tip()];
       return status();
+    }
     case 'block':
-      return readBlock(data);
+      return readBlock(data as number);
     case 'proof': {
-      const { hash, votes } = readBlock(data);
+      const { hash, votes } = readBlock(data as number);
       return { hash, votes };
     }
     case 'submit':
@@ -561,7 +598,7 @@ async function shutdown() {
   await executor?.close();
   process.exit(0);
 }
-function onSend(error) {
+function onSend(error:Error|null) {
   if (error) shutdown();
 }
 export async function openStandalone({
@@ -577,7 +614,7 @@ export async function openStandalone({
   port,
   qkd,
   privatePlan,
-}) {
+}:StandaloneConfig) {
   check(
     !id && committeeIds(publicKeys.length).includes(serverId) && validatorSuite===FAST && typeof signer?.sign==='function' &&
     keyVersion(enrolledKey)===FAST && publicKeys[serverId-1]===enrolledKey,
@@ -601,14 +638,14 @@ export async function openStandalone({
         (state.height + 1) % EPOCH_LENGTH === 0 || state.economy.participation?.members.includes(id)) return;
     const account = state.accounts[from];
     check(!account?.pendingBatch && (account?.controller ?? from) === from &&
-      !(account?.shield?.incident?.endsAt > state.timestamp), 'Validator account unavailable');
+      !(account?.shield?.incident?.endsAt! > state.timestamp), 'Validator account unavailable');
     const action = participationAction(state, id);
     const nonce = (account?.nonce ?? 0) + 1;
     const bytes = signingBytes(from, nonce, action, publicKey);
-    const signature = privateKey.signAsync ? await privateKey.signAsync(bytes) : privateKey.sign(bytes);
+    const signature = privateKey.signAsync ? await privateKey.signAsync(bytes) : signer.sign(bytes);
     if (!shuttingDown) await route([makeTx(from, nonce, action, publicKey, signature)]);
   }
-  return { call: handleSupervisor, close: shutdown, participate, participation };
+  return { call: handleSupervisor as <K extends keyof SupervisorReplies>(op:K,data?:unknown)=>Promise<SupervisorReplies[K]>, close: shutdown, participate, participation };
 }
 if (process.send) {
   let control = Promise.resolve();
@@ -616,10 +653,10 @@ if (process.send) {
     control = control.then(async () => {
       try {
         const result = await handleSupervisor(op, data);
-        if (process.connected) process.send({ seq, result }, onSend);
+        if (process.connected) process.send!({ seq, result }, onSend);
       } catch (e) {
         if (process.connected)
-          process.send({ seq, error: e.message || 'Validator operation failed' }, onSend);
+          process.send!({ seq, error: (e instanceof Error && e.message) || 'Validator operation failed' }, onSend);
       }
     });
   });

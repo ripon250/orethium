@@ -132,7 +132,7 @@ test('merchant delivery pins both hybrid identities, verifies certified credits 
 
 test('merchant identity and destination configuration rejects single keys, shared keys and nonlocal forms',()=>{
   const local=generateFastWallet(),peer=generateFastWallet(),merchant=generateFastWallet();
-  const config={network:'a'.repeat(64),recipient:merchant.address,symbols:['OTH'],port:19872,local,remote:peer.publicKey};
+  const config={index:undefined,reader:undefined,network:'a'.repeat(64),recipient:merchant.address,symbols:['OTH'],port:19872,local,remote:peer.publicKey};
   for (const [start,end] of /** @type {const} */ ([[1,1953],[1953,2001]])) {
     const shared=Buffer.from(peer.publicKey,'base64');
     Buffer.from(local.publicKey,'base64').copy(shared,start,start,end);

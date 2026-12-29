@@ -1,3 +1,4 @@
+
 // The worker receives only public blocks. Signers, vault secrets and peer keys
 // stay in their original processes. A failed worker never disables the gate.
 import {spawn} from 'node:child_process';
@@ -77,7 +78,7 @@ export async function nativeValidator(genesis,first,readBlock,tip,onFatal) {
     check(r?.ok===true && r.genesis===first.hash && r.height===expected.height &&
       r.tip===expected.hash && r.stateRoot===expected.stateRoot,'Rust rejected certificate or state root');
   }
-  const commit=block=>accept({op:'commit',block},block);
+  const commit=(block)=>accept({op:'commit',block},block);
   try{
     await accept({op:'init',state:genesis},first);
     for(let h=1;h<=tip.height;h++)await commit(readBlock(h));

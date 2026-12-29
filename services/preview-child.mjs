@@ -42,7 +42,7 @@ process.once('message',async config=>{
     publish();
     heartbeat=setInterval(publish,1500).unref();
   } catch(error) {
-    console.error(role+' preview could not start',error.code==='EADDRINUSE'?'Port already in use.':'Check the pinned network and local configuration.');
+    console.error(role+' preview could not start',error instanceof Error && 'code' in error && error.code==='EADDRINUSE'?'Port already in use.':'Check the pinned network and local configuration.');
     process.exitCode=1;
     await stop();
   }

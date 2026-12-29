@@ -1,3 +1,7 @@
+import type {Send} from './http.mjs';
+import type {Block} from '../network/protocol.mjs';
+import type {Transaction} from '../records.mjs';
+type Trusted = ReturnType<typeof pinnedCommittee> & {network:string,meta:Committee};
 // This adapter accepts only the disposable pilot. Its gateway session never
 // leaves the node. Browser cookies, headers and arbitrary URLs never reach it.
 import {request} from 'node:http';
@@ -7,9 +11,9 @@ import {FAST} from '../ledger/envelope.mjs';
 import {check,verifyBlockBody,verifyCertificate} from '../network/protocol.mjs';
 import {pinnedCommittee} from '../sdk/light10.mjs';
 
-const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
-const height=value=>Number.isSafeInteger(value)&&value>=0&&value<1e15;
-function allowed(route,url,write){
+const digest=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+const height=(value:number)=>Number.isSafeInteger(value)&&value>=0&&value<1e15;
+function allowed(route:string,url:URL,write:boolean){
   if(write)return !url.search&&['demo-coins','submit'].includes(route);
   if(/^credits\/[1-9]\d{0,14}$/.test(route)){
     const q=url.searchParams;
@@ -33,14 +37,14 @@ type BridgeData = {hash:string,network:string,address:string,token:string,tx?:{i
 type Summary = BridgeData & {profile:string,genesis:string,gateway:boolean,disposable:boolean,validatorSuite:number,quorum:number,
   validatorCount:number,tip:string,height:number,sourceIndex:number,connected:number};
 type Committee = BridgeData & {genesis:{profile:string,network:string},keys:string[]};
-function exchange(port,route,body=undefined,token=undefined){
+function exchange(port:number,route:string,body:string|undefined=undefined,token:string|undefined=undefined){
   const limit=route.startsWith('block/')?4*1024*1024:2*1024*1024;
   return new Promise<{code:number,data:BridgeData}>((resolve,reject)=>{
     const req=request({host:'127.0.0.1',port,path:'/api/'+route,agent:false,
       method:body?'POST':'GET',signal:AbortSignal.timeout(body?30000:8000),
       headers:body?{'content-type':'application/json','x-oth-local':token}:{}},async res=>{
       try{
-        check([200,400,404].includes(res.statusCode)&&!res.headers['content-encoding']&&
+        check([200,400,404].includes(res.statusCode!)&&!res.headers['content-encoding']&&
           res.headers['content-type']?.split(';')[0]==='application/json'&&
           !(Number(res.headers['content-length'])>limit),'Unexpected gateway response');
         const chunks=[];
@@ -52,7 +56,7 @@ function exchange(port,route,body=undefined,token=undefined){
         }
         check(res.complete,'Incomplete gateway response');
         const data=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(Buffer.concat(chunks)));
-        resolve({code:res.statusCode,data});
+        resolve({code:res.statusCode!,data});
       }catch(error){res.destroy();reject(error)}
     });
     req.once('error',reject);
@@ -60,7 +64,7 @@ function exchange(port,route,body=undefined,token=undefined){
   });
 }
 
-function certified(chain,block,h){
+function certified(chain:Trusted,block:Block,h:number){
   check(block.height===h,'Unexpected block height');
   if(h===0)return check(isDeepStrictEqual(block,chain.first),'Unexpected genesis');
   verifyBlockBody(block);
@@ -69,7 +73,7 @@ function certified(chain,block,h){
     block.txs.every(tx=>tx.action?.network===chain.network),'Incorrect network');
 }
 
-export function testnetBridge(port,expected=undefined){
+export function testnetBridge(port:number,expected:string|undefined=undefined){
   check(Number.isInteger(port)&&port>=0&&port<=65535,'Invalid OTH_TESTNET_PORT');
   check(expected===undefined||digest(expected),'Invalid OTH_TESTNET_GENESIS');
   const read=async <T extends BridgeData=BridgeData>(route:string):Promise<T>=>{
@@ -79,13 +83,13 @@ export function testnetBridge(port,expected=undefined){
   };
   // Pin one committee per running main server, even across browser reloads.
   // The first read verifies both the allocation and a signed pilot tip.
-  let trusted,opening;
-  async function pin(s){
+  let trusted:Trusted|undefined,opening:Promise<Trusted>|undefined;
+  async function pin(s:Summary){
     const meta=await read<Committee>('committee');
     check(meta.keys?.length===7&&meta.genesis.profile==='testnet'&&meta.genesis.network===s.network,
       'Unexpected testnet committee');
     const chain={...pinnedCommittee(meta,s.genesis),meta,network:s.network};
-    const block=await read('block/'+s.height);
+    const block=await read<BridgeData & Block>('block/'+s.height);
     certified(chain,block,s.height);
     check(block.hash===s.tip,'Pilot head mismatch');
     return chain;
@@ -103,7 +107,7 @@ export function testnetBridge(port,expected=undefined){
     return s;
   }
   let pending=0;
-  return async(url,send,body=undefined)=>{
+  return async(url:URL,send:Send,body:{to?:string,txs?:Transaction[]}|undefined=undefined)=>{
     const route=url.pathname.slice('/api/testnet/'.length);
     if(!allowed(route,url,!!body))return send(404,{error:'Unknown testnet endpoint'});
     const overview=route==='summary';
@@ -120,7 +124,7 @@ export function testnetBridge(port,expected=undefined){
         return send(200,{available:true,status:{profile,connected,quorum,height,tip,sourceIndex},providers});
       }
       if(route==='status')return send(200,s);
-      if(route==='committee')return send(200,trusted.meta);
+      if(route==='committee')return send(200,trusted!.meta);
       let token;
       if(body){
         if(Object.keys(body).length!==1)return send(400,{error:'Unexpected testnet request fields'});
@@ -141,7 +145,7 @@ export function testnetBridge(port,expected=undefined){
       const {code,data}=await exchange(port,route+url.search,body?JSON.stringify(body):undefined,token);
       if(code!==200)return send(code,{error:code===404?'Unknown testnet record':
         body?'Payment rejected. Check the original transaction ID before retrying.':'Invalid or missing testnet record.'});
-      if(route.startsWith('block/'))certified(trusted,data,Number(route.slice(6)));
+      if(route.startsWith('block/'))certified(trusted!,data as BridgeData & Block,Number(route.slice(6)));
       if(route.startsWith('account/'))check(route==='account/'+data.address,'Wrong account');
       if(route.startsWith('transaction/'))check(data.tx?.id===route.slice(12).toUpperCase()&&
         data.tx.action.network===s.network,'Wrong transaction');

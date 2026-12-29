@@ -6,7 +6,7 @@ import {slimBlock} from './http.mjs';
 
 // All endpoints are local standalone operator APIs, or local ends of private
 // tunnels. No wallet, HTTP session header or administrative request is forwarded.
-const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+const digest=(x)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 export function gatewayProfile({profile,pin,planPin,origins}){
   check(['testnet','devnet'].includes(profile),'Choose devnet or isolated testnet. Mainnet is disabled');
   check(digest(pin)&&digest(planPin),'Both independent pins are required');
@@ -110,8 +110,8 @@ export function dispatcher(config,mirror){
     try{
       while(pending.length){
         const group=[pending.shift()];
-        const pair=x=>[x.txs[0].from,x.txs[0].action?.to];
-        const single=x=>x.txs.length===1&&x.txs[0]?.action?.type==='transfer';
+        const pair=(x)=>[x.txs[0].from,x.txs[0].action?.to];
+        const single=(x)=>x.txs.length===1&&x.txs[0]?.action?.type==='transfer';
         if(single(group[0])){
           const busy=new Set(pair(group[0]));
           while(pending.length&&group.length<16&&single(pending[0])){

@@ -8,7 +8,7 @@ import {BUILD_PIN} from './build-pin.mjs';
 const version='0.11.0';
 // The extracted node includes this client even without a sibling build catalog.
 // Updated by miners/build.mjs when the offline page is rebuilt.
-export const MINER_SHA256='4c2211687d73106f94d48a1a6d91bb9112c7ad4dd69a663f76159e2142ae87b6';
+export const MINER_SHA256='398a30d2eaef0ae7077e96dbcf75726f9a001b6c33141326269cd802b69cd112';
 const record=(name,group,title,kind,description)=>({name,group,title,kind,description});
 export const manifestName='Orethium-0.11.0-Builds.json';
 export const artifacts=Object.freeze({
@@ -28,9 +28,9 @@ export const artifacts=Object.freeze({
   docs:record('Orethium-0.11.0-Guides.zip','Developers','Offline documentation','Docs ZIP','Protocol, mining, operator, exchange and integration guides in Markdown with the OpenAPI schema.'),
   hashes:{...record('Orethium-0.11.0-SHA256.txt','Verification','File checksums','SHA-256','Compare downloaded files with the approved local content hashes.'),checksums:true}
 });
-const ensure=ok=>{if(!ok)throw Error('Invalid local build manifest')};
-const hash=x=>createHash('sha256').update(x).digest('hex');
-export const catalogBytes=items=>Buffer.from('ORETHIUM/LOCAL-ARTIFACTS/1\0'+version+'\0'+JSON.stringify(items));
+const ensure=(ok)=>{if(!ok)throw Error('Invalid local build manifest')};
+const hash=(x)=>createHash('sha256').update(x).digest('hex');
+export const catalogBytes=(items)=>Buffer.from('ORETHIUM/LOCAL-ARTIFACTS/1\0'+version+'\0'+JSON.stringify(items));
 export function validateCatalog({pub,signature,items},pin=BUILD_PIN){
   ensure(typeof pub==='string'&&pub.length<3000&&Array.isArray(items)&&items.length===Object.keys(artifacts).length);
   const key=Buffer.from(pub,'base64');
@@ -109,7 +109,7 @@ export function downloadHandler(root){
         'Content-Security-Policy':"default-src 'none'; sandbox",'X-Content-Type-Options':'nosniff'});
       res.end(head?undefined:bytes);
     }catch(e){
-      if(e.code==='ENOENT')return path==='/api/downloads'?send(200,{version,pin:BUILD_PIN,items:[]}):send(404,{error:'Build is unavailable on this host'});
+      if(e instanceof Error && 'code' in e && e.code==='ENOENT')return path==='/api/downloads'?send(200,{version,pin:BUILD_PIN,items:[]}):send(404,{error:'Build is unavailable on this host'});
       return send(503,{error:'Build verification failed. Download blocked.'});
     }
   };

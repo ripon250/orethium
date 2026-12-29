@@ -4,13 +4,13 @@ import {validAddress} from './signatures.mjs';
 import {collectFee, checkedRate} from './fee-policy.mjs';
 
 const year = 365 * 86_400_000;
-const safe = n => Number.isSafeInteger(n) && n >= 0;
-const positive = n => safe(n) && n > 0;
-const identifier = id => typeof id === 'string' && /^[A-F0-9]{64}$/.test(id);
-const plain = x => x && Object.getPrototypeOf(x) === Object.prototype;
+const safe = (n) => Number.isSafeInteger(n) && n >= 0;
+const positive = (n) => safe(n) && n > 0;
+const identifier = (id) => typeof id === 'string' && /^[A-F0-9]{64}$/.test(id);
+const plain = (x) => x && Object.getPrototypeOf(x) === Object.prototype;
 const check = (ok, why) => { if (!ok) throw Error(why); };
-const symbolExists = (state,key) => typeof key === 'string' && Object.hasOwn(state.tokens,key);
-const referenceOK = s => typeof s === 'string' && s.length > 0 && s.length <= 64 &&
+const symbolExists = (state, key) => typeof key === 'string' && Object.hasOwn(state.tokens,key);
+const referenceOK = (s) => typeof s === 'string' && s.length > 0 && s.length <= 64 &&
   s.trim() === s && !/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(s);
 const validStages = (amount, count) => positive(count) && count <= 24 && count <= amount;
 const fraction = (value, n, d) => Number(BigInt(value)*BigInt(n)/BigInt(d));
@@ -69,7 +69,7 @@ function route(state, from, id, a, {fields,account,debit,debitToken,creditToken,
   check(bought.out >= a.minOut,'Destination tokens below signed minimum');
 
   const sender = account(state,from);
-  const pay = (addr,n) => { account(state,addr).balance += n; };
+  const pay = (addr, n) => { account(state,addr).balance += n; };
   debitToken(first,from,a.amount);
   left.token += a.amount;
   left.oth -= sold.poolOut;
@@ -155,9 +155,9 @@ export function applyCommerce(state,from,id,a,ops) {
 
 export function checkCommerce(state) {
   const held = {oth:0,tokens:{}};
-  const invariant = ok => check(ok,'Commerce custody invariant failed');
+  const invariant = (ok) => check(ok,'Commerce custody invariant failed');
   const ids = new Set();
-  const accept = id => {
+  const accept = (id) => {
     invariant(identifier(id) && !ids.has(id));
     ids.add(id);
   };
@@ -184,8 +184,8 @@ export function checkCommerce(state) {
     for (const [id,s] of Object.entries(state.streams)) {
       funding(id,s);
       invariant(Object.keys(s).length === 13 && validPeriod(s.createdAt,s.startsAt,s.cliffAt,s.endsAt));
-      invariant(safe(s.claimed) && s.amount <= (s.symbol === 'OTH' ? state.issued :
-        symbolExists(state,s.symbol) && (state.tokens[s.symbol].initialSupply ?? state.tokens[s.symbol].supply)));
+      invariant(safe(s.claimed) && (s.symbol === 'OTH' ? s.amount <= state.issued :
+        symbolExists(state,s.symbol) && s.amount <= (state.tokens[s.symbol].initialSupply ?? state.tokens[s.symbol].supply)));
       if (s.claimed === 0) invariant(s.lastClaim === null && s.lastClaimAt === null);
       else {
         accept(s.lastClaim);

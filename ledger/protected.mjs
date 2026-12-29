@@ -6,8 +6,8 @@ import {safeIntent} from '../web/safe-intent.js';
 import {validAddress} from './signatures.mjs';
 
 const scheme='slh-dsa-sha2-128s';
-const txId = x => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
-const validKey = x => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
+const txId = (x) => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
+const validKey = (x) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
 const check = (ok, message) => { if (!ok) throw Error(message); };
 
 function authorize(network, owner, signer, nonce, action, key) {

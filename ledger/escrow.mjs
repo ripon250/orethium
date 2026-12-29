@@ -2,7 +2,7 @@
 // windows. All times come from the validator-approved block, never a host clock.
 import {validAddress} from './signatures.mjs';
 const horizon = 365 * 86_400_000;
-const txId = x => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x);
+const txId = (x) => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x);
 const time = Number.isSafeInteger;
 const check = (ok, message) => { if (!ok) throw Error(message); };
 

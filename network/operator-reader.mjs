@@ -7,8 +7,8 @@ import {FAST} from '../ledger/envelope.mjs';
 import {check,committeeIds,quorumFor} from './protocol.mjs';
 import {inspectPlan} from './server-ceremony.mjs';
 
-const digest=value=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
-const validPort=n=>Number.isInteger(n) && n>=1024 && n<=65535;
+const digest=(value)=>typeof value==='string' && /^[a-f0-9]{64}$/.test(value);
+const validPort=(n)=>Number.isInteger(n) && n>=1024 && n<=65535;
 const host='127.0.0.1';
 
 function readJSON(port,path,limit) {
@@ -108,7 +108,7 @@ if (process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {
     console.log('Verified local operator Explorer and read-only RPC at '+reader.url+'/explorer');
     for(const signal of ['SIGINT','SIGTERM'])process.once(signal,()=>reader.close());
   } catch (error) {
-    console.error(error.message);
+    console.error(error instanceof Error ? error.message : 'Operator reader failed');
     process.exitCode=1;
   }
 }

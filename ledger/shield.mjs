@@ -5,11 +5,11 @@ import {validAddress} from './signatures.mjs';
 import {FAST, isHybrid} from './envelope.mjs';
 
 const DAY = 86_400_000;
-const id = x => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
-const time = x => Number.isSafeInteger(x) && x >= 0;
-const plain = x => x && Object.getPrototypeOf(x) === Object.prototype;
+const id = (x) => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
+const time = (x) => Number.isSafeInteger(x) && x >= 0;
+const plain = (x) => x && Object.getPrototypeOf(x) === Object.prototype;
 const check = (ok, message) => { if (!ok) throw Error(message); };
-const validDelay = x => Number.isSafeInteger(x) && x >= 30_000 && x <= 30 * DAY;
+const validDelay = (x) => Number.isSafeInteger(x) && x >= 30_000 && x <= 30 * DAY;
 const direct = new Set(['fundService','fundProposal','transfer','sendName','sendToken','transferNft','relay','shieldSend',
   'createEscrow','withdrawSafe','fundStream','fundMilestone','grant','requestPay','offerName']);
 // Contact-only mode fails closed on future actions, especially indirect debits.
@@ -26,7 +26,7 @@ const internal = new Set([
 ]);
 const duringFreeze = new Set(['cancelOrder','shieldCancel','shieldVeto','shieldRemove','revoke','revokeToken',
   'revokeSponsor','cancelRecovery','cancelRotation','cancelPayment']);
-const profile = acc => {
+const profile = (acc) => {
   const current = acc.shield;
   if (current !== null && current !== undefined) return current;
   const initial = {contacts:{}, restricted:false, exit:null, standby:null, incident:null};
@@ -134,6 +134,8 @@ function standbyAction(state, from, signer, version, txId, a, {fields,changeCont
   }
 }
 
+// Committed payment legs may be checked against the policy without any
+// mutating operations. All other actions require the complete Shield API.
 export function guardAndApplyShield(state, from, signer, version, txId, a, ctx) {
   guard(state, from, a, version);
   if (typeof a.type !== 'string' || !a.type.startsWith('shield')) return false;

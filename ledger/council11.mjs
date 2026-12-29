@@ -1,8 +1,8 @@
 import {createHash} from 'node:crypto';
 import {applyRegistry} from './registry.mjs';
 import {validAddress} from './signatures.mjs';
-const check=(ok,reason)=>{if(!ok)throw Error(reason)};
-const txid=id=>typeof id==='string'&&/^[A-F0-9]{64}$/.test(id);
+const check =(ok,reason)=>{if(!ok)throw Error(reason)};
+const txid=(id) =>typeof id==='string'&&/^[A-F0-9]{64}$/.test(id);
 const policy='adaptive-mining-v1';
 export function applyCouncil(state,from,id,a,api){
   const {fields,account,debit}=api;
@@ -44,14 +44,14 @@ export function applyCouncil(state,from,id,a,api){
   }
   fields(a,['id']);
   const p=txid(a.id)&&state.changes?.[a.id];
-  check(a.type==='executeChange'&&p?.terms&&!p.settled&&state.timestamp>=p.reviewAt,'Missing, advisory, already executed or in review');
+  check(a.type==='executeChange'&&p&&p.terms&&!p.settled&&state.timestamp>=p.reviewAt,'Missing, advisory, already executed or in review');
   // No executable code or administrator-defined payloads. Grant funds come
   // exclusively from the sponsor, never from the faucet or mining reserve.
-  const grant=p.terms.rule==='escrow-grant-v1';
+  const terms=p.terms, grant=terms.rule==='escrow-grant-v1';
   const passed=grant?(p.yes+p.no)*3>=p.total&&p.yes>p.no:p.yes*3>=p.total*2;
   let outcome='declined';
   if(grant){
-    account(state,passed?p.terms.to:p.author).balance+=p.terms.amount;
+    account(state,passed?terms.to:p.author).balance+=terms.amount;
     outcome=passed?'released':'refunded';
   }else if(passed&&p.terms.rule==='payout-limit-v1'){
     check(state.profile==='testnet','Wrong upgrade profile');

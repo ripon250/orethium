@@ -2,8 +2,8 @@ import {createHash} from 'node:crypto';
 import {validAddress} from './signatures.mjs';
 import {SUPPLY} from './emission.mjs';
 
-export const isAtomic = type => type==='atomicTransfer'||type==='atomicPayout';
-const check=(ok,message)=>{if(!ok)throw Error(message)};
+export const isAtomic = (type) => type==='atomicTransfer'||type==='atomicPayout';
+const check =(ok,message)=>{if(!ok)throw Error(message)};
 const hour=3_600_000;
 
 // Commit to the exact ordered instructions, including the distinction between

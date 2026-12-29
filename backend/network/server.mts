@@ -15,7 +15,7 @@ import {openStandalone} from './mesh-validator.mjs';
 import {CIPHER,GROUP,HOST} from '../transport/session.mjs';
 import {openQKD,qkdRequired} from '../transport/qkd.mjs';
 
-const print=data=>console.log(JSON.stringify(data));
+const print=(data:unknown)=>console.log(JSON.stringify(data));
 async function password() {
   // Avoid process-list arguments, environment variables and terminal echo.
   const input=process.stdin;
@@ -41,7 +41,7 @@ async function signedBatch(req:import('node:http').IncomingMessage,network:strin
     check(size<=1024*1024,'Maximum request size is 1 MiB');
     buffers.push(chunk);
   }
-  const body=JSON.parse(Buffer.concat(buffers).toString('utf8'));
+  const body:{txs:import("../records.mjs").Transaction[]}=JSON.parse(Buffer.concat(buffers).toString('utf8'));
   check(Array.isArray(body?.txs) && body.txs.length>0 && body.txs.length<=64,
     'Expected 1 to 64 signed transactions');
   check(body.txs.every(tx=>tx?.action?.network===network),'Incorrect transaction network');
@@ -49,7 +49,7 @@ async function signedBatch(req:import('node:http').IncomingMessage,network:strin
     'Standalone payments require a dual-signature wallet (suite 03 or 04)');
   return body.txs;
 }
-async function serve(config, participating:boolean) {
+async function serve(config:ReturnType<typeof unlockServer> & {qkd?:ReturnType<typeof openQKD>}, participating:boolean) {
   const {id,apiPort,dir,publicKeys,genesis,members,pin,validatorSuite}=config;
   check(validatorSuite===FAST,'Expected suite 04 validator configuration');
   const {network}=genesis;
@@ -66,8 +66,8 @@ async function serve(config, participating:boolean) {
   const {call}=validator;
   const others=members.filter(m=>m.id!==id);
   await call('allow',others.map(m=>m.id));
-  let busy=false,stopping=false,issue=null,pending=null,timer,lastSync=0;
-  let checkInIssue=null;
+  let busy=false,stopping=false,issue:string|null=null,pending:string|null=null,timer:NodeJS.Timeout|undefined,lastSync=0;
+  let checkInIssue:string|null=null;
 
   // Connection direction follows the signed member list. Local reads stay
   // available even while waiting for another enrolled validator to appear.
@@ -99,7 +99,7 @@ async function serve(config, participating:boolean) {
           }
         }
       } catch (e) {
-        if (e.message!=='Peer is busy') issue='Sync incomplete';
+        if (!(e instanceof Error) || e.message!=='Peer is busy') issue='Sync incomplete';
       } finally { busy=false; }
     }
     if (!stopping) timer=setTimeout(reconcile,650);
@@ -115,7 +115,7 @@ async function serve(config, participating:boolean) {
   }
   const address=HOST+':'+apiPort;
   const server=createServer({requestTimeout:15000,headersTimeout:10000},async (req,res)=>{
-    const send=(code,obj)=>{
+    const send=(code:number,obj:unknown)=>{
       res.writeHead(code,{'Content-Type':'application/json','Cache-Control':'no-store',
         'X-Content-Type-Options':'nosniff','Content-Security-Policy':"default-src 'none'"});
       res.end(JSON.stringify(obj));
@@ -125,7 +125,7 @@ async function serve(config, participating:boolean) {
       return send(403,{error:'Use the local non-browser client'});
     }
     try {
-      const path=req.url;
+      const path=req.url!;
       if (req.method==='GET') {
         if (path==='/status') return send(200,await status());
         if (path==='/health') {
@@ -151,7 +151,7 @@ async function serve(config, participating:boolean) {
       }
       send(404,{error:'Unknown validator endpoint'});
     } catch (e) {
-      const msg=e instanceof SyntaxError ? 'Malformed JSON' : String(e.message);
+      const msg=e instanceof SyntaxError ? 'Malformed JSON' : e instanceof Error ? String(e.message) : 'Validator unavailable';
       send(400,{error:/SQLITE|ENOENT|EACCES|[a-z]:\\|file:\/\//i.test(msg)
         ? 'Validator unavailable' : msg.slice(0,200)});
     }
@@ -177,7 +177,7 @@ async function serve(config, participating:boolean) {
 async function main() {
   const [mode,first,...args]=process.argv.slice(2);
   check(first,'See network/SERVERS.md or network/PRIVATE-HOSTS.md');
-  const sizes=[4,7],fullSet=n=>sizes.includes(n);
+  const sizes=[4,7],fullSet=(n:number)=>sizes.includes(n);
   if (mode==='plan' && fullSet(args.length-1)) return print(plan(first,args[0],args.slice(1)));
   const dir=resolve(first);
   if (mode==='snapshot' && args.length===1) return print(exportArchive(dir,args[0]));
@@ -201,8 +201,9 @@ async function main() {
   const participating=serving && args[0]==='--participate';
   if(participating) args.shift();
   const withQKD=serving && args.length===2 && args[0]==='--qkd-endpoint';
+  const arity:Record<string,number>={init:3,'init-private':4,approve:2,serve:0,'serve-private':0};
   check(withQKD || (mode==='retire' && fullSet(args.length-3)) ||
-    ({init:3,'init-private':4,approve:2,serve:0,'serve-private':0})[mode]===args.length,
+    arity[mode]===args.length,
     'Unexpected arguments. See network/SERVERS.md or network/COMMITTEE.md');
   if(serving) check(withQKD || !qkdRequired(dir),'QKD is required for this home. Supply --qkd-endpoint');
   const secret=await password();
@@ -216,7 +217,7 @@ async function main() {
     check(!!config.privatePlan===remote,'Server mode does not match the signed enrollment');
     if(remote) check(config.pin===pin,'Private configuration pin mismatch');
   } finally { secret.fill(0); }
-  const qkd=withQKD ? openQKD({dir,id:config.id,endpoint:args[1],validatorCount:config.publicKeys.length}) : undefined;
+  const qkd=withQKD ? openQKD({dir,id:config.id,endpoint:args[1],validatorCount:config.publicKeys.length as 4|7}) : undefined;
   await serve({...config,qkd},participating);
 }
 main().catch(error=>{

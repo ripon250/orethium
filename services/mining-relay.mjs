@@ -10,7 +10,7 @@ const origins = new Set(['null','https://appassets.androidplatform.net']);
 const secret = () => randomBytes(32).toString('hex');
 const exact = (value, fields) => value && Object.getPrototypeOf(value) === Object.prototype &&
   Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value,key));
-const units = n => Number.isSafeInteger(n) && n >= 0 && !Object.is(n,-0);
+const units = (n) => Number.isSafeInteger(n) && n >= 0 && !Object.is(n,-0);
 
 class RelayError extends Error {
   constructor(status,message) { super(message); this.status = status }

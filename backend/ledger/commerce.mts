@@ -5,37 +5,37 @@ import {validAddress} from './signatures.mjs';
 import {collectFee, checkedRate} from './fee-policy.mjs';
 
 const year = 365 * 86_400_000;
-const safe = n => Number.isSafeInteger(n) && n >= 0;
-const positive = n => safe(n) && n > 0;
-const identifier = id => typeof id === 'string' && /^[A-F0-9]{64}$/.test(id);
-const plain = x => x && Object.getPrototypeOf(x) === Object.prototype;
-const check = (ok, why) => { if (!ok) throw Error(why); };
-const symbolExists = (state,key) => typeof key === 'string' && Object.hasOwn(state.tokens,key);
-const referenceOK = s => typeof s === 'string' && s.length > 0 && s.length <= 64 &&
+const safe = (n:number|null): n is number => Number.isSafeInteger(n) && n! >= 0;
+const positive = (n:number) => safe(n) && n > 0;
+const identifier = (id:unknown) => typeof id === 'string' && /^[A-F0-9]{64}$/.test(id);
+const plain = (x:unknown) => x && Object.getPrototypeOf(x) === Object.prototype;
+const check: Records.Assert = (ok, why) => { if (!ok) throw Error(why); };
+const symbolExists = (state:Records.LedgerState, key:string) => typeof key === 'string' && Object.hasOwn(state.tokens,key);
+const referenceOK = (s:unknown) => typeof s === 'string' && s.length > 0 && s.length <= 64 &&
   s.trim() === s && !/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(s);
-const validStages = (amount, count) => positive(count) && count <= 24 && count <= amount;
-const fraction = (value, n, d) => Number(BigInt(value)*BigInt(n)/BigInt(d));
+const validStages = (amount:number, count:number) => positive(count) && count <= 24 && count <= amount;
+const fraction = (value:number, n:number, d:number) => Number(BigInt(value)*BigInt(n)/BigInt(d));
 
-function validPeriod(created, start, cliff, end) {
+function validPeriod(created:number, start:number, cliff:number, end:number) {
   return safe(created) && safe(start) && safe(cliff) && safe(end) &&
     created <= start && start <= cliff && cliff <= end && start < end && end-created <= year;
 }
 
 // Cumulative floor avoids losing dust on repeated claims. A cliff defers
 // eligibility while accrual continues. Claims never expire or redirect.
-export function vestedAt(record, now) {
+export function vestedAt(record:Records.Stream, now:number) {
   const {amount, startsAt, cliffAt, endsAt} = record;
   if (now < cliffAt) return 0;
   if (now >= endsAt) return amount;
   return fraction(amount,now-startsAt,endsAt-startsAt);
 }
 
-function load(table, id) {
+function load<V>(table:Record<string,V>|undefined, id:string) {
   check(identifier(id) && Object.hasOwn(table ?? {},id),'Unknown agreement');
-  return table[id];
+  return table![id];
 }
 
-function newFunding(state, from, id, a) {
+function newFunding(state:Records.LedgerState, from:string, id:string, a:Records.Instruction<'fundStream'|'fundMilestone'>) {
   check(validAddress(a.to) && a.to !== from,'Choose another valid OTH address');
   check(positive(a.amount),'Invalid funding amount');
   check(referenceOK(a.reference),'Use a plain public reference of 1 to 64 characters');
@@ -44,7 +44,7 @@ function newFunding(state, from, id, a) {
   return {id,from,to:a.to,amount:a.amount,reference:a.reference,createdAt:state.timestamp};
 }
 
-function checkRate(pool, cap) {
+function checkRate(pool:Records.Pool, cap:number) {
   const rate = checkedRate(pool, pool.tiered ? {maxCreatorFeeMilliPct:cap} : {});
   check(safe(cap) && cap <= 5000 && cap >= rate, 'Fee exceeds the signed maximum or invalid fee ceiling');
   return rate;
@@ -53,7 +53,7 @@ function checkRate(pool, cap) {
 // Equivalent to selling into one pool, then buying from another within a
 // single signed action. Both quotes use the pre-route reserves. No external
 // callback, pooled custody or user-controlled intermediate recipient.
-function route(state, from, id, a, {fields,account,debit,debitToken,creditToken,quoteDetails}) {
+function route(state:Records.LedgerState, from:string, id:string, a:Records.Instruction<'swapRoute'>, {fields,account,debit,debitToken,creditToken,quoteDetails}:Records.CommerceOps) {
   fields(a,['symbol','outputSymbol','amount','minBridge','minOut','expiresAt','sellFeeCap','buyFeeCap']);
   const {symbol,outputSymbol,expiresAt} = a;
   check(symbol !== outputSymbol && [symbol, outputSymbol].every(k =>
@@ -70,7 +70,7 @@ function route(state, from, id, a, {fields,account,debit,debitToken,creditToken,
   check(bought.out >= a.minOut,'Destination tokens below signed minimum');
 
   const sender = account(state,from);
-  const pay = (addr,n) => { account(state,addr).balance += n; };
+  const pay = (addr:string, n:number) => { account(state,addr).balance += n; };
   debitToken(first,from,a.amount);
   left.token += a.amount;
   left.oth -= sold.poolOut;
@@ -85,7 +85,7 @@ function route(state, from, id, a, {fields,account,debit,debitToken,creditToken,
 }
 
 // Called by execute only after controller, nonce, signature suite and chain checks.
-export function applyCommerce(state,from,id,a,ops) {
+export function applyCommerce(state:Records.LedgerState,from:string,id:string,a:Records.CommerceRule,ops:Records.CommerceOps) {
   const {fields,account,debit,debitToken,creditToken} = ops;
   const now = state.timestamp;
   switch (a.type) {
@@ -154,21 +154,21 @@ export function applyCommerce(state,from,id,a,ops) {
   }
 }
 
-export function checkCommerce(state) {
-  const held = {oth:0,tokens:{}};
-  const invariant = ok => check(ok,'Commerce custody invariant failed');
+export function checkCommerce(state:Records.LedgerState) {
+  const held:Records.Held = {oth:0,tokens:{}};
+  const invariant = (ok:unknown) => check(ok,'Commerce custody invariant failed');
   const ids = new Set();
-  const accept = id => {
+  const accept = (id:unknown) => {
     invariant(identifier(id) && !ids.has(id));
     ids.add(id);
   };
-  function funding(id, record) {
+  function funding(id:string, record:Records.Funding) {
     accept(id);
     invariant(plain(record) && record.id === id && positive(record.amount) && validAddress(record.from) &&
       validAddress(record.to) && record.from !== record.to && Object.hasOwn(state.accounts,record.from) &&
       referenceOK(record.reference) && safe(record.createdAt) && record.createdAt <= state.timestamp);
   }
-  function add(symbol, units) {
+  function add(symbol:string, units:number) {
     invariant(safe(units));
     if (symbol === 'OTH') {
       held.oth += units;
@@ -185,8 +185,8 @@ export function checkCommerce(state) {
     for (const [id,s] of Object.entries<Records.Stream>(state.streams)) {
       funding(id,s);
       invariant(Object.keys(s).length === 13 && validPeriod(s.createdAt,s.startsAt,s.cliffAt,s.endsAt));
-      invariant(safe(s.claimed) && s.amount <= (s.symbol === 'OTH' ? state.issued :
-        symbolExists(state,s.symbol) && (state.tokens[s.symbol].initialSupply ?? state.tokens[s.symbol].supply)));
+      invariant(safe(s.claimed) && (s.symbol === 'OTH' ? s.amount <= state.issued :
+        symbolExists(state,s.symbol) && s.amount <= (state.tokens[s.symbol].initialSupply ?? state.tokens[s.symbol].supply)));
       if (s.claimed === 0) invariant(s.lastClaim === null && s.lastClaimAt === null);
       else {
         accept(s.lastClaim);

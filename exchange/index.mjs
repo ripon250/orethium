@@ -6,8 +6,8 @@ import {validAddress} from '../sdk/index.mjs';
 import {connectExchange} from '../sdk/exchange.mjs';
 import {canonical, check} from '../network/protocol.mjs';
 
-const hex = s => typeof s==='string' && /^[0-9a-f]{64}$/.test(s);
-const positive = n => Number.isSafeInteger(n) && n>0;
+const hex = (s) => typeof s==='string' && /^[0-9a-f]{64}$/.test(s);
+const positive = (n) => typeof n==="number" && Number.isSafeInteger(n) && n>0;
 const format = 'OTH-DEPOSITS-1';
 function unique(items, validate, min, max) {
   check(Array.isArray(items) && items.length>=min && items.length<=max &&
@@ -85,11 +85,11 @@ export function openIndex(file,config,{readOnly=false}={}) {
   try {
     db.exec('PRAGMA trusted_schema=OFF; PRAGMA busy_timeout=2500; PRAGMA synchronous=FULL;');
     loadPolicy();
-    check(db.prepare('PRAGMA quick_check').get().quick_check==='ok' &&
+    check(db.prepare('PRAGMA quick_check').get()?.quick_check==='ok' &&
       !db.prepare('PRAGMA foreign_key_check').get(),'Invalid local index');
     const initial=db.prepare('SELECT * FROM blocks WHERE height=0').get();
     check(initial?.hash===p.genesis && initial.deliveries===0 &&
-      db.prepare('SELECT count(*) = max(height)+1 AS ok FROM blocks').get().ok===1 &&
+      db.prepare('SELECT count(*) = max(height)+1 AS ok FROM blocks').get()?.ok===1 &&
       !db.prepare('SELECT 1 FROM blocks b WHERE b.deliveries != (SELECT COUNT(*) FROM events WHERE height=b.height) LIMIT 1').get(),
       'Missing deposit records. Rebuild separately from genesis');
   } catch(error) { db.close(); throw error }
@@ -121,8 +121,9 @@ export function openIndex(file,config,{readOnly=false}={}) {
     try {
       if(typeof stored.payload!=='string'||typeof seq!=='number')throw Error('Invalid stored payload');
       const credit=JSON.parse(stored.payload);
+      check(positive(stored.height)&&hex(hash),"Invalid delivery block");
       const expected=rowFor(credit,{height:stored.height,hash});
-      check(positive(seq) && Object.keys(expected).every(k=>expected[k]===stored[k]),'Delivery fields differ');
+      check(positive(seq) && Object.entries(expected).every(([k,v])=>v===stored[k]),'Delivery fields differ');
       return {...credit,seq,internal:!!stored.internal};
     } catch(cause) {
       throw Error('Inconsistent deposit record. Verify the journal before use',{cause});

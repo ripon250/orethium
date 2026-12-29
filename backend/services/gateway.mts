@@ -1,3 +1,4 @@
+import type {Block} from '../network/protocol.mjs';
 import { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { validAddress, SUPPLY } from '../ledger/index.mjs';
@@ -7,20 +8,20 @@ function openGateway(file:string, network:string) {
   db.exec(
     'CREATE TABLE IF NOT EXISTS invoices(id TEXT PRIMARY KEY,network TEXT NOT NULL,recipient TEXT NOT NULL,units INTEGER NOT NULL,reference TEXT NOT NULL,created INTEGER NOT NULL,afterHeight INTEGER NOT NULL,UNIQUE(network,recipient,reference)) STRICT',
   );
-  function list(blocks, recipient, id) {
+  function list(blocks:Block[], recipient:string|null, id?:string|null) {
     const entries = id
       ? [db.prepare('SELECT * FROM invoices WHERE network=? AND id=?').get(network, id)]
-          .filter(x=>x&&(!recipient||recipient===x.recipient))
+          .filter((x):x is NonNullable<typeof x>=>x!==undefined&&(!recipient||recipient===x.recipient))
       : db
           .prepare('SELECT * FROM invoices WHERE network=? AND recipient=? ORDER BY created DESC')
           .all(network, recipient);
-    const byMemo = new Map(
+    const byMemo = new Map<string|undefined,{afterHeight:number,units:number,recipient:string,memo:string,payments:{id:string,height:number,from:string,at:number}[]}>(
       entries.map((x) => {
         if (typeof x.id !== 'string' || typeof x.afterHeight !== 'number' ||
             typeof x.units !== 'number' || typeof x.recipient !== 'string')
           throw Error('Invalid stored invoice');
         const memo = 'OTH-' + x.id;
-        return [memo, { ...x, afterHeight:x.afterHeight, units:x.units, recipient:x.recipient, memo, payments: [] }];
+        return [memo, { ...x, afterHeight:x.afterHeight, units:x.units, recipient:x.recipient, memo, payments: [] as {id:string,height:number,from:string,at:number}[] }];
       }),
     );
     for (const b of blocks) {
@@ -30,7 +31,7 @@ function openGateway(file:string, network:string) {
         if (
           inv &&
           b.height > inv.afterHeight &&
-          (a.type==='multiTransfer' ? a.payments.some(p=>p.amount===inv.units && p.to===inv.recipient)
+          (a.type==='multiTransfer' ? a.payments!.some(p=>p.amount===inv.units && p.to===inv.recipient)
             : ['transfer', 'relay','requestPay'].includes(a.type) && a.amount===inv.units && a.to===inv.recipient)
         ) {
           inv.payments.push({ id: tx.id, height: b.height, from: tx.from, at: b.timestamp });
@@ -47,7 +48,7 @@ function openGateway(file:string, network:string) {
       db.close();
     },
     list,
-    create(input, height) {
+    create(input:{recipient:string,units:number,reference:string}, height:number) {
       const { recipient, units } = input,
         reference = typeof input.reference === 'string' ? input.reference.trim() : '';
       if (
@@ -65,7 +66,7 @@ function openGateway(file:string, network:string) {
         .get(network, recipient, reference);
       if (exists) {
         if (exists.units !== units) throw Error('Reference already used for a different amount');
-        return exists.id;
+        return exists.id as string;
       }
       db.prepare('INSERT INTO invoices VALUES(?,?,?,?,?,?,?)').run(
         id,

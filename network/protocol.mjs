@@ -1,3 +1,5 @@
+
+
 // Only deterministic, JSON-serializable values enter the ledger or journal.
 import { HybridVerifier, FAST, isHybrid, signatureSize, parseEnvelope } from '../ledger/envelope.mjs';
 import { createHash, createPublicKey, sign, verify } from 'node:crypto';
@@ -33,11 +35,12 @@ export function canonical(value) {
     typeof value === 'object' &&
     [Object.prototype, null].includes(Object.getPrototypeOf(value))
   ) {
+    const record = value;
     return (
       '{' +
       Object.keys(value)
         .sort()
-        .map((key) => JSON.stringify(key) + ':' + canonical(value[key]))
+        .map((key) => JSON.stringify(key) + ':' + canonical(record[key]))
         .join(',') +
       '}'
     );
@@ -96,6 +99,7 @@ export function committee(keys) {
 
 export function validatorSignature(key, bytes) {
   if (key.asymmetricKeyType === 'ml-dsa-65') return sign(null, bytes, key).toString('base64');
+  check('sign' in key, 'Unknown validator signing key');
   return key.sign(bytes);
 }
 export function verifyValidator(key, message, encoded) {

@@ -1,3 +1,5 @@
+// These are the allowable wire fields across the different operations.
+// Each operation verifies the exact subset before accepting the local record.
 import { DatabaseSync } from 'node:sqlite';
 
 const scope = 'Single-host test log. Aliases are unverified. No payment, vote, deployment or external report.';
@@ -57,11 +59,11 @@ function proposal(kind, data) {
   requireValue(Number.isSafeInteger(data.height) && data.height > 0, 'Enter a positive target height');
   return { ...base, version: data.version, height: data.height, rollback: clean(data.rollback, 'rollback plan', 320, 5, true) };
 }
-const proposalFields = kind => ['title', 'details', ...(kind === 'grant' ? ['amountOTH', 'milestone'] : ['version', 'height', 'rollback'])];
+const proposalFields = (kind) => ['title', 'details', ...(kind === 'grant' ? ['amountOTH', 'milestone'] : ['version', 'height', 'rollback'])];
 
 function change(board, data, time) {
   const { op } = data;
-  const tester = id => requireValue(board.testers.some(t => t.id === id), 'Select a tester from this local log');
+  const tester = (id) => requireValue(board.testers.some(t => t.id === id), 'Select a tester from this local log');
   if (op === 'review' || op === 'revise') {
     const item = [...board.findings, ...board.grants, ...board.upgrades].find(i => i.id === data.id);
     requireValue(item, 'Unknown local ticket or draft');
@@ -105,7 +107,7 @@ function change(board, data, time) {
     exact(data, ['alias', 'focus']);
     const alias = clean(data.alias, 'alias', 32, 2);
     requireValue(/^[a-zA-Z0-9][a-zA-Z0-9._ -]*$/.test(alias), 'Use letters, numbers, spaces, dots, hyphens or underscores');
-    requireValue(!rows.some(t => t.alias.toLowerCase() === alias.toLowerCase()), 'This tester alias already exists');
+    requireValue(!board.testers.some(t => t.alias.toLowerCase() === alias.toLowerCase()), 'This tester alias already exists');
     return { ...base, alias, focus: oneOf(data.focus, ['wallet', 'network', 'contracts', 'apps', 'review']) };
   }
   tester(data.testerId);
@@ -137,7 +139,8 @@ export function openCommunity(file, network) {
         if (!result.revision) result.revision = row.revision;
         const item = JSON.parse(row.body);
         if (item.kind !== 'tester') item.moves = moves[item.kind === 'finding' ? 'finding' : 'proposal'][item.status].slice();
-        result[types[item.kind]].push(item);
+        if (item.kind === 'tester') result.testers.push(item);
+        else result[types[item.kind]].push(item);
       }
       return result;
     }

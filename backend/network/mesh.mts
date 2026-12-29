@@ -1,5 +1,10 @@
-type PeerReply = {storage?:{checkpointHeight:number},nextLeader?:number,lastLeader?:number,retainedFrom?:number,traffic?:object,height:number,links:number[],hash?:string,tip?:string,port?:number,publicKey?:string,
-  timestamp?:number,stateRoot?:string,txs?:unknown[],votes?:unknown[],pending?:object};
+import type {Block, Committee, Proposal} from './protocol.mjs';
+import type {Transaction, DevState} from '../records.mjs';
+import type {SupervisorReplies} from './mesh-validator.mjs';
+type PeerReply = Pick<SupervisorReplies['status'],'height'|'links'> & Partial<SupervisorReplies['status']>;
+type ProjectionTask = Promise<{state:DevState; block:Proposal}|null>;
+type Preview = {parent:string;timestamp:number};
+
 // Supervisor for a single-host test network. Only enrolled validator workers
 // receive private signing keys. This process does not construct proposals,
 // gather individual votes or send certificates to validators.
@@ -23,13 +28,13 @@ class Process {
   declare child?: import('node:child_process').ChildProcess;
   declare info:PeerReply;
   declare exited:Promise<void>;
-  declare request:(op:string,data?:unknown)=>Promise<PeerReply>;
+  declare request:<K extends keyof SupervisorReplies>(op:K,data?:unknown)=>Promise<SupervisorReplies[K]>;
 
   /** @type {string | undefined} */
-  error;
+  error:string|undefined;
   /** @type {((draft: {parent:string, timestamp:number}) => void) | null} */
-  preview = null;
-  constructor(id) {
+  preview:((draft:Preview)=>void)|null = null;
+  constructor(id:number) {
     this.id=id;
     this.info={height:0,links:[]};
     this.online=false;
@@ -43,9 +48,9 @@ class Process {
       execArgv:['--no-warnings'],windowsHide:true,stdio:['ignore','ignore','inherit','ipc']
     });
     let seq=0;
-    const pending=new Map();
+    const pending=new Map<number,{resolve(value:unknown):void;reject(error:Error):void}>();
     this.exited=new Promise<void>(done=>{
-      const ended=error=>{
+      const ended=(error:Error)=>{
         if (this.child===child) {this.child=undefined;this.online=false;}
         for (const q of pending.values()) q.reject(error);
         pending.clear();
@@ -71,16 +76,16 @@ class Process {
         return;
       }
       if(!('seq' in packet) || !Number.isSafeInteger(packet.seq))return;
-      const job=pending.get(packet.seq);
+      const job=pending.get(packet.seq as number);
       if (!job) return;
-      pending.delete(packet.seq);
+      pending.delete(packet.seq as number);
       if ('error' in packet || !('result' in packet)) {
         const reason='error' in packet && typeof packet.error==='string' && packet.error ?
           packet.error : 'Invalid validator response';
         job.reject(new Error(reason));
       } else job.resolve(packet.result);
     });
-    this.request=(op,data)=>new Promise((accept,reject)=>{
+    this.request=<K extends keyof SupervisorReplies>(op:K,data?:unknown)=>new Promise<SupervisorReplies[K]>((accept,reject)=>{
       check(child.connected,'Validator '+this.id+' is offline');
       const n=++seq;
       const timer=setTimeout(()=>{
@@ -88,7 +93,7 @@ class Process {
         reject(new Error('Validator '+this.id+' timed out on '+op));
       },op==='init'||op==='sync'?120000:45000);
       pending.set(n,{
-        resolve:v=>{clearTimeout(timer);accept(v);},
+        resolve:v=>{clearTimeout(timer);accept(v as SupervisorReplies[K]);},
         reject:e=>{clearTimeout(timer);reject(e);}
       });
       child.send({seq:n,op,data},e=>{
@@ -107,9 +112,12 @@ class Process {
   }
 }
 
-/** @param {{dir:string, genesis:object|((keys:string[])=>object), vault?:{derive:(role:string)=>Buffer},
- * hybridValidators?:boolean|number, validatorCount?:number, history?:{hotBlocks?:number,pruneEvery?:number}}} options */
-export async function openMesh({dir,genesis,vault,hybridValidators=false,validatorCount=4,history:requested}:{dir:string,genesis:object|((keys:string[])=>object),vault?:{derive:(role:string)=>Buffer},hybridValidators?:boolean|number,validatorCount?:number,history?:{hotBlocks?:number,pruneEvery?:number}}) {
+/**
+ * @typedef {import('../backend/records.mjs').DevState} GenesisState
+ * @param {{dir:string, genesis:GenesisState|ReturnType<typeof import("../ledger/index.mjs").createGenesis>|((keys:string[])=>GenesisState|Promise<GenesisState>), vault?:{derive:(role:string)=>Buffer},
+ * hybridValidators?:boolean|number, validatorCount?:number, history?:{hotBlocks?:number,pruneEvery?:number}}} options
+ */
+export async function openMesh({dir,genesis,vault,hybridValidators=false,validatorCount=4,history:requested}:{dir:string,genesis:DevState|((keys:string[])=>DevState|Promise<DevState>),vault?:{derive:(role:string)=>Buffer},hybridValidators?:boolean|number,validatorCount?:number,history?:{hotBlocks?:number,pruneEvery?:number}}) {
   const ids=committeeIds(validatorCount),threshold=quorumFor(validatorCount);
   check(validatorCount===4 || hybridValidators===FAST,'Seven validators require hybrid suite 04');
   const settings=historyOptions(requested);
@@ -122,20 +130,20 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
   const manifest=join(dir,'committee.json');
   const guard=new DatabaseSync(join(dir,'mesh.lock.sqlite'));
   const peers=ids.map(id=>new Process(id));
-  const member=id=>{
+  const member=(id:number)=>{
     check(ids.includes(id),'Unknown validator');
     return peers[id-1];
   };
   const active=()=>peers.filter(p=>p.online);
-  const secrets=ids.map(()=>({}));
+  const secrets:Record<number,string>[]=ids.map(()=>({}));
   for (const i of ids) for (const j of ids) {
     if (i<j) secrets[i-1][j]=secrets[j-1][i]=randomBytes(32).toString('base64');
   }
-  let initial,publicKeys,keys,groups=[[...ids]],mirror,closed=false,closing;
-  let history;
+  let initial:DevState,publicKeys:string[],keys:Committee,groups=[[...ids]],mirror:DevState,closed=false,closing:Promise<void>|undefined;
+  let history:Projection;
   const tip=()=>history.tip;
-  const cohort=p=>groups.find(list=>list.includes(p.id));
-  const neighbors=p=>cohort(p).filter(id=>id!==p.id && member(id).online).sort((a,b)=>a-b);
+  const cohort=(p:Process)=>groups.find(list=>list.includes(p.id))!;
+  const neighbors=(p:Process)=>cohort(p).filter(id=>id!==p.id && member(id).online).sort((a,b)=>a-b);
   function ready() {
     return active().filter(p=>p.info.links.length>=threshold-1 && p.info.height===tip().height);
   }
@@ -159,20 +167,20 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
     await Promise.allSettled(peers.map(p=>p.stop()));
     guard.close();
   }
-  function identify(p,enroll) {
+  function identify(p:Process,enroll:boolean) {
     p.launch();
     const subkey=vault?.derive('validator-'+p.id);
     try{return p.request('identify',{dir,index:p.id,enroll,hybridValidators,validatorCount,
       prunable:settings.pruneEvery>0 && !archives.includes(p.id),box:subkey?.toString('base64')})}finally{subkey?.fill(0)}
   }
-  async function initialize(p) {
+  async function initialize(p:Process) {
     p.info=await p.request('init',{genesis:initial,publicKeys,secrets:secrets[p.id-1],
       history:settings,prunable:!archives.includes(p.id)});
     p.online=true;
     p.error=undefined;
   }
-  async function verifyCheckpoint(p) {
-    const height=p.info.storage.checkpointHeight;
+  async function verifyCheckpoint(p:Process) {
+    const height=p.info.storage!.checkpointHeight;
     if (!height) return;
     const anchor=await p.request('proof',height);
     verifyCertificate(keys,anchor);
@@ -194,11 +202,11 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
       return p.online && p.info.height===height && p.info.hash===hash && !p.info.pending;
     })) return;
     const eligible=active().filter(p=>!archives.includes(p.id) && !p.info.pending &&
-      p.info.hash===hash && height-p.info.storage.checkpointHeight>=settings.pruneEvery);
+      p.info.hash===hash && height-p.info.storage!.checkpointHeight>=settings.pruneEvery);
     if (!eligible.length) return;
     // Re-read the durable bodies and every vote in the segment about to leave
     // each pruned validator. Cached heads alone do not establish retention.
-    history.confirmArchives(archives,Math.min(...eligible.map(p=>p.info.retainedFrom)),height);
+    history.confirmArchives(archives,Math.min(...eligible.map(p=>p.info.retainedFrom!)),height);
     await Promise.all(eligible.map(async p=>{p.info=await p.request('checkpoint',{height,hash});}));
   }
   async function poll() {
@@ -219,12 +227,12 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
   }
   // The supervisor maintains a read-only projection for synchronous HTTP
   // queries. It only reads complete certificates already committed by a peer.
-  async function refresh(projected?) {
+  async function refresh(projected?:ProjectionTask|null) {
     await poll();
-    const sources=active().sort((a,b)=>b.info.height-a.info.height || a.info.retainedFrom-b.info.retainedFrom);
+    const sources=active().sort((a,b)=>b.info.height-a.info.height || a.info.retainedFrom!-b.info.retainedFrom!);
     if (!sources.length) return;
     while (tip().height<sources[0].info.height) {
-      const source=sources.find(p=>p.info.height>tip().height && p.info.retainedFrom<=tip().height+1);
+      const source=sources.find(p=>p.info.height>tip().height && p.info.retainedFrom!<=tip().height+1);
       check(source,'Missing verified archive for projection');
       // Overlap read-model execution with the validators. Only install
       // a local projection if a real certificate signs the exact same hash.
@@ -252,7 +260,7 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
     try {
       await checkpoint();
     } catch (cause) {
-      throw Error('Pruning failed after certified height '+tip().height+'. Check committed history before retrying. '+cause.message,{cause});
+      throw Error('Pruning failed after certified height '+tip().height+'. Check committed history before retrying. '+(cause instanceof Error ? cause.message : 'Unknown storage error'),{cause});
     }
   }
   function ingress(large=false) {
@@ -303,13 +311,13 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
    * @param {() => Promise<T>} fn
    * @returns {Promise<T>}
    */
-  function serialized(fn) {
+  function serialized<T>(fn:()=>Promise<T>) {
     if (closed || closing) return Promise.reject(new Error('Network closed'));
     const result=queue.then(fn);
     queue=result.then(()=>{},()=>{});
     return result;
   }
-  function partition(sets) {
+  function partition(sets:number[][]) {
     const config=structuredClone(sets);
     return serialized(async()=>{
       check(Array.isArray(config) && config.every(s=>Array.isArray(s) && s.length) &&
@@ -324,28 +332,28 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
     genesis:()=>structuredClone(initial),
     blocks:()=>[...history.iterate()],
     iterateBlocks:(from=0,through=tip().height)=>history.iterate(from,through),
-    block:index=>structuredClone(history.get(index)),
+    block:(index:string|number)=>structuredClone(history.get(index)),
     historyStats:()=>({...settings,cachedBlocks:history.hot.size,archives:[...archives],
       validators:peers.map(p=>({id:p.id,online:p.online,...p.info.storage}))}),
     // Return only copies. Avoid cloning the whole signed chain for a single receipt.
     performance:(now?:number)=>recentPerformance({length:tip().height+1},now,h=>history.get(h)),
     tipHash:()=>tip().hash,
     height:()=>tip().height,
-    account:address=>structuredClone(mirror.accounts[address]),
+    account:(address:string)=>structuredClone(mirror.accounts[address]),
     tip:()=>structuredClone(tip()),
     publicKeys:()=>[...publicKeys],
     status,
     partition,
     heal:()=>partition([[...ids]]),
-    propose(txs) {
+    propose(txs:Transaction[]) {
       const transactions=structuredClone(txs);
       return serialized(async()=>{
         const mismatched=active().some(p=>p.info.height!==tip().height ||
           canonical(p.info.links)!==canonical(neighbors(p)));
         if (mismatched) await reconcile();
-        let committed,projected;
+        let committed:SupervisorReplies["submit"],projected:ProjectionTask|undefined;
         if(Array.isArray(transactions)&&(transactions.length>=8 || (hybridValidators===4 && transactions.length>0))){
-          const start=({parent,timestamp})=>{
+          const start=({parent,timestamp}:Preview)=>{
             if(!projected && parent===tip().hash)
               projected=buildChecked(tip(),mirror,transactions,timestamp,applyBlockAsync).catch(()=>null);
           };
@@ -361,11 +369,11 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
         return structuredClone(block);
       });
     },
-    stop:id=>serialized(async()=>{
+    stop:(id:number)=>serialized(async()=>{
       await member(id).stop();
       await reconcile();
     }),
-    start:id=>serialized(async()=>{
+    start:(id:number)=>serialized(async()=>{
       const p=member(id);
       if (!p.online) {
         await p.stop();
@@ -373,7 +381,7 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
           check(await identify(p,false)===publicKeys[p.id-1],'Validator key mismatch');
           await initialize(p);
           await verifyCheckpoint(p);
-        } catch(e) {p.error=e.message;await p.stop();throw e;}
+        } catch(e) {p.error=e instanceof Error ? e.message : 'Validator restart failed';await p.stop();throw e;}
       }
       await reconcile();
     }),

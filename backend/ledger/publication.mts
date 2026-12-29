@@ -1,3 +1,4 @@
+import type * as Records from '../records.mjs';
 import { createHash } from 'node:crypto';
 import { publicationBytes } from '../web/publication.js';
 import { validAddress } from './signatures.mjs';
@@ -8,7 +9,7 @@ export function checkPublication(action:{recipient?:string,digest:string,size:nu
   if(createHash('sha256').update(bytes).digest('hex')!==action.digest)throw Error('Publication digest mismatch');
 }
 
-export function recordPublication(account:{publishing?:{window:number,bytes:number,posts:number}},action,height:number){
+export function recordPublication(account:{publishing?:{window:number,bytes:number,posts:number}},action:Records.Instruction<'publish'>,height:number){
   checkPublication(action);
   const window=Math.floor((height-1)/256);
   const prior=account.publishing?.window===window?account.publishing:{bytes:0,posts:0};

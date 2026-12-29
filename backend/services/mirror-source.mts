@@ -1,4 +1,9 @@
-import type {PublicReply} from '../records.mjs';
+import type {PublicReply,DevState} from '../records.mjs';
+import type {Lineage} from '../network/operator-handoff.mjs';
+import type {Block} from '../network/protocol.mjs';
+type Provider = string|{origin:string,planPin:string};
+type Metadata = Omit<PublicReply,'genesis'> & {genesis:DevState};
+export type SourcePeer = Awaited<ReturnType<ReturnType<typeof mirrorSources>[number]['probe']>>;
 // Providers supply public data only. Never forward RPC, cookies, client
 // credentials, validator addresses, plan details or redirects to another host.
 import {get as getHTTP} from 'node:http';
@@ -8,13 +13,13 @@ import {check,identity,quorumFor} from '../network/protocol.mjs';
 import {FAST} from '../ledger/envelope.mjs';
 import {handoffHeight,pinnedCommittee} from '../sdk/light10.mjs';
 
-export const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+export const digest=(value:unknown)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const json='application/json';
 
-function read(origin,path,signal,limit=256*1024,type=json){
+function read<T extends object=Metadata>(origin:string,path:string,signal:AbortSignal,limit=256*1024,type=json){
   const url=new URL(path,origin);
   const get=url.protocol==='https:'?getHTTPS:getHTTP;
-  return new Promise<PublicReply>((resolve,reject)=>{
+  return new Promise<T>((resolve,reject)=>{
     // Native HTTP clients omit the browser-only fetch metadata which the
     // operator's local API correctly rejects.
     const req=get(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])},async res=>{
@@ -38,9 +43,9 @@ function read(origin,path,signal,limit=256*1024,type=json){
   });
 }
 
-export function mirrorSources(sources,pin,signal){
+export function mirrorSources(sources:Provider[],pin:string,signal:AbortSignal){
   check(Array.isArray(sources)&&sources.length<=12,'Use up to twelve separate mirror providers');
-  const seen=new Set();
+  const seen=new Set<string>();
   return sources.map((source,index)=>{
     const operator=typeof source!=='string';
     const {origin,planPin}=operator?source:{origin:source,planPin:undefined};
@@ -51,10 +56,13 @@ export function mirrorSources(sources,pin,signal){
     if(operator)check(loopback&&digest(planPin),'Operator access requires a loopback endpoint and plan pin');
     seen.add(origin);
     const route=operator?'/':'/api/';
-    const block=h=>operator?read(origin,'/block/'+h,signal,maxFrame):
-      read(origin,'/api/compact/'+h,signal,maxFrame,blockType);
+    const block=(h:number)=>operator?read<Block>(origin,'/block/'+h,signal,maxFrame):
+      read<Block>(origin,'/api/compact/'+h,signal,maxFrame,blockType);
     async function probe(){
-      const [meta,head]=await Promise.all(['committee','status'].map(p=>read(origin,route+p,signal)));
+      const [meta,head]=await Promise.all([
+        read<Metadata>(origin,route+'committee',signal),
+        read<Omit<PublicReply,'genesis'> & {genesis?:string}>(origin,route+'status',signal)
+      ]);
       const {genesis,keys,generation=0}=meta;
       check(!meta.lineage&&Number.isSafeInteger(generation)&&generation>=0&&generation<=1000&&
         (!generation||operator),'Handoffs require a separately pinned local operator');
@@ -77,11 +85,11 @@ export function mirrorSources(sources,pin,signal){
         head.height<1e15&&digest(tip)&&(!head.genesis||head.genesis===pin),'Inconsistent provider network or head');
       const handoff=async()=>{
         check(operator&&generation>0,'Missing approved generation');
-        const lineage=await read(origin,'/lineage',signal,16*1024*1024);
+        const lineage=await read<Lineage>(origin,'/lineage',signal,16*1024*1024);
         const until=handoffHeight(meta,pin,planPin,lineage);
-        const member=lineage.transitions.at(-1).proposal.members[head.id-1];
+        const member=lineage.transitions.at(-1)!.proposal.members[head.id-1];
         check(until<=head.height&&member.apiPort===head.apiPort,'Wrong operator checkpoint or endpoint');
-        return {generation,planPin,lineage,until};
+        return {generation,planPin:planPin!,lineage,until};
       };
       return {index,block,genesis,keys:rootKeys,activeKeys:keys,group,first,generation,planPin,handoff,
         height:head.height,tip,connected:head.connected!==false};

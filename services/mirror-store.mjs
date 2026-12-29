@@ -15,11 +15,11 @@ import {deliverySymbol} from './settlements.mjs';
 import {packBlock,unpackBlock} from './compact10.mjs';
 import {digest} from './mirror-source.mjs';
 
-const parse=value=>{
+const parse=(value)=>{
   if(typeof value!=='string')throw Error('Missing mirror metadata');
   return JSON.parse(value);
 };
-const decode=row=>row&&unpackBlock(Buffer.from(row.frame));
+const decode=(row)=>row&&unpackBlock(Buffer.from(row.frame));
 const encode=JSON.stringify;
 function start({genesis,keys},pin){
   const {first,group}=pinnedCommittee({genesis,keys},pin);
@@ -90,7 +90,7 @@ export function verifyCommunitySnapshot(input,pin){
 // first instruction is outside a pruned observer's window.
 function deliveryCount(before,block){
   const counts=new Map();
-  const count=a=>!deliverySymbol(a)?0:a.type==='multiTransfer'?a.payments.length:1;
+  const count=(a)=>!deliverySymbol(a)?0:a.type==='multiTransfer'?a.payments.length:1;
   let total=0;
   for(const tx of block.txs){
     const a=tx.action;
@@ -149,7 +149,7 @@ export function mirrorStore({dir,pin,mode,retain}){
       const handoff=history&&parse(history.manifest),prefix=[];
       let budget=256*1024*1024;
       if(history)check(handoff&&Number.isSafeInteger(handoff.until)&&handoff.until>0&&
-        handoff.until<=10000&&handoff.until<=meta.height,'Invalid stored transition boundary');
+        handoff.until<=10000&&typeof meta.height==='number'&&handoff.until<=meta.height,'Invalid stored transition boundary');
       for(const row of db.prepare('SELECT height,hash,frame,state FROM history ORDER BY height').iterate()){
         const block=decode(row);
         check(row.height===expected++&&row.hash===block.hash&&row.height===block.height,'Corrupt or missing mirror history');
@@ -328,10 +328,10 @@ export function mirrorStore({dir,pin,mode,retain}){
   }
   const net={height:()=>view().parent.height,tipHash:()=>view().parent.hash,firstHeight,block,performance,
     generation:()=>view().handoff?.generation??0,
-    committeeAt:h=>view().past.find(entry=>h<=entry.last)?.group??view().group,
+    committeeAt:(h)=>view().past.find(entry=>h<=entry.last)?.group??view().group,
     metadata:()=>structuredClone({genesis:view().genesis,keys:view().keys,
       ...(view().handoff?{generation:view().handoff.generation,pin:view().handoff.planPin}:{})}),
     genesis:()=>structuredClone(view().genesis),state:()=>structuredClone(view().state),publicKeys:()=>view().keys.slice(),
-    account:a=>structuredClone(view().state.accounts[a])};
+    account:(a)=>structuredClone(view().state.accounts[a])};
   return {net,initialized:()=>!!current,close,ingest,importSnapshot,snapshot,activity,historicalState,checkpoint};
 }

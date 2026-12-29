@@ -6,11 +6,11 @@ import {validAddress} from './signatures.mjs';
 import {FAST, isHybrid} from './envelope.mjs';
 
 const DAY = 86_400_000;
-const id = x => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
-const time = x => Number.isSafeInteger(x) && x >= 0;
-const plain = x => x && Object.getPrototypeOf(x) === Object.prototype;
-const check = (ok, message) => { if (!ok) throw Error(message); };
-const validDelay = x => Number.isSafeInteger(x) && x >= 30_000 && x <= 30 * DAY;
+const id = (x:unknown) => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
+const time = (x:number|null): x is number => Number.isSafeInteger(x) && x! >= 0;
+const plain = (x:unknown) => x && Object.getPrototypeOf(x) === Object.prototype;
+const check: Records.Assert = (ok, message) => { if (!ok) throw Error(message); };
+const validDelay = (x:number) => Number.isSafeInteger(x) && x >= 30_000 && x <= 30 * DAY;
 const direct = new Set(['fundService','fundProposal','transfer','sendName','sendToken','transferNft','relay','shieldSend',
   'createEscrow','withdrawSafe','fundStream','fundMilestone','grant','requestPay','offerName']);
 // Contact-only mode fails closed on future actions, especially indirect debits.
@@ -27,20 +27,20 @@ const internal = new Set([
 ]);
 const duringFreeze = new Set(['cancelOrder','shieldCancel','shieldVeto','shieldRemove','revoke','revokeToken',
   'revokeSponsor','cancelRecovery','cancelRotation','cancelPayment']);
-const profile = acc => {
+const profile = (acc:Records.Account) => {
   const current = acc.shield;
   if (current !== null && current !== undefined) return current;
-  const initial = {contacts:{}, restricted:false, exit:null, standby:null, incident:null};
+  const initial:Records.Shield = {contacts:{}, restricted:false, exit:null, standby:null, incident:null};
   acc.shield = initial;
   return initial;
 };
-const frozen = (acc, now) => (acc?.shield?.incident?.endsAt ?? 0) > now;
-function allowTarget(policy, to, now) {
+const frozen = (acc:Records.Account|undefined, now:number) => (acc?.shield?.incident?.endsAt ?? 0) > now;
+function allowTarget(policy:Records.Shield|undefined, to:string|undefined, now:number) {
   if (policy?.restricted) check(validAddress(to) && Object.hasOwn(policy.contacts,to) &&
     policy.contacts[to] <= now, 'Contact-only mode requires an active trusted recipient');
 }
 
-function guard(state, from, a, version) {
+function guard(state:Records.LedgerState, from:string, a:Records.Instruction & {to?:string}, version:number) {
   const now = state.timestamp;
   const sender = state.accounts[from];
   if (frozen(sender, now)) check(duringFreeze.has(a.type), 'Emergency suspension is active');
@@ -78,14 +78,14 @@ function guard(state, from, a, version) {
 
 // A controller must explicitly reapprove contacts and standby authority. A
 // rotation never shortens the delay for turning off contact-only protection.
-export function resetShield(state, owner) {
+export function resetShield(state:Records.LedgerState, owner:string) {
   const policy = state.accounts[owner]?.shield;
   if (!policy) return;
   policy.contacts = {};
   policy.exit = policy.standby = policy.incident = null;
 }
 
-function changeRestriction(p, mode, now, txId, request) {
+function changeRestriction(p:Records.Shield, mode:string, now:number, txId:string, request:string|undefined) {
   if (mode === 'enable') {
     check(!p.restricted && Object.values(p.contacts).some(at => at <= now),
       'Wait for one trusted address to activate before enabling contact-only mode');
@@ -103,7 +103,7 @@ function changeRestriction(p, mode, now, txId, request) {
   }
 }
 
-function standbyAction(state, from, signer, version, txId, a, {fields,changeController,isGuardianKey}) {
+function standbyAction(state:Records.LedgerState, from:string, signer:string, version:number, txId:string, a:Records.Instruction<'shieldEnroll'|'shieldFreeze'|'shieldRecover'>, {fields,changeController,isGuardianKey}:Records.ShieldOps) {
   const now = state.timestamp;
   fields(a, ['owner','id']);
   check(validAddress(a.owner) && from === signer && signer !== a.owner, 'Use the independent standby key directly');
@@ -135,7 +135,11 @@ function standbyAction(state, from, signer, version, txId, a, {fields,changeCont
   }
 }
 
-export function guardAndApplyShield(state, from, signer, version, txId, a, ctx) {
+// Committed payment legs may be checked against the policy without any
+// mutating operations. All other actions require the complete Shield API.
+export function guardAndApplyShield(state:Records.LedgerState, from:string, signer:string, version:number, txId:string, a:Records.PaymentAction, ctx:Record<string,never>):false;
+export function guardAndApplyShield(state:Records.LedgerState, from:string, signer:string, version:number, txId:string, a:Records.Instruction, ctx:Records.ShieldOps):boolean;
+export function guardAndApplyShield(state:Records.LedgerState, from:string, signer:string, version:number, txId:string, a:Records.Instruction, ctx:Records.ShieldOps|Record<string,never>) {
   guard(state, from, a, version);
   if (typeof a.type !== 'string' || !a.type.startsWith('shield')) return false;
   check(state.economy && isHybrid(version), 'Shield requires a network-bound hybrid wallet');
@@ -197,7 +201,7 @@ export function guardAndApplyShield(state, from, signer, version, txId, a, ctx) 
       check(!p.standby && validAddress(a.backup) && a.backup !== from && a.backup !== signer &&
         (state.accounts[a.backup]?.controller ?? a.backup) === a.backup &&
         !ctx.isGuardianKey(state,acc,a.backup) && !Object.values(acc.recovery?.ballots ?? {}).includes(a.backup) &&
-        !(acc.rotation?.expiresAt > now && acc.rotation.newKey === a.backup),
+        !(acc.rotation?.expiresAt! > now && acc.rotation!.newKey === a.backup),
         'Use a new independent standby wallet outside the guardian list and pending replacements');
       p.standby = {id:txId, backup:a.backup, createdAt:now, readyAt:null};
       break;
@@ -206,7 +210,7 @@ export function guardAndApplyShield(state, from, signer, version, txId, a, ctx) 
     case 'shieldFreeze':
     case 'shieldRecover':
       check(version === FAST, 'Standby actions require a suite 04 hybrid key');
-      standbyAction(state, from, signer, version, txId, a, ctx);
+      standbyAction(state, from, signer, version, txId, a, ctx as Records.ShieldOps);
       break;
     case 'shieldVeto': {
       fields(a, ['id']);
@@ -227,7 +231,7 @@ export function guardAndApplyShield(state, from, signer, version, txId, a, ctx) 
   return true;
 }
 
-export function checkShield(state) {
+export function checkShield(state:Records.LedgerState) {
   const now = state.timestamp;
   for (const [owner, acc] of Object.entries<Records.Account>(state.accounts)) {
     if (acc.shield === undefined) continue;

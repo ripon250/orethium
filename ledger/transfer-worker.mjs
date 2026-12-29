@@ -15,6 +15,6 @@ parentPort.on('message', async ({snapshot, txs, height, timestamp}) => {
     }
     parentPort.postMessage({accounts});
   } catch (error) {
-    parentPort.postMessage({error: error.message});
+    parentPort.postMessage({error: error instanceof Error ? error.message : 'Transfer verification failed'});
   }
 });

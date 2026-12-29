@@ -15,7 +15,7 @@ import {openStandalone} from './mesh-validator.mjs';
 import {CIPHER,GROUP,HOST} from '../transport/session.mjs';
 import {openQKD,qkdRequired} from '../transport/qkd.mjs';
 
-const print=data=>console.log(JSON.stringify(data));
+const print=(data)=>console.log(JSON.stringify(data));
 async function password() {
   // Avoid process-list arguments, environment variables and terminal echo.
   const input=process.stdin;
@@ -99,7 +99,7 @@ async function serve(config, participating) {
           }
         }
       } catch (e) {
-        if (e.message!=='Peer is busy') issue='Sync incomplete';
+        if (!(e instanceof Error) || e.message!=='Peer is busy') issue='Sync incomplete';
       } finally { busy=false; }
     }
     if (!stopping) timer=setTimeout(reconcile,650);
@@ -151,7 +151,7 @@ async function serve(config, participating) {
       }
       send(404,{error:'Unknown validator endpoint'});
     } catch (e) {
-      const msg=e instanceof SyntaxError ? 'Malformed JSON' : String(e.message);
+      const msg=e instanceof SyntaxError ? 'Malformed JSON' : e instanceof Error ? String(e.message) : 'Validator unavailable';
       send(400,{error:/SQLITE|ENOENT|EACCES|[a-z]:\\|file:\/\//i.test(msg)
         ? 'Validator unavailable' : msg.slice(0,200)});
     }
@@ -177,7 +177,7 @@ async function serve(config, participating) {
 async function main() {
   const [mode,first,...args]=process.argv.slice(2);
   check(first,'See network/SERVERS.md or network/PRIVATE-HOSTS.md');
-  const sizes=[4,7],fullSet=n=>sizes.includes(n);
+  const sizes=[4,7],fullSet=(n)=>sizes.includes(n);
   if (mode==='plan' && fullSet(args.length-1)) return print(plan(first,args[0],args.slice(1)));
   const dir=resolve(first);
   if (mode==='snapshot' && args.length===1) return print(exportArchive(dir,args[0]));
@@ -201,8 +201,9 @@ async function main() {
   const participating=serving && args[0]==='--participate';
   if(participating) args.shift();
   const withQKD=serving && args.length===2 && args[0]==='--qkd-endpoint';
+  const arity={init:3,'init-private':4,approve:2,serve:0,'serve-private':0};
   check(withQKD || (mode==='retire' && fullSet(args.length-3)) ||
-    ({init:3,'init-private':4,approve:2,serve:0,'serve-private':0})[mode]===args.length,
+    arity[mode]===args.length,
     'Unexpected arguments. See network/SERVERS.md or network/COMMITTEE.md');
   if(serving) check(withQKD || !qkdRequired(dir),'QKD is required for this home. Supply --qkd-endpoint');
   const secret=await password();

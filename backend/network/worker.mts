@@ -1,12 +1,17 @@
+import type {Block, Committee, Proposal, Transition} from './protocol.mjs';
+import type {DevState} from '../records.mjs';
+interface Startup {genesis:DevState; publicKeys:string[]; ledgerModule:string}
 import {generateKeyPairSync,createPrivateKey,createPublicKey,sign} from 'node:crypto';
 import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {Journal} from './journal.mjs';
 import {check,execute,ids,verifyCertificate,voteBytes} from './protocol.mjs';
 
-let id, privateKey, publicKey, journal, tip, state, keys, applyBlock, staged;
+let id:number, privateKey:import('node:crypto').KeyObject, publicKey:string, journal:Journal;
+let tip:Block, state:DevState, keys:Committee, applyBlock:Transition<DevState>;
+let staged:{wire:string;after:DevState;execution:{mode:string;lanes:number}}|undefined;
 const defaultLedger = new URL('../ledger/index.mjs', import.meta.url).href;
-let useTransferExecutor = false, executor, stopping = false;
+let useTransferExecutor = false, executor:ReturnType<typeof import("../ledger/parallel.mjs").openTransferExecutor>|undefined, stopping = false;
 function identify({dir, index, enroll}:{dir:string,index:number,enroll:boolean}) {
   check(!id && ids.includes(index),'Invalid validator bootstrap');
   id = index;
@@ -23,7 +28,7 @@ function identify({dir, index, enroll}:{dir:string,index:number,enroll:boolean})
 }
 const checkpoint = () => ({height:tip.height, hash:tip.hash});
 
-async function executeVote(data) {
+async function executeVote(data:Proposal) {
   if (useTransferExecutor && Array.isArray(data.txs) && data.txs.length >= 8 &&
       data.txs.every(tx => tx?.action?.type === 'transfer')) {
     if (!executor) {
@@ -39,30 +44,32 @@ async function executeVote(data) {
   return {after:execute(tip, state, data, applyBlock), execution:{mode:'serial',lanes:1}};
 }
 
-async function processRequest(op:string, data) {
-  if (op === 'identify') return identify(data);
+async function processRequest(op:string, data:unknown) {
+  if (op === 'identify') return identify(data as Parameters<typeof identify>[0]);
   if (op === 'init') {
-    check(!tip && publicKey === data.publicKeys[id-1],'Validator enrollment mismatch');
-    ({applyBlock} = await import(data.ledgerModule));
-    useTransferExecutor = data.ledgerModule === defaultLedger;
-    const result = journal.replay(data.genesis,data.publicKeys,applyBlock);
-    tip = result.blocks.at(-1);
+    const startup = data as Startup;
+    check(!tip && publicKey === startup.publicKeys[id-1],'Validator enrollment mismatch');
+    ({applyBlock} = await import(startup.ledgerModule));
+    useTransferExecutor = startup.ledgerModule === defaultLedger;
+    const result = journal.replay(startup.genesis,startup.publicKeys,applyBlock);
+    tip = result.blocks.at(-1)!;
     state = result.state;
     keys = result.keys;
     return checkpoint();
   }
   check(tip,'Validator has not initialized');
   if (op === 'vote') {
+    const proposal = data as Proposal;
     const now = Date.now();
-    check(!('votes' in data) && Number.isSafeInteger(data.timestamp) && data.timestamp <= now+30000 &&
-      (data.timestamp >= now-30000 || journal.pendingInfo()?.hash === data.hash), 'Invalid live proposal');
-    const {after,execution} = await executeVote(data);
-    journal.reserve(data);
+    check(!('votes' in proposal) && Number.isSafeInteger(proposal.timestamp) && proposal.timestamp <= now+30000 &&
+      (proposal.timestamp >= now-30000 || journal.pendingInfo()?.hash === proposal.hash), 'Invalid live proposal');
+    const {after,execution} = await executeVote(proposal);
+    journal.reserve(proposal);
     staged = {wire:JSON.stringify(data),after,execution};
-    return {id, signature:sign(null, voteBytes(id,data.hash),privateKey).toString('base64')};
+    return {id, signature:sign(null, voteBytes(id,proposal.hash),privateKey).toString('base64')};
   }
   if (op === 'commit') {
-    for (const block of data) {
+    for (const block of data as Block[]) {
       verifyCertificate(keys,block);
       const {votes,...body} = block;
       // Reuse the previously verified transition only for an identical body.
@@ -85,9 +92,9 @@ async function shutdown() {
   await executor?.close();
   process.exit(0);
 }
-function respond(message) {
+function respond(message:object) {
   if (!process.connected) return shutdown();
-  process.send(message,error=>{if (error) shutdown();});
+  process.send!(message,error=>{if (error) shutdown();});
 }
 let queue = Promise.resolve();
 process.on('message', ({seq,op,data}) => {
@@ -96,9 +103,9 @@ process.on('message', ({seq,op,data}) => {
       const result = await processRequest(op,data);
       // Diagnostics travel only on the IPC envelope. They are neither a part
       // of the signed vote nor included in persistent blocks or public RPCs.
-      respond({seq,result,...(op==='vote' ? {execution:staged.execution} : {})});
+      respond({seq,result,...(op==='vote' ? {execution:staged!.execution} : {})});
     } catch(e) {
-      respond({seq,error:e.message || 'Validator error'});
+      respond({seq,error:(e instanceof Error && e.message) || 'Validator error'});
     }
   });
 });

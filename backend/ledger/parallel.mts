@@ -1,3 +1,4 @@
+import type * as Records from '../records.mjs';
 // Validator live-vote path for disjoint batches. The coordinator and durable
 // replay independently run the serial reference in index.mjs.
 import {Worker} from 'node:worker_threads';
@@ -6,9 +7,9 @@ import {applyBlock, applyBlockAsync, checkSupply, checkTransactionList} from './
 
 // Connect transfers that share either endpoint, including indirect overlaps.
 // All transactions in any connected component must stay in source order.
-function partition(txs:{from:string,action:{to:string}}[], limit:number) {
+function partition(txs:Records.TransferJob['txs'], limit:number) {
   const parent = txs.map((_, i) => i);
-  function root(i) {
+  function root(i:number) {
     while (parent[i] !== i) {
       parent[i] = parent[parent[i]];
       i = parent[i];
@@ -18,17 +19,17 @@ function partition(txs:{from:string,action:{to:string}}[], limit:number) {
   const first = new Map<string,number>();
   for (const [i, t] of txs.entries()) {
     for (const address of [t.from, t.action.to]) {
-      if (first.has(address)) parent[root(i)] = root(first.get(address));
+      if (first.has(address)) parent[root(i)] = root(first.get(address)!);
       else first.set(address, i);
     }
   }
-  const groups = new Map();
+  const groups = new Map<number,typeof txs>();
   for (const [i, t] of txs.entries()) {
     const id = root(i);
     if (!groups.has(id)) groups.set(id, []);
-    groups.get(id).push(t);
+    groups.get(id)!.push(t);
   }
-  const lanes = Array.from({length: Math.min(limit, groups.size)}, () => []);
+  const lanes = Array.from({length: Math.min(limit, groups.size)}, ():typeof txs => []);
   for (const group of [...groups.values()].sort((a,b) => b.length - a.length)) {
     const lane = lanes.reduce((best, next) => next.length < best.length ? next : best);
     lane.push(...group);
@@ -38,22 +39,22 @@ function partition(txs:{from:string,action:{to:string}}[], limit:number) {
 
 function launch() {
   const worker = new Worker(new URL('./transfer-worker.mjs', import.meta.url), {execArgv: []});
-  let pending, failure;
-  const stop = err => {
+  let pending:{reject:(err:unknown)=>void;resolve:(accounts:Records.Table<Records.Account>)=>void}|undefined, failure:unknown;
+  const stop = (err:unknown) => {
     failure = err;
     pending?.reject(err);
     pending = undefined;
   };
   worker.on('error', stop);
   worker.on('exit', () => stop(new Error('Transfer worker stopped')));
-  worker.on('message', result => {
-    if (result.error) pending.reject(new Error(result.error));
-    else pending.resolve(result.accounts);
+  worker.on('message', (result:{error?:string;accounts:Records.Table<Records.Account>}) => {
+    if (result.error) pending!.reject(new Error(result.error));
+    else pending!.resolve(result.accounts);
     pending = undefined;
   });
   return {
-    run(job) {
-      return new Promise((resolve, reject) => {
+    run(job:Records.TransferJob) {
+      return new Promise<Records.Table<Records.Account>>((resolve, reject) => {
         if (failure) return reject(failure);
         pending = {resolve, reject};
         try {
@@ -69,16 +70,16 @@ function launch() {
 
 export function openTransferExecutor({workers = Math.min(4, availableParallelism())} = {}) {
   if (!Number.isInteger(workers) || workers < 1 || workers > 8) throw new Error('Use 1–8 transfer workers');
-  let pool, busy = false, closed = false;
+  let pool:ReturnType<typeof launch>[]|undefined, busy = false, closed = false;
   return {
-    async run(snapshot, txs, height, timestamp) {
+    async run<State extends Records.LedgerState>(snapshot:State, txs:Records.Transaction[], height:number, timestamp:number) {
       if (closed) throw new Error('Transfer executor is closed');
       if (busy) throw new Error('A block is already in progress');
       const serial = () => ({mode: 'serial', lanes: 1, state: applyBlock(snapshot, txs, height, timestamp)});
       if (workers === 1 || !Array.isArray(txs) || txs.length < 2 || txs.length > 4096 ||
           !txs.every(tx => tx?.action?.type === 'transfer' && typeof tx.from === 'string' &&
             typeof tx.action.to === 'string')) return serial();
-      const {lanes, components, addresses} = partition(txs, workers);
+      const {lanes, components, addresses} = partition(txs as Records.TransferJob['txs'], workers);
       if (lanes.length < 2) {
         if (txs.length < 8) return serial();
         // A ring or single merchant has one state dependency group. Check all
@@ -98,8 +99,8 @@ export function openTransferExecutor({workers = Math.min(4, availableParallelism
         // Wait even for failed batches, so no stale worker response can be
         // mistaken for an answer to the next batch.
         const results = await Promise.allSettled(lanes.map((lane, i) =>
-          pool[i].run({snapshot, txs: lane, height, timestamp})));
-        const updates = new Map();
+          pool![i].run({snapshot, txs: lane, height, timestamp})));
+        const updates = new Map<string,Records.Account>();
         for (const result of results) {
           if (result.status === 'rejected') throw result.reason;
           for (const [key, account] of Object.entries(result.value)) {
@@ -110,7 +111,7 @@ export function openTransferExecutor({workers = Math.min(4, availableParallelism
         // Preserve first-touch order for new accounts as in the serial path.
         for (const addr of addresses) {
           if (!updates.has(addr)) throw new Error('Missing transfer result');
-          state.accounts[addr] = updates.get(addr);
+          state.accounts[addr] = updates.get(addr)!;
         }
         checkSupply(state);
         return {state, mode: 'parallel', lanes: lanes.length, components};

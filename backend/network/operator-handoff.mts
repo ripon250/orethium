@@ -1,4 +1,16 @@
-type OperatorPlan = {pin:string, generation:number,network:string,members:object[],keys:string[], genesis:object};
+import type { Approval, Enrollment, OperatorPlan } from './server-ceremony.mjs';
+import type { Block, Committee } from './protocol.mjs';
+import type { DevState } from '../records.mjs';
+interface Retirement {id:number; target:string; signature:string}
+interface Handoff {proposal:OperatorPlan; approvals:Approval[]; retirements:Retirement[]}
+export interface Lineage {origin:OperatorPlan; transitions:Handoff[]}
+export interface Archive extends Lineage {blocks:Block[]}
+interface View {
+  origin:OperatorPlan; current:OperatorPlan; first:Block; tip:Block;
+  keys:Committee; state:DevState; used:Set<string>;
+}
+type Retain = (block:Block,before:DevState)=>void;
+
 // Cold, two-committee handoff for the standalone validator servers. Operators
 // sign their own last certified tip. No transaction or HTTP command can retire
 // a signer. The receiving committee rebuilds state from genesis, never a dump.
@@ -18,26 +30,26 @@ import {configuration,fingerprint,inspectPlan,inspectApprovals,unlockServer} fro
 import {qkdRequired} from '../transport/qkd.mjs';
 
 const MAX_EXPORT=256*1024*1024;
-const keysOf=p=>p.members.map(m=>m.publicKey);
-const filename=(dir,id)=>join(dir,'validator-'+id+'.sqlite');
-const pin=s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
-const same=(a,b)=>canonical(a)===canonical(b);
-const ordered=files=>files.map(path=>read(path)).sort((a,b)=>a.id-b.id);
-const checked=(value,keys)=>check(value && Object.getPrototypeOf(value)===Object.prototype &&
+const keysOf=(p:OperatorPlan)=>p.members.map(m=>m.publicKey);
+const filename=(dir:string,id:number)=>join(dir,'validator-'+id+'.sqlite');
+const pin=(s:unknown)=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
+const same=(a:unknown,b:unknown)=>canonical(a)===canonical(b);
+const ordered=(files:string[])=>files.map(path=>read(path)).sort((a,b)=>a.id-b.id);
+const checked=(value:object,keys:string[])=>check(value && Object.getPrototypeOf(value)===Object.prototype &&
   same(Object.keys(value).sort(),keys.sort()),'Unexpected handoff fields');
-function read(path,max=512*1024) {
+function read(path:string,max=512*1024) {
   const stat=statSync(path);
   check(stat.isFile() && stat.size<=max,'Invalid or oversized handoff file');
   const raw=readFileSync(path);
   check(raw.length<=max,'Handoff file too large');
   return JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(raw));
 }
-function save(path,data) {
+function save(path:string,data:unknown) {
   const bytes=Buffer.from(JSON.stringify(data)+'\n');
   check(bytes.length<=MAX_EXPORT,'Export exceeds the 256 MiB rehearsal bound');
   writeFileSync(path,bytes,{flag:'wx',mode:0o600});
 }
-function exclusive(dir,task) {
+function exclusive<T>(dir:string,task:()=>T) {
   check(existsSync(join(dir,'enrollment.json')),'Missing operator enrollment');
   const owner=new DatabaseSync(join(dir,'server-owner.sqlite'));
   try {
@@ -46,15 +58,15 @@ function exclusive(dir,task) {
     return task();
   } finally { owner.close(); }
 }
-function endorsement(id,target) {
+function endorsement(id:number,target:string) {
   return Buffer.from('ORETHIUM/OPERATOR-HANDOFF/1/RETIRE\0'+id+'\0'+target);
 }
-function approvalHash(proposal,approvals) {
+function approvalHash(proposal:OperatorPlan,approvals:Approval[]) {
   check(Array.isArray(approvals) && approvals.length===proposal.members.length,'All successor approvals required');
   inspectApprovals({proposal,approval:approvals[0]},approvals);
   return createHash('sha3-256').update(canonical({pin:fingerprint(proposal),approvals})).digest('hex');
 }
-function authorize(votes,target,keys) {
+function authorize(votes:Retirement[],target:string,keys:Committee) {
   const ids=committeeIds(keys.length),threshold=quorumFor(keys.length);
   check(Array.isArray(votes) && votes.length>=threshold && votes.length<=ids.length,
     'Retirement needs '+(threshold===3?'three':'five')+' distinct outgoing approvals');
@@ -68,16 +80,16 @@ function authorize(votes,target,keys) {
     seen.add(id);
   }
 }
-function track(plan,used) {
+function track(plan:OperatorPlan,used:Set<string>) {
   for(const member of plan.members) {
     const {parts}=parseEnvelope(Buffer.from(member.publicKey,'base64'),'publicKey',FAST);
-    for (const id of [member.kem,...parts.map(p=>Buffer.from(p).toString('base64'))]) {
+    for (const id of [member.kem,...parts.map((p:Uint8Array)=>Buffer.from(p).toString('base64'))]) {
       check(!used.has(id),'A retired signing component or KEM key cannot rejoin');
       used.add(id);
     }
   }
 }
-function specification(view,members) {
+function specification(view:View,members:Enrollment[]) {
   const sequence=(view.current.previous?.sequence??0)+1;
   const contents=canonical({format:'ORETHIUM/COMMITTEE-MANDATE/1',plan:fingerprint(view.current),
     network:view.origin.network,sequence,members})+'\n';
@@ -86,7 +98,7 @@ function specification(view,members) {
     summary:'Replace all '+(members.length===4?'four':'seven')+' validator signers. Require stake approval for this and all later replacements.',digest};
   return {contents,action};
 }
-export function mandate(file,expectedPin,out,cards) {
+export function mandate(file:string,expectedPin:string,out:string,cards:string[]) {
   // The ballot commits to candidates and generation, independent of the
   // eventual height. The final plan also binds the exact certified checkpoint.
   const view=replayArchive(read(file,MAX_EXPORT),expectedPin);
@@ -98,8 +110,8 @@ export function mandate(file,expectedPin,out,cards) {
   writeFileSync(out,contents,{flag:'wx',mode:0o600});
   return {network:view.origin.network,action,incoming:keysOf(group).map(identity)};
 }
-function requireMandate(view,proposal) {
-  const id=proposal.previous.mandate;
+function requireMandate(view:View,proposal:OperatorPlan) {
+  const id=proposal.previous!.mandate;
   if(id===undefined) {
     check(!view.current.previous?.mandate,'Stake approval cannot be removed');
     return;
@@ -110,7 +122,7 @@ function requireMandate(view,proposal) {
   check(p.total>0 && p.yes*3>=p.total*2 && view.state.timestamp>=p.reviewAt,
     'Mandate needs two thirds of snapshot stake and the completed review interval');
 }
-function checkpoint(view,mandateId) {
+function checkpoint(view:View,mandateId?:string) {
   const {origin,current,tip}=view;
   check(tip.height>0 && tip.height%EPOCH_LENGTH===0 && tip.height>(current.previous?.height??0),
     'The certified tip must end a fresh staking epoch');
@@ -118,7 +130,7 @@ function checkpoint(view,mandateId) {
     sequence:(current.previous?.sequence??0)+1,height:tip.height,hash:tip.hash,
     ...(mandateId!==undefined?{mandate:mandateId}:{})};
 }
-function inspectSuccessor(view,proposal,approvals) {
+function inspectSuccessor(view:View,proposal:OperatorPlan,approvals:Approval[]) {
   const {origin}=view;
   check(proposal.previous && same(proposal.previous,checkpoint(view,proposal.previous.mandate)) && proposal.treasury===origin.treasury &&
     proposal.network===origin.network && proposal.genesisHash===origin.genesisHash &&
@@ -129,7 +141,7 @@ function inspectSuccessor(view,proposal,approvals) {
   track(proposal,view.used);
   return target;
 }
-function activate(view,record) {
+function activate(view:View,record:Handoff) {
   checked(record,['proposal','approvals','retirements']);
   const {proposal,approvals,retirements}=record;
   const target=inspectSuccessor(view,proposal,approvals);
@@ -143,20 +155,20 @@ function activate(view,record) {
   view.current=proposal;
   view.keys=committee(state.validatorKeys);
 }
-export function replayArchive(archive,expectedPin,retain=undefined) {
+export function replayArchive(archive:Archive,expectedPin:string,retain:Retain|undefined=undefined) {
   checked(archive,['origin','transitions','blocks']);
   const {origin,transitions,blocks}=archive;
   check(Array.isArray(transitions) && Array.isArray(blocks) &&
     transitions.length<=Math.floor(blocks.length/EPOCH_LENGTH),'Malformed operator history');
   return replayHistory({origin,transitions},blocks,expectedPin,retain);
 }
-function replayHistory({origin,transitions},blocks,expectedPin,retain=undefined) {
+function replayHistory({origin,transitions}:Lineage,blocks:Iterable<Block>,expectedPin:string,retain:Retain|undefined=undefined) {
   check(pin(expectedPin) && !origin?.previous && Array.isArray(transitions),'Malformed operator history');
   inspectPlan(origin,fingerprint(origin));
   check(fingerprint(transitions.at(-1)?.proposal??origin)===expectedPin,'Active configuration pin mismatch');
   const initial=keysOf(origin);
   const state=createDevGenesis(origin.treasury,initial),first=genesisBlock(state,initial);
-  const view={origin,first,tip:first,current:origin,keys:committee(initial),state,used:new Set()};
+  const view:View={origin,first,tip:first,current:origin,keys:committee(initial),state,used:new Set()};
   track(origin,view.used);
   let cursor=0;
   for (const block of blocks) {
@@ -175,16 +187,16 @@ function replayHistory({origin,transitions},blocks,expectedPin,retain=undefined)
   checkSupply(view.state);
   return view;
 }
-function report(view) {
+function report(view:View) {
   return {pin:fingerprint(view.current),root:fingerprint(view.origin),network:view.origin.network,
     genesis:view.first.hash,height:view.tip.height,hash:view.tip.hash,sequence:view.current.previous?.sequence??0,
     validatorSuite:FAST,quorum:quorumFor(view.keys.length),mandate:view.current.previous?.mandate??null,
     issued:view.state.issued,identities:keysOf(view.current).map(identity)};
 }
-export function auditArchive(file,expectedPin) {
+export function auditArchive(file:string,expectedPin:string) {
   return report(replayArchive(read(file,MAX_EXPORT),expectedPin));
 }
-export function successor(file,expectedPin,out,cards,mandateId?) {
+export function successor(file:string,expectedPin:string,out:string,cards:string[],mandateId?:string) {
   const view=replayArchive(read(file,MAX_EXPORT),expectedPin);
   const proposal=configuration(view.origin.treasury,cards.map(path=>read(path)),checkpoint(view,mandateId));
   check(proposal.protocol===view.origin.protocol && proposal.scope===view.origin.scope,'Handoff cannot change scope');
@@ -193,7 +205,7 @@ export function successor(file,expectedPin,out,cards,mandateId?) {
   save(out,proposal);
   return {...report(view),successor:fingerprint(proposal),incoming:keysOf(proposal).map(identity)};
 }
-function schema(db) {
+function schema(db:DatabaseSync) {
   db.exec(`
     CREATE TABLE IF NOT EXISTS lineage(id INTEGER PRIMARY KEY CHECK(id=1),body TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS retirement(id INTEGER PRIMARY KEY CHECK(id=1),target TEXT NOT NULL);
@@ -205,9 +217,9 @@ function schema(db) {
 }
 export class OperatorJournal extends Journal {
   declare proposal: OperatorPlan;
-  declare lineage: {origin: OperatorPlan,transitions: OperatorPlan[]};
+  declare lineage: Lineage;
 
-  constructor({dir,id,proposal}) {
+  constructor({dir,id,proposal}:{dir:string;id:number;proposal:OperatorPlan}) {
     super(filename(dir,id),{compact:true});
     try {
       schema(this.db);
@@ -223,23 +235,23 @@ export class OperatorJournal extends Journal {
   archive() {
     return {...this.lineage,blocks:[...this.commits()]};
   }
-  review(archive) {
+  review(archive:Archive) {
     return this.checkOrigin(replayArchive(archive,fingerprint(this.proposal)));
   }
-  checkOrigin(view) {
+  checkOrigin(view:View) {
     const meta=this.db.prepare('SELECT hash,keys FROM membership WHERE id=1').get();
     check(meta?.hash===view.first.hash && same(journalJSON(meta.keys),keysOf(view.origin)),
       'Original committee or genesis mismatch');
     return view;
   }
-  replay(genesis,publicKeys,_transition=applyBlock,{hotBlocks=Infinity}={}) {
+  replay(genesis:DevState,publicKeys:readonly string[],_transition:import("./protocol.mjs").Transition<DevState>=applyBlock,{hotBlocks=Infinity}:{hotBlocks?:number;allowCheckpoint?:boolean}={}) {
     check(!this.retired(),'Retired operator cannot restart');
     check(hotBlocks===Infinity || (Number.isSafeInteger(hotBlocks) && hotBlocks>=1),'Invalid hot block limit');
     check(same(keysOf(this.proposal),publicKeys) && genesis.network===this.proposal.network,
       'Unexpected operator signing credentials');
     // Validate every historic certificate and transition from the SQLite
     // cursor. Only the requested recent suffix stays in memory at startup.
-    const recent=[];
+    const recent:Block[]=[];
     const view=this.checkOrigin(replayHistory(this.lineage,this.commits(),fingerprint(this.proposal),block=>{
       recent.push(block);
       if (recent.length>hotBlocks) recent.shift();
@@ -249,7 +261,7 @@ export class OperatorJournal extends Journal {
     return {blocks:[view.first,...recent],state:view.state,keys:view.keys,replayedBlocks:view.tip.height,checkpointHeight:0};
   }
 }
-function offline(dir,fn) {
+function offline<T>(dir:string,fn:(journal:OperatorJournal,archive:Archive,view:View)=>T) {
   return exclusive(dir,()=>{
     const local=read(join(dir,'approval.enc.json'));
     inspectApprovals(local,read(join(dir,'committee.json')));
@@ -263,13 +275,13 @@ function offline(dir,fn) {
     } finally {journal.close();}
   });
 }
-export function exportArchive(dir,out) {
+export function exportArchive(dir:string,out:string) {
   return offline(dir,(_journal,archive,view)=>{
     save(out,archive);
     return report(view);
   });
 }
-export function retire(dir,file,successorPin,out,files,password) {
+export function retire(dir:string,file:string,successorPin:string,out:string,files:string[],password:Buffer) {
   return offline(dir,(journal,archive,view)=>{
     check(!existsSync(out),'Choose a new retirement filename');
     // Leave room for a complete incoming plan, approvals and retirement
@@ -295,7 +307,7 @@ export function retire(dir,file,successorPin,out,files,password) {
     return {id,target,retired:true,pin:successorPin,height:view.tip.height};
   });
 }
-export function adopt(dir,file,voteFiles,approvalFiles) {
+export function adopt(dir:string,file:string,voteFiles:string[],approvalFiles:string[]) {
   return exclusive(dir,()=>{
     const local=read(join(dir,'approval.enc.json')),approvals=ordered(approvalFiles);
     inspectApprovals(local,approvals);

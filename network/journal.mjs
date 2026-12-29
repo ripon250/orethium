@@ -1,3 +1,4 @@
+
 import {DatabaseSync} from 'node:sqlite';
 import {check,committee,execute,genesisBlock,stateRoot,verifyBlockBody,verifyCertificate} from './protocol.mjs';
 import {packBlock,packCandidate,unpackBlock,unpackCandidate} from './candidate11.mjs';
@@ -112,8 +113,6 @@ export class Journal {
       yield this.#read(row);
     }
   }
-  /** @returns {{blocks:ReturnType<typeof genesisBlock>[],state:any,keys:ReturnType<typeof committee>,
-   * replayedBlocks?:number,checkpointHeight?:number}} */
   replay(genesis, publicKeys, applyBlock, {hotBlocks=Infinity,allowCheckpoint=false}={}) {
     check(hotBlocks===Infinity || (Number.isSafeInteger(hotBlocks) && hotBlocks>=1),'Invalid hot block limit');
     const keys = committee(publicKeys);

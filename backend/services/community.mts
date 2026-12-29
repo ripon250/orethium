@@ -1,10 +1,26 @@
+type Category = keyof typeof types;
+interface Tester {kind:'tester';id:string;alias:string;focus:string}
+interface Ticket extends Record<string,unknown> {
+  kind:Exclude<Category,'tester'>;id:string;status:string;testerId:string;updated:number;
+  history:object[];severity?:string;bounty?:string;moves?:string[];
+}
+interface Board {
+  network:string;scope:string;revision:number;testers:Tester[];findings:Ticket[];grants:Ticket[];upgrades:Ticket[];
+}
+// These are the allowable wire fields across the different operations.
+// Each operation verifies the exact subset before accepting the local record.
+export interface CommunityRequest {
+  op:Category|'review'|'revise';network:string;revision:number;id:string;alias:string;focus:string;
+  title:string;details:string;amountOTH:number;height:number;milestone:string;version:string;rollback:string;
+  severity:string;bounty:string;status:string;testerId:string;reviewerId:string;note:string;
+}
 import { DatabaseSync } from 'node:sqlite';
 
 const scope = 'Single-host test log. Aliases are unverified. No payment, vote, deployment or external report.';
 const severity = ['low', 'medium', 'high', 'critical'];
 const bounties = ['pending', 'candidate', 'ineligible'];
-const types = { tester: 'testers', finding: 'findings', grant: 'grants', upgrade: 'upgrades' };
-const moves = {
+const types = { tester: 'testers', finding: 'findings', grant: 'grants', upgrade: 'upgrades' } as const;
+const moves:Record<"proposal"|"finding",Record<string,string[]>> = {
   finding: {
     reported: ['triaged', 'declined'],
     triaged: ['retest', 'declined'],
@@ -21,7 +37,7 @@ const moves = {
   },
 };
 
-function requireValue(value:unknown, message:string) {
+function requireValue(value:unknown, message:string):asserts value {
   if (!value) throw Error(message);
 }
 function clean(value:string, label:string, max:number, min = 1, multiline = false) {
@@ -33,16 +49,16 @@ function clean(value:string, label:string, max:number, min = 1, multiline = fals
     'Use ' + min + ' to ' + max + ' plain characters for ' + label);
   return result;
 }
-function oneOf(value, options) {
+function oneOf(value:string, options:string[]) {
   requireValue(options.includes(value), 'Choose one of ' + options.join(', '));
   return value;
 }
-function exact(input, extra) {
+function exact(input:object, extra:string[]) {
   const keys = ['op', 'network', 'revision', ...extra];
   requireValue(Object.keys(input).length === keys.length && keys.every(k => Object.hasOwn(input, k)),
     'Unexpected or missing community fields');
 }
-function proposal(kind, data) {
+function proposal(kind:Category, data:CommunityRequest) {
   const base = {
     title: clean(data.title, 'title', 90, 3),
     details: clean(data.details, 'details', 1400, 5, true),
@@ -57,11 +73,11 @@ function proposal(kind, data) {
   requireValue(Number.isSafeInteger(data.height) && data.height > 0, 'Enter a positive target height');
   return { ...base, version: data.version, height: data.height, rollback: clean(data.rollback, 'rollback plan', 320, 5, true) };
 }
-const proposalFields = kind => ['title', 'details', ...(kind === 'grant' ? ['amountOTH', 'milestone'] : ['version', 'height', 'rollback'])];
+const proposalFields = (kind:Category) => ['title', 'details', ...(kind === 'grant' ? ['amountOTH', 'milestone'] : ['version', 'height', 'rollback'])];
 
-function change(board, data, time) {
+function change(board:Board, data:CommunityRequest, time:number) {
   const { op } = data;
-  const tester = id => requireValue(board.testers.some(t => t.id === id), 'Select a tester from this local log');
+  const tester = (id:string) => requireValue(board.testers.some(t => t.id === id), 'Select a tester from this local log');
   if (op === 'review' || op === 'revise') {
     const item = [...board.findings, ...board.grants, ...board.upgrades].find(i => i.id === data.id);
     requireValue(item, 'Unknown local ticket or draft');
@@ -105,7 +121,7 @@ function change(board, data, time) {
     exact(data, ['alias', 'focus']);
     const alias = clean(data.alias, 'alias', 32, 2);
     requireValue(/^[a-zA-Z0-9][a-zA-Z0-9._ -]*$/.test(alias), 'Use letters, numbers, spaces, dots, hyphens or underscores');
-    requireValue(!rows.some(t => t.alias.toLowerCase() === alias.toLowerCase()), 'This tester alias already exists');
+    requireValue(!board.testers.some(t => t.alias.toLowerCase() === alias.toLowerCase()), 'This tester alias already exists');
     return { ...base, alias, focus: oneOf(data.focus, ['wallet', 'network', 'contracts', 'apps', 'review']) };
   }
   tester(data.testerId);
@@ -119,7 +135,7 @@ function change(board, data, time) {
   return { ...entry, ...proposal(op, data), status: 'draft' };
 }
 
-export function openCommunity(file, network) {
+export function openCommunity(file:string, network:string) {
   requireValue(typeof network === 'string' && /^[a-f0-9]{64}$/.test(network), 'Invalid network identifier');
   const db = new DatabaseSync(file);
   try {
@@ -130,25 +146,26 @@ export function openCommunity(file, network) {
     const save = db.prepare('INSERT INTO community_records VALUES(?,?,?,?) ON CONFLICT(network,id) DO UPDATE SET ' +
       'revision=excluded.revision,body=excluded.body');
     function list() {
-      const result = { network, scope, revision: 0, testers: [], findings: [], grants: [], upgrades: [] };
+      const result:Board = { network, scope, revision: 0, testers: [], findings: [], grants: [], upgrades: [] };
       for (const row of rows.all(network)) {
         if (typeof row.revision !== 'number' || !Number.isSafeInteger(row.revision) || row.revision < 1 || typeof row.body !== 'string')
           throw Error('Invalid community record');
         if (!result.revision) result.revision = row.revision;
-        const item = JSON.parse(row.body);
+        const item:Tester|Ticket = JSON.parse(row.body);
         if (item.kind !== 'tester') item.moves = moves[item.kind === 'finding' ? 'finding' : 'proposal'][item.status].slice();
-        result[types[item.kind]].push(item);
+        if (item.kind === 'tester') result.testers.push(item);
+        else result[types[item.kind]].push(item);
       }
       return result;
     }
-    function mutate(data) {
+    function mutate(data:CommunityRequest) {
       requireValue(data && Object.getPrototypeOf(data) === Object.prototype && data.network === network,
         'Local network changed. Reload the page.');
       db.exec('BEGIN IMMEDIATE');
       try {
         const board = list();
         requireValue(data.revision === board.revision, 'Another local change was saved. Refresh this log and retry.');
-        const item = change(board, data, Date.now());
+        const item:ReturnType<typeof change> & {moves?:string[]} = change(board, data, Date.now());
         delete item.moves;
         save.run(network, item.id, board.revision + 1, JSON.stringify(item));
         const updated = list();

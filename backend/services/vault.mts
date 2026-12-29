@@ -4,7 +4,7 @@ import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 const prefix='Orethium/v4/keyfile/'
- function requireVault(ok:unknown,message='Invalid sealed key file'){if(!ok)throw Error(message)}
+ function requireVault(ok:unknown,message='Invalid sealed key file'):asserts ok{if(!ok)throw Error(message)}
  function windowsProtector(input:Buffer,mode:'wrap'|'unwrap'){
    requireVault(process.platform==='win32','Windows CurrentUser protection required to open this data')
    const cmd=`
@@ -14,7 +14,7 @@ $raw=[Convert]::FromBase64String([Console]::ReadLine())
 $bytes=[Security.Cryptography.ProtectedData]::${mode==='wrap'?'Protect':'Unprotect'}($raw,[Text.Encoding]::UTF8.GetBytes('Orethium key vault v4'),[Security.Cryptography.DataProtectionScope]::CurrentUser)
 [Console]::Out.Write([Convert]::ToBase64String($bytes))
 `
-   const proc=spawnSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NonInteractive','-NoProfile','-Command',cmd],{input:input.toString('base64')+'\n',encoding:'utf8',windowsHide:true,timeout:45000})
+   const proc=spawnSync(join(process.env.SystemRoot!,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NonInteractive','-NoProfile','-Command',cmd],{input:input.toString('base64')+'\n',encoding:'utf8',windowsHide:true,timeout:45000})
    requireVault(!proc.error || !('code' in proc.error) || proc.error.code!=='ETIMEDOUT','Windows key protection timed out. Retry without replacing the original vault.')
    requireVault(proc.status===0 && proc.stdout.trim().length>0,'Windows could not protect or open the node vault. Use the original Windows profile.')
    return Buffer.from(proc.stdout.trim(),'base64')
@@ -35,7 +35,7 @@ $bytes=[Security.Cryptography.ProtectedData]::${mode==='wrap'?'Protect':'Unprote
     return Buffer.concat([dec.update(Buffer.from(sealed,'base64')),dec.final()])
    } catch { throw Error('Unable to authenticate sealed node key. Check the original password, profile and files.'); }
  }
- function openVault(dir,password) {
+ function openVault(dir:string,password?:string) {
    const file=join(dir,'vault.oth')
    const existing=existsSync(file)
    requireVault(existing||!['faucet.wallet.json','faucet.oth','network','merchant.sqlite'].some(p=>existsSync(join(dir,p))),'Missing v4 vault or previous-version data. Refusing to replace treasury or validator keys.')
@@ -58,6 +58,6 @@ $bytes=[Security.Cryptography.ProtectedData]::${mode==='wrap'?'Protect':'Unprote
    }
    requireVault(root.length===32)
    if(!existing) writeFileSync(file,JSON.stringify(record),{flag:'wx',mode:0o600})
-   return {existing,method:record.method,derive(role){return Buffer.from(hkdfSync('sha384',root,Buffer.alloc(0),prefix+role,32))},close(){root.fill(0)}}
+   return {existing,method:record.method,derive(role:string){return Buffer.from(hkdfSync('sha384',root,Buffer.alloc(0),prefix+role,32))},close(){root.fill(0)}}
  }
 export { openVault,protect,unprotect };

@@ -8,8 +8,8 @@ export const MAX_CIPHER = 65536;
 export const MAX_PROOF = 262144;
 const ids = ['network','tip','programId','keySetId','nonce','inputCommitment','outputCommitment'];
 const check = (ok) => { if (!ok) throw Error('Invalid confidential envelope'); };
-const hash = bytes => createHash('sha3-256').update(bytes).digest('hex');
-export const digestField = s => typeof s==='string' && s.length===64 && /^[a-f0-9]+$/.test(s);
+const hash = (bytes) => createHash('sha3-256').update(bytes).digest('hex');
+export const digestField = (s) => typeof s==='string' && s.length===64 && /^[a-f0-9]+$/.test(s);
 export function exactObject(obj, fields) {
   check(obj && typeof obj==='object' && Object.getPrototypeOf(obj)===Object.prototype &&
     Object.keys(obj).length===fields.length && fields.every(k=>Object.hasOwn(obj,k)));
@@ -114,6 +114,7 @@ export async function verifyStatement(statement,proof,verifier) {
 // Adapter selection is a trusted operator choice at startup. A separate
 // verifier worker receives just the public statement and the candidate proof.
 async function providerOperation() {
+  if (!parentPort) throw Error('Expected a provider worker');
   try {
     const plugin=await import(workerData.module);
     if (workerData.operation==='delegate') {

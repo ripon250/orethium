@@ -1,3 +1,12 @@
+import type {Send, ReadNetwork} from './http.mjs';
+interface Entry {
+  id:string;token:string;from:string;expires:number;claims:number;earned:number;
+  nonce?:number;epoch?:number;bits?:number;solution?:number|null;offeredBits?:number;nextUnlockAt?:number|null;
+}
+interface Snapshot {
+  network:string;timestamp:number;economy:{startedAt:number|null,mined:number,epoch:number};issued:number;bits:number;
+}
+type SessionMessage = {op:'open',from:string}|{op:'close',id:string}|{op:'poll',id:string,claims:number,earned:number};
 import {randomBytes} from 'node:crypto';
 import {validAddress} from '../ledger/signatures.mjs';
 import {MINING_BITS, MINING_CAP, miningChallenge, validProof} from '../ledger/mining.mjs';
@@ -8,24 +17,24 @@ const IDLE_MS = 60_000;
 const MAX_SESSIONS = 32;
 const origins = new Set(['null','https://appassets.androidplatform.net']);
 const secret = () => randomBytes(32).toString('hex');
-const exact = (value, fields) => value && Object.getPrototypeOf(value) === Object.prototype &&
+const exact = (value:object, fields:string[]) => value && Object.getPrototypeOf(value) === Object.prototype &&
   Object.keys(value).length === fields.length && fields.every(key => Object.hasOwn(value,key));
-const units = n => Number.isSafeInteger(n) && n >= 0 && !Object.is(n,-0);
+const units = (n:number) => Number.isSafeInteger(n) && n >= 0 && !Object.is(n,-0);
 
 class RelayError extends Error {
   declare status:number;
-  constructor(status,message) { super(message); this.status = status }
+  constructor(status:number,message:string) { super(message); this.status = status }
 }
-function requireField(ok) {
+function requireField(ok:unknown):asserts ok {
   if (!ok) throw new RelayError(400,'Invalid mining relay request');
 }
 
 // Two independent capabilities. A worker can only read public work and return
 // a candidate. Only the wallet can renew a session or retrieve a candidate.
 // The relay has no signer, transaction submission, or storage interface.
-export function miningRelay(net, treasury, now = Date.now) {
-  const sessions = new Map(), workers = new Map();
-  function remove(session) {
+export function miningRelay(net:Pick<ReadNetwork,"state"|"tipHash"|"account">, treasury:string, now = Date.now) {
+  const sessions = new Map<string,Entry>(), workers = new Map<string,Entry>();
+  function remove(session:Entry) {
     sessions.delete(session.id);
     workers.delete(session.token);
   }
@@ -41,8 +50,8 @@ export function miningRelay(net, treasury, now = Date.now) {
 
   // Cache only the compact fields needed for a challenge. A new tip can
   // change the target without consuming this account's nonce.
-  let tip, snapshot;
-  function current(entry, at) {
+  let tip:string|undefined, snapshot:Snapshot|undefined;
+  function current(entry:Entry, at:number) {
     const hash = net.tipHash();
     if (tip !== hash || !snapshot) {
       const {network,timestamp,economy:{startedAt,mined,epoch},issued,difficulty} = net.state();
@@ -61,12 +70,12 @@ export function miningRelay(net, treasury, now = Date.now) {
     return {format:'OTH-WORK-1',network,from:entry.from,nonce,epoch,
       ...(bits > MINING_BITS ? {networkBits:bits} : {})};
   }
-  function lookup(map,key) {
+  function lookup(map:Map<string,Entry>,key:string) {
     const entry = map.get(key);
     if (!entry) throw new RelayError(403,'Mining pairing unavailable or expired. Pair again in the wallet.');
     return entry;
   }
-  function session(data) {
+  function session(data:SessionMessage) {
     const at = now();
     expire(at);
     if (data?.op === 'open') {
@@ -90,7 +99,7 @@ export function miningRelay(net, treasury, now = Date.now) {
     Object.assign(entry,{claims:data.claims,earned:data.earned,expires:at+IDLE_MS});
     return {job,solution:job ? entry.solution : null,...(job ? {} : {nextUnlockAt:entry.nextUnlockAt})};
   }
-  function worker(data) {
+  function worker(data:{token:string,nonce:number,epoch:number,solution:number}) {
     const at = now();
     expire(at);
     const submit = exact(data,['token','nonce','epoch','solution']);
@@ -116,7 +125,7 @@ export function miningRelay(net, treasury, now = Date.now) {
 
 // Called only for the exact two paths, after loopback/Host checks. The wallet
 // path also requires the regular same-origin checks and X-OTH-Local header.
-export async function serveMiningRelay(req,res,send,relay) {
+export async function serveMiningRelay(req:import("node:http").IncomingMessage,res:import("node:http").ServerResponse,send:Send,relay:ReturnType<typeof miningRelay>) {
   const isWorker = req.url === '/api/mining/worker';
   if (isWorker) {
     const h = req.headers, origin = h.origin;

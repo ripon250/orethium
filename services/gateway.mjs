@@ -10,7 +10,7 @@ function openGateway(file, network) {
   function list(blocks, recipient, id) {
     const entries = id
       ? [db.prepare('SELECT * FROM invoices WHERE network=? AND id=?').get(network, id)]
-          .filter(x=>x&&(!recipient||recipient===x.recipient))
+          .filter((x)=>x!==undefined&&(!recipient||recipient===x.recipient))
       : db
           .prepare('SELECT * FROM invoices WHERE network=? AND recipient=? ORDER BY created DESC')
           .all(network, recipient);

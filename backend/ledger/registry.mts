@@ -3,15 +3,15 @@ import { validAddress } from './signatures.mjs';
 import { invoiceMemo } from './invoices.mjs';
 const DAY = 86_400_000;
 const reserved = new Set(['admin','orethium','treasury','wallet','official','faucet','validator','security','support','exchange','devnet','genesis','explorer','governance','recovery','root','null','undefined']);
-const check=(ok,message)=>{if(!ok)throw Error(message)};
-export function validName(name){
+const check: Records.Assert =(ok,message)=>{if(!ok)throw Error(message)};
+export function validName(name:unknown):name is string{
   return typeof name==='string' && /^[a-z][a-z0-9]{2,23}\.oth$/.test(name) && !reserved.has(name.slice(0,-4));
 }
-const txid = x => typeof x==='string' && /^[A-F0-9]{64}$/.test(x);
-const hex = x => typeof x==='string' && /^[a-f0-9]{64}$/.test(x);
+const txid = (x:unknown) => typeof x==='string' && /^[A-F0-9]{64}$/.test(x);
+const hex = (x:unknown) => typeof x==='string' && /^[a-f0-9]{64}$/.test(x);
 export const categories=['protocol','treasury','grants','security','community'];
-const activeStake=account=>Object.values<Records.Delegation>(account.delegations??{}).reduce((n,d)=>n+d.active,0);
-export function applyRegistry(state,from,id,a,{fields,move,text}){
+const activeStake=(account:Records.Account) =>Object.values<Records.Delegation>(account.delegations??{}).reduce((n,d)=>n+d.active,0);
+export function applyRegistry(state:Records.LedgerState,from:string,id:string,a:Records.RegistryRule,{fields,move,text}:Records.RegistryOps){
   const now=state.timestamp, user=state.accounts[from];
   const funded=()=>check(user.balance>=1_000_000,'Keep at least 1 test OTH available to create a record');
   if(['registerName','renewName','offerName','acceptName','cancelName','sendName'].includes(a.type)){
@@ -73,7 +73,7 @@ export function applyRegistry(state,from,id,a,{fields,move,text}){
   if(a.type==='sealedNote'){
     fields(a,['to','iv','ciphertext']);
     funded();
-    const canonical=(x,min,max)=>typeof x==='string' && x.length<=4*Math.ceil(max/3) &&
+    const canonical=(x:unknown, min:number, max:number) =>typeof x==='string' && x.length<=4*Math.ceil(max/3) &&
       Buffer.from(x,'base64').toString('base64')===x && Buffer.from(x,'base64').length>=min && Buffer.from(x,'base64').length<=max;
     check(validAddress(a.to)&&from!==a.to && canonical(a.iv,12,12) && canonical(a.ciphertext,17,2064),'Invalid sealed note');
     if(user.lastNoteHeight!==undefined)check(state.height>user.lastNoteHeight,'Limit one note per sender per block');
@@ -89,7 +89,7 @@ export function applyRegistry(state,from,id,a,{fields,move,text}){
     check(Object.keys(files).length<8192,'Local certificate registry full');
     let version=1;
     if(Object.hasOwn(a,'previous')){
-      const old=txid(a.previous)&&files[a.previous];
+      const old=txid(a.previous)&&files[a.previous!];
       check(old && old.issuer===from && !old.next && old.revokedAt===null && old.digest!==a.digest,'Choose a current, different file certified by this account');
       old.next=id;
       version=old.version+1;
@@ -110,7 +110,7 @@ export function applyRegistry(state,from,id,a,{fields,move,text}){
     check(categories.includes(a.category)&&hex(a.digest),'Invalid proposal category or specification digest');
     const votes=state.changes??={};
     check(Object.keys(votes).length<128,'Local proposal registry full');
-    const weights={};
+    const weights:Record<string,number>={};
     let total=0;
     for(const [address,account] of Object.entries<Records.Account>(state.accounts)){
       const weight=activeStake(account);

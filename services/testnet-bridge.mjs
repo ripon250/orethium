@@ -7,8 +7,8 @@ import {FAST} from '../ledger/envelope.mjs';
 import {check,verifyBlockBody,verifyCertificate} from '../network/protocol.mjs';
 import {pinnedCommittee} from '../sdk/light10.mjs';
 
-const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
-const height=value=>Number.isSafeInteger(value)&&value>=0&&value<1e15;
+const digest=(value)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+const height=(value)=>Number.isSafeInteger(value)&&value>=0&&value<1e15;
 function allowed(route,url,write){
   if(write)return !url.search&&['demo-coins','submit'].includes(route);
   if(/^credits\/[1-9]\d{0,14}$/.test(route)){

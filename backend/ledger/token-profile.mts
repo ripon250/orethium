@@ -12,11 +12,11 @@ const links = {
   discord: ['discord.gg', 'discord.com'],
 };
 
-function check(ok, reason) {
+function check(ok:unknown, reason:string) {
   if (!ok) throw Error(reason);
 }
 
-function checkLink(field, value) {
+function checkLink(field:keyof typeof links, value:string) {
   const invalid = 'Invalid HTTPS ' + field + ' link';
   // ASCII domain names with no credentials, ports, literal IPs or separators
   // that could be parsed differently in browser and validator URL handlers.
@@ -24,12 +24,12 @@ function checkLink(field, value) {
     !/["'<>\\\x60]/u.test(value) && !/%(?![a-f\d]{2})/i.test(value), invalid);
   const host = value.slice(8).split(/[/?#]/, 1)[0].toLowerCase();
   const labels = host.split('.');
-  check(labels.length >= 2 && /^[a-z]{2,63}$/.test(labels.at(-1)) &&
+  check(labels.length >= 2 && /^[a-z]{2,63}$/.test(labels.at(-1)!) &&
     labels.every(x => /^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/.test(x)), invalid);
   let url;
   try { url = new URL(value); } catch { throw Error(invalid); }
   check(url.hostname === host && !url.port && !url.username && !url.password, invalid);
-  const allowed = links[field];
+  const allowed:string[] = links[field];
   if (allowed.length) {
     check(allowed.includes(host.replace(/^www\./, '')) && /^\/[^/]+/.test(url.pathname),
       'Use an HTTPS ' + field + ' profile or invite link');
@@ -39,7 +39,7 @@ function checkLink(field, value) {
 // Bound decoding work and check the container, image headers and dimensions.
 // Pixel decoding belongs in the client. A conforming header alone cannot
 // guarantee that a browser will successfully display every compressed pixel.
-function checkImage(field, value) {
+function checkImage(field:keyof typeof artwork, value:string) {
   const limit = artwork[field];
   const invalid = 'Use a single static WebP ' + field + ' within the image limits';
   check(value.startsWith(prefix) && value.length <= prefix.length + 4 * limit.bytes / 3, invalid);
@@ -51,7 +51,7 @@ function checkImage(field, value) {
 
   let offset = 12;
   const tag = () => file.toString('latin1', offset, offset + 4);
-  function readChunk(name) {
+  function readChunk(name:string) {
     check(offset + 8 <= file.length && tag() === name, invalid);
     const size = file.readUInt32LE(offset + 4);
     const start = offset + 8;
@@ -97,18 +97,18 @@ function checkImage(field, value) {
     width > 0 && height > 0 && width <= limit.width && height <= limit.height, invalid);
 }
 
-export function tokenProfile(profile = {}) {
+export function tokenProfile(profile:Record<string,string> = {}) {
   check(profile && Object.getPrototypeOf(profile) === Object.prototype, 'Invalid token profile');
-  const result = {};
+  const result: Record<string,string> = {};
   for (const [field, value] of Object.entries<string>(profile)) {
     check(typeof value === 'string', 'Invalid token profile value');
     if (field === 'description') {
       check(value.length <= 280 && !/[<>\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value.replaceAll('\n', '')),
         'Use plain text up to 280 characters for the description');
     } else if (Object.hasOwn(links, field)) {
-      if (value) checkLink(field, value);
+      if (value) checkLink(field as keyof typeof links, value);
     } else if (Object.hasOwn(artwork, field)) {
-      if (value) checkImage(field, value);
+      if (value) checkImage(field as keyof typeof artwork, value);
     } else {
       throw Error('Unexpected token profile field');
     }

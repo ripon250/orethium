@@ -15,6 +15,14 @@ import {FAST,signatureSize} from '../ledger/envelope.mjs';
 import {committeeIds,quorumFor} from './protocol.mjs';
 
 export function standaloneDrill({count=4,privateMode=false,participating=/** @type {number[]} */ ([]) }={}) {
+  // An isolated server may read only its own home and the enrolled modules.
+  // A requested native verifier requires both its pinned executable and a
+  // child process. Never widen the drill's permissions or drop a verifier.
+  if (process.env.OTH_RUST_VALIDATOR!==undefined) {
+    throw Error('The isolated server drill cannot launch a required Rust verifier. '+
+      'Run node tools/native-check.mjs for native checks. Run npm run continuity in a separate '+
+      'terminal without OTH_RUST_VALIDATOR for the isolated Suite 04 drill.');
+  }
   const ids=committeeIds(count);
   const expectedScope=privateMode?'rehearsal':'loopback';
   const executable=fileURLToPath(new URL('./server.mjs',import.meta.url));

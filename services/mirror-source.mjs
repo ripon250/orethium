@@ -7,7 +7,7 @@ import {check,identity,quorumFor} from '../network/protocol.mjs';
 import {FAST} from '../ledger/envelope.mjs';
 import {handoffHeight,pinnedCommittee} from '../sdk/light10.mjs';
 
-export const digest=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+export const digest=(value)=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
 const json='application/json';
 
 function read(origin,path,signal,limit=256*1024,type=json){
@@ -50,10 +50,13 @@ export function mirrorSources(sources,pin,signal){
     if(operator)check(loopback&&digest(planPin),'Operator access requires a loopback endpoint and plan pin');
     seen.add(origin);
     const route=operator?'/':'/api/';
-    const block=h=>operator?read(origin,'/block/'+h,signal,maxFrame):
+    const block=(h)=>operator?read(origin,'/block/'+h,signal,maxFrame):
       read(origin,'/api/compact/'+h,signal,maxFrame,blockType);
     async function probe(){
-      const [meta,head]=await Promise.all(['committee','status'].map(p=>read(origin,route+p,signal)));
+      const [meta,head]=await Promise.all([
+        read(origin,route+'committee',signal),
+        read(origin,route+'status',signal)
+      ]);
       const {genesis,keys,generation=0}=meta;
       check(!meta.lineage&&Number.isSafeInteger(generation)&&generation>=0&&generation<=1000&&
         (!generation||operator),'Handoffs require a separately pinned local operator');
@@ -80,7 +83,7 @@ export function mirrorSources(sources,pin,signal){
         const until=handoffHeight(meta,pin,planPin,lineage);
         const member=lineage.transitions.at(-1).proposal.members[head.id-1];
         check(until<=head.height&&member.apiPort===head.apiPort,'Wrong operator checkpoint or endpoint');
-        return {generation,planPin,lineage,until};
+        return {generation,planPin:planPin,lineage,until};
       };
       return {index,block,genesis,keys:rootKeys,activeKeys:keys,group,first,generation,planPin,handoff,
         height:head.height,tip,connected:head.connected!==false};

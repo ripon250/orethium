@@ -1,3 +1,9 @@
+## Build 24 Rust gateway
+
+The signed client now accepts the same 47 action names as the verified native gateway. The action name permits submission for validation. Only successful execution and verified finality establish payment. Obtain the current pinned head before simulating. A simulation result has no certificate and moves no assets. See [the native SDK](native.ts) for its exact types.
+
+Use pipelineTransfers on a dedicated sender with a bounded set of intended payments. The callback must display and approve those payments locally. The SDK permits one batch of signing work ahead of confirmation, simulates before each submit, and never automatically retries an uncertain result. Stop competing writers. Reconcile confirmedIds and unconfirmedIds against the original pinned committee after interruptions. Cancellation cannot undo an already submitted payment.
+
 # Orethium reader clients for Python and PHP
 
 Use [Python](orethium.py) or [PHP](orethium.php) to read a self-hosted Orethium test network and create unsigned payment requests. Both examples use the same HTTP GET endpoints. Neither example imports a private key, collects a password, signs a message, grants access or broadcasts a transaction.

@@ -19,6 +19,11 @@ type History<T> = Snapshot<{oldest:number|null} & T>;
 export type NativeReceipt = History<{status:'finalized';summary:NativeSummary;block:NativeBlock}|{status:'outsideRecentIndex';summary:null}>;
 export type ReconciledTransfer = {id:string} & ({status:'finalized';summary:NativeSummary;block:NativeBlock}|{status:'outsideRecentIndex';summary:null});
 export type NativeActivity = History<{status:'indexed';transactions:NativeSummary[];block:string;height:number}|{status:'outsideRecentIndex';transactions:null}>;
+export type NativeSimulation = Snapshot<{
+  simulation:true; submitted:false; ids:string[]; projectedHeight:number;
+  projectedStateRoot:string; timestamp:number; issued:number;
+}>;
+export type NativeConfirmation = Snapshot<{ids:string[];previousTip:string}>;
 
 function checkAccount(a:NativeAccount,address:string) {
   if(!a||a.address!==address||![a.balance,a.staked,a.nonce,a.mined,a.rewards].every(amount))throw Error('Invalid account response');
@@ -43,17 +48,78 @@ function checkPage(page:Page<NativeToken>,cursor:string,limit:number,owned:boole
   }
   if(page.next!==null&&(page.rows.length!==limit||page.next!==cursor))throw Error('Invalid page cursor');
 }
-import type {Tx} from './index.mjs';
+import type {Address,Transfer04,Tx} from './index.mjs';
 // Only the declared action fields are allowed over the wire. The verifying
 // gateway remains responsible for signature, chain-state and proof checks.
 const address=(value:unknown):value is string=>typeof value==='string' && /^OTH[A-Za-z2-7]{58}$/.test(value);
 const positive=(value:unknown):value is number=>amount(value)&&Number(value)>0;
 const cap=1_000_000_000_000_000;
+const bounded=(n:unknown,max=cap):n is number=>positive(n)&&n<=max;
+const uint=(n:unknown,max:number):n is number=>amount(n)&&Number(n)<=max;
+const label=(s:unknown,max:number):s is string=>typeof s==='string'&&s.length<=max&&s.trim().length>0&&
+  !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(s);
+const symbol=(s:unknown)=>typeof s==='string'&&/^[A-Z][A-Z0-9]{1,11}$/.test(s)&&s!=='OTH';
+const intent=(s:unknown)=>typeof s==='string'&&/^[0-9A-F]{64}$/.test(s);
+const reference=(s:unknown)=>label(s,64)&&s===s.trim()&&!/[<>]/.test(s);
+const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&Object.getPrototypeOf(x)===Object.prototype;
+const only=(row:Record<string,unknown>,...allowed:string[])=>Object.keys(row).every(key=>allowed.includes(key));
+const binarySize=(s:unknown,max:number)=>{
+  if(typeof s!=='string'||!s.length||s.length>4*Math.ceil(max/3)||s.length%4||!/^[A-Za-z0-9+/]+={0,2}$/.test(s))return 0;
+  const size=s.length/4*3-(s.endsWith('==')?2:s.endsWith('=')?1:0);
+  return size<=max?size:0;
+};
+function profile(value:unknown){
+  if(!record(value))return false;
+  return Object.entries(value).every(([key,s])=>{
+    if(typeof s!=='string')return false;
+    if(key==='description')return s.length<=280&&!/[<>]/.test(s);
+    if(key==='logo'||key==='banner'){
+      const prefix='data:image/webp;base64,';
+      return !s||(s.startsWith(prefix)&&binarySize(s.slice(prefix.length),(key==='logo'?24:72)*1024)>0);
+    }
+    return ['website','x','telegram','discord'].includes(key)&&
+      (!s||(s.startsWith('https://')&&s.length<=240&&!/[\s<>"'\\]/u.test(s)));
+  });
+}
+function feePolicy(policy:unknown,issuer:string){
+  if(!record(policy))return false;
+  switch(policy.mode){
+    case 'creator': case 'holders':return only(policy,'mode');
+    case 'charity':return only(policy,'mode','charity','name')&&address(policy.charity)&&policy.charity!==issuer&&
+      (policy.name===undefined||(label(policy.name,64)&&!/[<>]/.test(policy.name)));
+    case 'split':{
+      if(!only(policy,'mode','shares')||!Array.isArray(policy.shares)||policy.shares.length<2||policy.shares.length>8)return false;
+      const seen=new Set<string>();
+      let total=0;
+      for(const share of policy.shares){
+        if(!record(share)||!only(share,'address','bps')||!address(share.address)||seen.has(share.address)||!bounded(share.bps,10000))return false;
+        total+=share.bps;
+        seen.add(share.address);
+      }
+      return total===10000;
+    }
+    default:return false;
+  }
+}
+function publication(a:Tx['action']){
+  if(!label(a.title,80)||typeof a.caption!=='string'||a.caption.length>1600||!hex(a.digest)||!positive(a.size)||
+    (a.recipient!==undefined&&!address(a.recipient)))return false;
+  switch(a.kind){
+    case 'text':return a.mime==='text/plain'&&a.data===''&&a.caption.trim().length>0&&
+      a.size<=6400&&new TextEncoder().encode(a.caption).length===a.size;
+    case 'image':return (a.mime==='image/png'||a.mime==='image/jpeg'||a.mime==='image/webp')&&binarySize(a.data,384*1024)===a.size;
+    case 'video':return (a.mime==='video/mp4'||a.mime==='video/webm')&&binarySize(a.data,1536*1024)===a.size;
+    default:return false;
+  }
+}
 function allowedAction(tx:Tx,network:string,seats:number,actions:boolean):boolean {
   const a=tx.action;
   if(!a||typeof a!=='object'||Array.isArray(a)||a.network!==network||(!actions&&a.type!=='transfer'))return false;
   const fields=(...keys:string[])=>Object.keys(a).every(k=>k==='type'||k==='network'||keys.includes(k));
   const recipient=(to:unknown):to is string=>address(to)&&to!==tx.from;
+  const side=()=>a.side==='buy'||a.side==='sell';
+  const domain=()=>typeof a.name==='string'&&/^[a-z][a-z0-9]{2,23}\.oth$/.test(a.name);
+  const revision=()=>domain()&&intent(a.revision);
   const memo=()=>a.memo===undefined||a.memo===''||(typeof a.memo==='string'&&a.memo.length<=120&&
     a.memo.trim().length>0&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(a.memo));
   switch(a.type){
@@ -81,11 +147,86 @@ function allowedAction(tx:Tx,network:string,seats:number,actions:boolean):boolea
         /^[A-Z][A-Z0-9]{1,11}$/.test(a.symbol)&&a.symbol!=='OTH';
     case 'mine':
       return fields('epoch','solution')&&amount(a.epoch)&&amount(a.solution)&&Number(a.solution)<=0xffff_ffff;
+    case 'createToken':
+      return fields('symbol','name','supply','profile','creatorFeeBps','tiered','feePolicy')&&symbol(a.symbol)&&
+        label(a.name,40)&&!/[<>]/.test(a.name)&&positive(a.supply)&&(a.tiered===undefined||typeof a.tiered==='boolean')&&
+        (a.creatorFeeBps===undefined||uint(a.creatorFeeBps,a.tiered?0:500))&&
+        (a.feePolicy===undefined||feePolicy(a.feePolicy,tx.from))&&(a.profile===undefined||profile(a.profile));
+    case 'approveToken':
+      return fields('symbol','spender','amount','expiresAt','expected')&&symbol(a.symbol)&&recipient(a.spender)&&
+        positive(a.amount)&&positive(a.expiresAt)&&amount(a.expected);
+    case 'revokeToken':
+      return fields('symbol','spender','expected')&&symbol(a.symbol)&&recipient(a.spender)&&amount(a.expected);
+    case 'transferFromToken':
+      return fields('symbol','owner','to','amount','expected')&&symbol(a.symbol)&&recipient(a.owner)&&
+        address(a.to)&&a.owner!==a.to&&positive(a.amount)&&amount(a.expected);
+    case 'burnToken':return fields('symbol','amount')&&symbol(a.symbol)&&positive(a.amount);
+    case 'lockToken':return fields('symbol','amount','unlockAt')&&symbol(a.symbol)&&positive(a.amount)&&positive(a.unlockAt);
+    case 'unlockToken':return fields('symbol','id')&&symbol(a.symbol)&&intent(a.id);
+    case 'issueNft':
+      return fields('name','uri')&&label(a.name,40)&&(a.uri===undefined||a.uri===''||
+        (typeof a.uri==='string'&&a.uri.length<=256&&/^(https|ipfs):\/\/[a-z0-9][a-z0-9.:/_?&=%#~+-]*$/i.test(a.uri)));
+    case 'transferNft':return fields('id','to')&&intent(a.id)&&recipient(a.to);
+    case 'createPool':return fields('symbol','oth','token')&&symbol(a.symbol)&&bounded(a.oth)&&positive(a.token);
+    case 'swap':
+      return fields('symbol','side','amount','minOut','expiresAt','maxCreatorFeeMilliPct')&&symbol(a.symbol)&&side()&&
+        positive(a.amount)&&positive(a.minOut)&&positive(a.expiresAt)&&
+        (a.maxCreatorFeeMilliPct===undefined||uint(a.maxCreatorFeeMilliPct,950));
+    case 'addLiquidity': case 'removeLiquidity':
+      return fields('symbol','shares','oth','token','expiresAt')&&symbol(a.symbol)&&positive(a.shares)&&
+        bounded(a.oth)&&bounded(a.token)&&positive(a.expiresAt);
+    case 'swapRoute':
+      return fields('symbol','outputSymbol','amount','minBridge','minOut','expiresAt','sellFeeCap','buyFeeCap')&&
+        symbol(a.symbol)&&symbol(a.outputSymbol)&&a.symbol!==a.outputSymbol&&positive(a.amount)&&positive(a.minBridge)&&
+        positive(a.minOut)&&positive(a.expiresAt)&&uint(a.sellFeeCap,5000)&&uint(a.buyFeeCap,5000);
+    case 'placeOrder': case 'fillOrder':
+      return fields('symbol','side','token','oth','expiresAt','maxCreatorFeeMilliPct',...(a.type==='fillOrder'?['id']:[]))&&
+        (a.type==='placeOrder'||intent(a.id))&&symbol(a.symbol)&&side()&&bounded(a.oth)&&bounded(a.token)&&
+        positive(a.expiresAt)&&uint(a.maxCreatorFeeMilliPct,5000);
+    case 'createEscrow':
+      return fields('to','amount','unlockAt','expiresAt')&&recipient(a.to)&&bounded(a.amount)&&positive(a.unlockAt)&&
+        positive(a.expiresAt)&&a.unlockAt<a.expiresAt;
+    case 'fundStream':
+      return fields('reference','to','symbol','amount','startsAt','cliffAt','endsAt')&&reference(a.reference)&&recipient(a.to)&&
+        (a.symbol==='OTH'?bounded(a.amount):symbol(a.symbol)&&positive(a.amount))&&positive(a.startsAt)&&
+        positive(a.cliffAt)&&positive(a.endsAt)&&a.startsAt<=a.cliffAt&&a.cliffAt<=a.endsAt&&a.startsAt<a.endsAt;
+    case 'fundMilestone':
+      return fields('reference','to','amount','stages','expiresAt')&&reference(a.reference)&&recipient(a.to)&&
+        bounded(a.amount)&&bounded(a.stages,24)&&a.stages<=a.amount&&positive(a.expiresAt);
+    case 'releaseMilestone':return fields('id','stage')&&intent(a.id)&&bounded(a.stage,24);
+    case 'claimEscrow': case 'refundEscrow': case 'claimStream': case 'refundMilestone': case 'cancelOrder': case 'revokeFile':
+      return fields('id')&&intent(a.id);
+    case 'publish':return fields('kind','title','caption','mime','digest','size','data','recipient')&&publication(a);
+    case 'registerName':return fields('name')&&domain();
+    case 'renewName': case 'cancelName': case 'acceptName':return fields('name','revision')&&revision();
+    case 'offerName':return fields('name','revision','to')&&revision()&&recipient(a.to);
+    case 'sendName':return fields('name','revision','to','amount')&&revision()&&recipient(a.to)&&bounded(a.amount);
+    case 'certifyFile':
+      return fields('title','digest','size','kind','previous')&&label(a.title,72)&&hex(a.digest)&&bounded(a.size,2**31)&&
+        typeof a.kind==='string'&&['image','video','document','software','audio','other'].includes(a.kind)&&
+        (a.previous===undefined||intent(a.previous));
+    case 'requestPay':
+      return fields('to','amount','reference','expiresAt')&&recipient(a.to)&&bounded(a.amount)&&
+        typeof a.reference==='string'&&/^[a-zA-Z0-9_-]{4,48}$/.test(a.reference)&&positive(a.expiresAt);
+    case 'sealedNote':
+      return fields('to','iv','ciphertext')&&recipient(a.to)&&binarySize(a.iv,12)===12&&binarySize(a.ciphertext,2064)>=17;
+    case 'proposeChange':
+      return fields('title','summary','category','digest')&&label(a.title,72)&&label(a.summary,480)&&hex(a.digest)&&
+        typeof a.category==='string'&&['protocol','treasury','grants','security','community'].includes(a.category);
+    case 'voteChange':return fields('id','yes')&&intent(a.id)&&typeof a.yes==='boolean';
+    case 'deploy':
+      return fields('name','code')&&label(a.name,40)&&a.name.trim()===a.name&&/^[a-zA-Z0-9 _-]+$/.test(a.name)&&binarySize(a.code,512)>0;
+    case 'call':
+      return fields('id','input')&&typeof a.id==='string'&&/^CTR_[A-F0-9]{64}$/.test(a.id)&&
+        typeof a.input==='number'&&Number.isInteger(a.input)&&a.input>=-(2**31)&&a.input<2**31;
     default:
       return false;
   }
 }
 const write=Symbol('verified-write');
+type WriteResult=Snapshot<Record<string,unknown>>;
+const sameIds=(actual:unknown,expected:string[])=>Array.isArray(actual)&&actual.length===expected.length&&
+  expected.every((id,i)=>id===actual[i]);
 export class NativeReader {
   #pin:string;
   #url:string;
@@ -98,10 +239,12 @@ export class NativeReader {
     this.#pin=pin;
     this.#url='http://127.0.0.1:'+port+'/rpc';
   }
-  async #request(method:string,params:unknown[]=[]){
+  async #request(method:string,params:unknown[]=[],confirm?:(row:WriteResult)=>void){
     const id=++this.#seq;
+    const body=JSON.stringify({id,jsonrpc:'2.0',method,params});
+    if(confirm&&new TextEncoder().encode(body).length>3*1024*1024)throw Error('Gateway request exceeds 3 MiB');
     const response=await fetch(this.#url,{method:'POST',redirect:'error',credentials:'omit',
-      headers:{'content-type':'application/json'},body:JSON.stringify({id,jsonrpc:'2.0',method,params}),
+      headers:{'content-type':'application/json'},body,
       signal:AbortSignal.timeout(65000)});
     if(!response.ok)throw Error('Reader unavailable');
     const row=await response.json();
@@ -113,14 +256,20 @@ export class NativeReader {
       !head.leaderOrder.every((n:number)=>Number.isInteger(n)&&n>=1&&n<=head.leaderOrder.length)||
       (this.#network&&head.network!==this.#network)||head.height<this.#height||
       (head.height===this.#height&&head.tip!==this.#tip))throw Error('Unverified, stale or conflicting response');
+    // A malformed receipt must not advance our monotonic reader cursor.
+    confirm?.(row.result);
     this.#height=head.height;
     this.#tip=head.tip;
     this.#network=head.network;
     return row.result;
   }
-  async [write](anchor:NativeHead,signed:readonly Tx[],actions:boolean):Promise<Snapshot<{ids:string[];previousTip:string}>>{
-    const {genesis,network,height,tip,transactions}=anchor;
-    if(!Array.isArray(anchor.leaderOrder)||![4,7].includes(anchor.leaderOrder.length)||genesis!==this.#pin||!hex(tip)||!hex(network)||!amount(height)||!amount(transactions)||
+  [write](anchor:NativeHead,signed:readonly Tx[],actions:boolean):Promise<NativeConfirmation>;
+  [write](anchor:NativeHead,signed:readonly Tx[],actions:true,simulate:true):Promise<NativeSimulation>;
+  async [write](anchor:NativeHead,signed:readonly Tx[],actions:boolean,simulate=false):Promise<NativeConfirmation|NativeSimulation>{
+    const {genesis,network,height,tip,transactions,votes,stateRoot,leaderOrder}=structuredClone(anchor);
+    if(!Array.isArray(leaderOrder)||![4,7].includes(leaderOrder.length)||genesis!==this.#pin||!hex(tip)||!hex(network)||!amount(height)||!amount(transactions)||
+      !hex(stateRoot)||!amount(votes)||new Set(leaderOrder).size!==leaderOrder.length||
+      !leaderOrder.every(n=>Number.isInteger(n)&&n>=1&&n<=leaderOrder.length)||
       (this.#network&&network!==this.#network)||height<this.#height||(height===this.#height&&tip!==this.#tip))
       throw Error('Stale or unpinned head');
     if(!Array.isArray(signed)||!signed.length||signed.length>48)throw Error('Expected 1 to 48 signed transactions');
@@ -133,18 +282,41 @@ export class NativeReader {
         !amount(tx.nonce)||!tx.nonce||typeof tx.id!=='string'||!/^[A-F0-9]{64}$/.test(tx.id)||
         typeof key!=='string'||typeof sig!=='string'||key.length!==2668||sig.length!==51968||
         !/^B[A-P][A-Za-z0-9+/]*={0,2}$/.test(key)||!/^B[A-P][A-Za-z0-9+/]*={0,2}$/.test(sig)||
-        !allowedAction(tx,network,anchor.leaderOrder.length,actions))
+        !allowedAction(tx,network,leaderOrder.length,actions))
         throw Error(actions?'Expected signed Suite 04 action for this network':'Expected signed Suite 04 transfer for this network');
       return tx.id;
     });
     if(new Set(ids).size!==ids.length)throw Error('Duplicate intent');
     if(batch.filter(tx=>tx.action.type==='mine').length>1)throw Error('Only one mining claim per block');
-    const result=await this.#request(actions?'oth_submitActions':'oth_submitVerified',[tip,batch]);
-    if(result.previousTip!==tip||result.head.network!==network||result.head.height!==height+1||
-      result.head.transactions!==transactions+ids.length||result.head.tip===tip||
-      !Array.isArray(result.ids)||result.ids.length!==ids.length||ids.some((id,i)=>id!==result.ids[i]))
-      throw Error('Unconfirmed receipt. Reconcile original IDs before retrying');
-    return result;
+    if(actions){
+      const payouts=batch.reduce((n,{action:a})=>n+(a.type==='multiTransfer'&&Array.isArray(a.payments)?a.payments.length:0),0);
+      if(payouts>4096)throw Error('Too many payout recipients');
+      // Check both signature components and each ID before sending anything.
+      // State-dependent authority (including key rotation) remains with Rust.
+      const {verifyTx}=await import('../ledger/signatures.mjs');
+      if(!batch.every(tx=>verifyTx(tx)))throw Error('Invalid signed Suite 04 action');
+      if(height<this.#height||(height===this.#height&&tip!==this.#tip)||(this.#network&&network!==this.#network))
+        throw Error('Stale or unpinned head');
+    }
+    const method=simulate?'oth_simulateActions':actions?'oth_submitActions':'oth_submitVerified';
+    return this.#request(method,[tip,batch],result=>{
+      const head=result.head;
+      const linked=head.network===network&&head.leaderOrder.length===leaderOrder.length&&sameIds(result.ids,ids);
+      if(simulate){
+        if(!linked||result.simulation!==true||result.submitted!==false||head.tip!==tip||head.height!==height||
+          head.stateRoot!==stateRoot||head.transactions!==transactions||head.votes!==votes||
+          !leaderOrder.every((id,i)=>id===head.leaderOrder[i])||
+          !positive(result.projectedHeight)||result.projectedHeight!==height+1||!hex(result.projectedStateRoot)||
+          !positive(result.timestamp)||!uint(result.issued,cap))
+          throw Error('Invalid signed simulation response');
+        return;
+      }
+      const added=head.votes-votes;
+      if(!linked||result.previousTip!==tip||head.height!==height+1||head.transactions!==transactions+ids.length||
+        head.tip===tip||added<(leaderOrder.length===4?3:5)||added>leaderOrder.length||
+        result.simulation!==undefined||result.submitted===false)
+        throw Error('Unconfirmed receipt. Reconcile original IDs before retrying');
+    });
   }
   async head():Promise<NativeHead>{return (await this.#request('oth_getHead')).head}
   async account(address:string):Promise<{head:NativeHead;account:NativeAccount}> {
@@ -233,11 +405,94 @@ export class NativeReader {
   }
 }
 
+export class NativePipelineError extends Error {
+  readonly confirmedIds:string[];
+  readonly unconfirmedIds:string[];
+  constructor(cause:unknown,confirmed:string[],pending:string[]){
+    super('Transfer pipeline stopped. Reconcile original IDs before retrying',{cause});
+    this.name='NativePipelineError';
+    this.confirmedIds=confirmed.slice();
+    this.unconfirmedIds=pending.slice();
+  }
+}
+export type TransferBatchSigner=(network:string,firstNonce:number,payments:readonly Transfer04[])=>Promise<readonly Tx[]>;
+
 /** Explicit opt-in to the local Rust gateway. A timeout is an unknown outcome.
  * Reconcile the original IDs through receiptSummary() before retrying. */
 export class NativeGateway extends NativeReader {
   constructor(pin:string,port=19780){super(pin,port)}
   submitVerified(head:NativeHead,signed:readonly Tx[]){return this[write](head,signed,false)}
-  /** Explicit opt-in for the action allowlist. Requires a writable Build 23 gateway. */
+  /** Explicit opt-in for the action allowlist. Requires a writable gateway. */
   submitActions(head:NativeHead,signed:readonly Tx[]){return this[write](head,signed,true)}
+  /** Run signed actions at this verified head without broadcasting. A signed
+   * request is still a bearer authorization. Use only a trusted local gateway. */
+  simulateActions(head:NativeHead,signed:readonly Tx[]){return this[write](head,signed,true,true)}
+
+  /** Explicitly approve an ordered plan of up to 1,536 payments. The callback
+   * signs only; never submit from it. One batch may be signed ahead, and each
+   * confirmed batch is final independently. Stopping cannot revoke signatures.
+   * Persist original IDs in the signer and reconcile before any manual retry. */
+  async pipelineTransfers(head:NativeHead,from:Address,payments:readonly Transfer04[],sign:TransferBatchSigner,
+      {batchSize=32,signal}:{batchSize?:number;signal?:AbortSignal}={}):Promise<Snapshot<{ids:string[]}>>{
+    if(!Array.isArray(payments)||!payments.length||payments.length>1536||!bounded(batchSize,48)||typeof sign!=='function')
+      throw Error('Expected 1 to 1536 transfers and batch size 1 to 48');
+    const plan:readonly Transfer04[]=structuredClone(payments);
+    let anchor=structuredClone(head);
+    const {network}=anchor;
+    const {validAddress}=await import('../ledger/signatures.mjs');
+    if(!validAddress(from))throw Error('Invalid pipeline sender');
+    let remaining=cap;
+    for(const row of plan){
+      if(!record(row)||!only(row,'to','amount','memo')||!validAddress(row.to)||row.to===from||
+        !bounded(row.amount,remaining)||(row.memo!==undefined&&row.memo!==''&&!label(row.memo,120)))
+        throw Error('Invalid transfer plan');
+      remaining-=row.amount;
+    }
+    signal?.throwIfAborted();
+    const current=await this.account(from);
+    if(current.head.genesis!==anchor.genesis||current.head.network!==network||current.head.tip!==anchor.tip||
+      current.head.height!==anchor.height||current.head.stateRoot!==anchor.stateRoot||
+      current.account.nonce>Number.MAX_SAFE_INTEGER-plan.length)
+      throw Error('Stale transfer plan or nonce overflow');
+    anchor=current.head;
+    const first=current.account.nonce+1;
+    async function prepare(offset:number){
+      signal?.throwIfAborted();
+      const expected=plan.slice(offset,offset+batchSize);
+      const batch=structuredClone(await sign(network,first+offset,structuredClone(expected)));
+      if(!Array.isArray(batch)||batch.length!==expected.length)throw Error('Missing signed transfers');
+      for(const [i,row] of expected.entries()){
+        const tx=batch[i],a=tx?.action;
+        if(tx?.from!==from||tx.nonce!==first+offset+i||a?.type!=='transfer'||a.network!==network||
+          a.amount!==row.amount||a.to!==row.to||a.memo!==row.memo)
+          throw Error('Signer changed the transfer plan');
+      }
+      return batch;
+    }
+    const ids:string[]=[];
+    let pending:string[]=[];
+    try{
+      let prepared=prepare(0);
+      for(let offset=0;offset<plan.length;offset+=batchSize){
+        const batch=await prepared;
+        signal?.throwIfAborted();
+        const simulation=await this.simulateActions(anchor,batch);
+        signal?.throwIfAborted();
+        if(offset+batchSize<plan.length){
+          prepared=prepare(offset+batchSize);
+          // Observe immediately if the in-flight submission also fails.
+          void prepared.catch(()=>undefined);
+        }
+        signal?.throwIfAborted();
+        pending=simulation.ids;
+        const confirmed=await this.submitVerified(anchor,batch);
+        ids.push(...confirmed.ids);
+        pending=[];
+        anchor=confirmed.head;
+      }
+      return {head:anchor,ids};
+    }catch(cause){
+      throw new NativePipelineError(cause,ids,pending);
+    }
+  }
 }

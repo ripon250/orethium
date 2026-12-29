@@ -81,7 +81,7 @@ impl Trial {
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(Stdio::null())
             .spawn()
             .unwrap();
         let _ = writeln!(
@@ -93,12 +93,12 @@ impl Trial {
     }
     fn run(&self, idx: usize, args: &[&str], expected: bool) -> Value {
         let out = self.spawn(idx, args).wait_with_output().unwrap();
+        // A child may handle credentials. Never include arguments or process
+        // output in a panic, even for deliberately rejected test operations.
         assert_eq!(
             out.status.success(),
             expected,
-            "{} unexpected exit: {}",
-            args[0],
-            String::from_utf8_lossy(&out.stderr)
+            "Unexpected node exit status"
         );
         if expected {
             serde_json::from_slice(&out.stdout).unwrap()
@@ -146,11 +146,7 @@ impl Trial {
             .read_to_vec()
             .unwrap();
         let value: Value = serde_json::from_slice(&response).unwrap();
-        assert!(
-            value.get("error").is_none(),
-            "{method} failed: {}",
-            value["error"]
-        );
+        assert!(value.get("error").is_none(), "Unexpected test RPC error");
         value["result"].clone()
     }
 }

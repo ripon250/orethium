@@ -124,20 +124,32 @@ final class MinerScreen: UIViewController, WKNavigationDelegate, WKScriptMessage
         guard UIApplication.shared.applicationState == .active, transfer == nil,
               let id = args["id"] as? Int, id > 0,
               let port = args["port"] as? Int, (1024...65535).contains(port),
-              let body = args["body"] as? String, body.utf8.count <= 512,
-              let value = try? JSONDecoder().decode(Proof.self, from: Data(body.utf8)),
-              value.token.utf8.count == 64, value.token.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
-              (value.nonce == nil && value.epoch == nil && value.solution == nil) ||
-              ((value.nonce ?? 0) > 0 && (value.epoch ?? -1) >= 0 && value.solution != nil),
-              let encoded = try? JSONEncoder().encode(value),
-              let url = URL(string: "http://127.0.0.1:\(port)/api/mining/worker") else {
+              let body = args["body"] as? String, body.utf8.count <= 512 else {
             replyHandler(nil, "Invalid local request")
             return
         }
+        let status = body == "{\"status\":true}"
+        let path = status ? "/api/status" : "/api/mining/worker"
+        guard let url = URL(string: "http://127.0.0.1:\(port)\(path)") else {
+            replyHandler(nil, "Invalid loopback port")
+            return
+        }
         var request = URLRequest(url: url)
-        request.httpMethod = "POST"
-        request.httpBody = encoded
-        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        if status {
+            request.httpMethod = "GET"
+        } else {
+            guard let value = try? JSONDecoder().decode(Proof.self, from: Data(body.utf8)),
+                  value.token.utf8.count == 64, value.token.range(of: "^[a-f0-9]{64}$", options: .regularExpression) != nil,
+                  (value.nonce == nil && value.epoch == nil && value.solution == nil) ||
+                  ((value.nonce ?? 0) > 0 && (value.epoch ?? -1) >= 0 && value.solution != nil),
+                  let encoded = try? JSONEncoder().encode(value) else {
+                replyHandler(nil, "Invalid local proof")
+                return
+            }
+            request.httpMethod = "POST"
+            request.httpBody = encoded
+            request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        }
         requestID = id
         transfer = Task { @MainActor in
             defer { if requestID == id { transfer = nil; requestID = nil } }
@@ -148,7 +160,7 @@ final class MinerScreen: UIViewController, WKNavigationDelegate, WKScriptMessage
                 }
                 var data = Data()
                 for try await byte in bytes {
-                    guard data.count < 4096 else { throw URLError(.dataLengthExceedsMaximum) }
+                    guard data.count < (status ? 32768 : 4096) else { throw URLError(.dataLengthExceedsMaximum) }
                     data.append(byte)
                 }
                 try Task.checkCancellation()

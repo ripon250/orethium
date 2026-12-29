@@ -358,6 +358,62 @@ pub(super) fn read(source: &mut Sources, path: &str) -> Result<(u16, Value)> {
     Ok((200, response["result"].take()))
 }
 
+// The Android companion verifies the pinned network before disclosing an
+// address. These two routes belong solely to the read-only reader. The
+// writable gateway must never describe itself as a read-only endpoint.
+enum Companion<'a> {
+    Status,
+    Portfolio(super::application::web_explorer::PortfolioPage<'a>),
+}
+
+impl<'a> Companion<'a> {
+    fn parse(path: &'a str) -> Result<Option<Self>> {
+        if path == "/api/status" {
+            return Ok(Some(Self::Status));
+        }
+        // A bare portfolio path keeps its original cursor-based RPC response.
+        if path.starts_with("/api/portfolio/") && path.contains('?') {
+            return Ok(Some(Self::Portfolio(
+                super::application::web_explorer::PortfolioPage::parse(path)?,
+            )));
+        }
+        Ok(None)
+    }
+
+    fn project(self, state: &Value, head: &Progress) -> Result<Value> {
+        if state["network"] != head.network || state["height"] != head.height {
+            return Err("Reader state changed".into());
+        }
+        match self {
+            Self::Portfolio(page) => page.read(state, head),
+            Self::Status => {
+                let count = head.leader_order.len();
+                Ok(json!({
+                    "format":"OTH-NETWORK-1", "chainId":crate::CHAIN_ID, "symbol":"OTH", "decimals":6,
+                    "readOnly":true, "connected":true, "testnet":true, "publicLaunch":false,
+                    "network":head.network, "genesis":head.genesis, "tip":head.tip, "height":head.height,
+                    "profile":if count==4{"devnet"}else{"testnet"}, "validatorSuite":4,
+                    "quorum":crate::quorum_for(count)?, "validatorCount":count
+                }))
+            }
+        }
+    }
+
+    fn read(self, source: &mut Sources) -> Result<(u16, Value)> {
+        // Do not cache a connected flag or accept upstream account data.
+        // Both replies come from the local, pinned, fully executed snapshot.
+        let unavailable = || (503, json!({"error":"Verified read unavailable"}));
+        if source.refresh().is_err() {
+            return Ok(unavailable());
+        }
+        let head = source.replica.progress()?;
+        if head.genesis != source.pin {
+            return Ok(unavailable());
+        }
+        Ok((200, self.project(source.replica.state(), &head)?))
+    }
+}
+
 fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u16, Value)> {
     let deadline = Instant::now() + Duration::from_secs(5);
     let mut bytes = [0u8; 4096];
@@ -392,6 +448,9 @@ fn receive(socket: &mut TcpStream, shared: &Shared, writable: bool) -> Result<(u
         }
         let mut state = shared.lock().map_err(|_| "Replica unavailable")?;
         state.last_stream_refresh = None;
+        if !writable && let Some(request) = Companion::parse(&header.path)? {
+            return request.read(&mut state.source);
+        }
         return read(&mut state.source, &header.path);
     }
     if header.size >= REQUEST_LIMIT as usize && (!writable || header.size > 3 * 1024 * 1024) {
@@ -561,6 +620,92 @@ mod tests {
         for name in ["participate", "genesis", "issue", "faucet", "admin", ""] {
             assert!(!Submission::Wallet.permits(name));
         }
+    }
+
+    #[test]
+    fn companion_requires_valid_address_and_bounded_pagination() -> Result<()> {
+        let owner = crate::transfer::address_from_bytes(b"portfolio reader")?;
+        let bare = format!("/api/portfolio/{owner}");
+        assert!(Companion::parse(&bare)?.is_none());
+        assert_eq!(
+            resolve(&bare),
+            Some(("oth_portfolio", json!([owner, "", 25])))
+        );
+        assert!(Companion::parse("/api/status?connected=true")?.is_none());
+        assert!(Companion::parse("/api/portfolio/OTH?limit=100&offset=0").is_err());
+        for query in [
+            "",
+            "offset=0",
+            "limit=100",
+            "limit=0&offset=0",
+            "limit=101&offset=0",
+            "limit=100&offset=0&limit=1",
+            "limit=100&offset=-1",
+            "limit=100&offset=00",
+            "limit=100&offset=2147483648",
+            "limit=100&offset=0&extra=1",
+            "limit=100&offset=0&%6fffset=0",
+        ] {
+            assert!(Companion::parse(&format!("{bare}?{query}")).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn companion_projects_one_verified_tip_and_paged_balances() -> Result<()> {
+        let owner = crate::transfer::address_from_bytes(b"portfolio reader")?;
+        let mut head = Progress {
+            genesis: "a".repeat(64),
+            tip: "b".repeat(64),
+            network: "c".repeat(64),
+            state_root: "d".repeat(64),
+            height: 3,
+            votes: 3,
+            transactions: 2,
+            leader_order: vec![1, 2, 3, 4],
+        };
+        let mut state = json!({"network":head.network,"height":head.height,"issued":1000,
+            "accounts":{(&owner):{"balance":80,"staked":20,"nonce":4}},
+            "nfts":{"n":{"owner":owner}}, "tokens":{},
+            "streams":{"s":{"symbol":"OTH","to":owner,"amount":20,"claimed":8}},
+            "limitOrders":{"o":{"side":"buy","maker":owner,"oth":21}}
+        });
+        for i in 0..101 {
+            state["tokens"][format!("T{i:03}")] = json!({"supply":1000,"balances":{(&owner):i+1}});
+        }
+        let status = Companion::parse("/api/status")?
+            .unwrap()
+            .project(&state, &head)?;
+        assert_eq!(status["format"], "OTH-NETWORK-1");
+        assert_eq!(status["genesis"], head.genesis);
+        assert_eq!(status["readOnly"], true);
+        assert_eq!(status["testnet"], true);
+        assert_eq!(status["publicLaunch"], false);
+        assert_eq!(status["connected"], true);
+        assert_eq!(status["validatorSuite"], 4);
+        assert_eq!(status["quorum"], 3);
+        for (offset, size) in [(0, 100), (100, 1)] {
+            let path = format!("/api/portfolio/{owner}?limit=100&offset={offset}");
+            let page = Companion::parse(&path)?.unwrap().project(&state, &head)?;
+            for field in ["height", "tip", "network"] {
+                assert_eq!(page[field], status[field]);
+            }
+            assert_eq!(page["controller"], owner);
+            assert_eq!(page["nfts"], 1);
+            assert_eq!(page["nonce"], 4);
+            assert_eq!(page["native"]["balanceWithVesting"], 112);
+            assert_eq!(page["native"]["orderEscrow"], 21);
+            assert_eq!(page["tokens"]["offset"], offset);
+            assert_eq!(page["tokens"]["total"], 101);
+            assert_eq!(page["tokens"]["items"].as_array().unwrap().len(), size);
+            assert_eq!(
+                page["tokens"]["items"][0]["symbol"],
+                format!("T{offset:03}")
+            );
+        }
+        head.height += 1;
+        assert!(Companion::Status.project(&state, &head).is_err());
+        Ok(())
     }
 
     #[test]

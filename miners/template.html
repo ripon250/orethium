@@ -36,6 +36,11 @@
     <details><summary>Network ID</summary><p id="network"></p></details>
     <p class="quiet" id="offline-note">Check the address, nonce and epoch against the desktop. Offline jobs cannot see available rewards.</p>
     <div id="pair" hidden>
+      <div id="pin-box" hidden>
+        <label for="pin">Trusted genesis hash</label>
+        <textarea id="pin" maxlength="64" autocomplete="off" autocapitalize="off" spellcheck="false" rows="2" placeholder="64 lowercase hexadecimal characters"></textarea>
+        <p class="quiet">Enter the hash from your trusted operator record. Check the USB tunnel before starting. This public hash checks the network, not the identity of the relay.</p>
+      </div>
       <p class="quiet private">Match the reward address and network with your wallet. Confirm the local relay <b id="endpoint"></b>. Keep your wallet open to sign claims. Only the pairing code and proofs leave this miner.</p>
       <p class="quiet">Use the same device or a trusted loopback tunnel. Android over USB requires ADB reverse. Clear this code after use and end pairing in your wallet.</p>
     </div>
@@ -57,7 +62,7 @@
       <p id="return"></p></div>
   </section>
   <footer><b>50 years · 25 eras · 105,192 slots each</b>The maximum starts at 3,802.570652 OTH per proof and halves every two UTC calendar years. New funds open about every ten minutes. Unused funds carry over until the schedule ends. Only finalized claims earn test OTH. The payout can be smaller. This tool cannot sign transactions.</footer>
-  <details class="licenses"><summary>Version 0.11.0 · Build 25 · Licenses</summary><pre>@NOTICES@</pre></details>
+  <details class="licenses"><summary>Version 0.11.0 · Build 26 · Licenses</summary><pre>@NOTICES@</pre></details>
 </main>
 <script>@SCRIPT@</script>
 </body>

@@ -295,6 +295,9 @@ fn remember(recent: &mut Recent, block: &Value) {
 }
 pub(crate) struct Journal {
     recent: Recent,
+    // One durable certificate for the forwarding RPC. Historical lookups
+    // and recovery always read and checksum the journal itself.
+    receipt: Option<Value>,
     replica: Replica,
     seat: u8,
     log: Log,
@@ -406,6 +409,7 @@ impl Journal {
             permit,
             blocks,
             recent,
+            receipt: None,
         })
     }
 
@@ -492,6 +496,18 @@ impl Journal {
     pub fn pending(&self) -> Option<&Value> {
         self.pending.as_ref().map(|lock| &lock.proposal)
     }
+    pub(crate) fn receipt(&mut self, height: u64) -> Result<Value> {
+        let current = self.progress()?;
+        if current.height == height
+            && let Some(certified) = self.receipt.take()
+        {
+            if certified["height"] != height || certified["hash"] != current.tip {
+                return Err("Receipt does not match local finality".into());
+            }
+            return Ok(certified);
+        }
+        self.block(height)
+    }
     pub fn block(&mut self, height: u64) -> Result<Value> {
         let idx = usize::try_from(height.checked_sub(1).ok_or("Genesis has no certificate")?)?;
         let index = self.blocks.get(idx).ok_or("Unknown block height")?;
@@ -560,25 +576,57 @@ impl Journal {
             return Err("Vote signer does not match enrolled seat".into());
         }
         require_suite04(candidate)?;
-        let (hash, _) =
+        let pending = self.pending();
+        if pending.is_some_and(|old| old != candidate) {
+            return Err("Conflicting vote at reserved height".into());
+        }
+        let start = self.log.cursor();
+        let row = pending.is_none().then(|| Record::Reserve {
+            proposal: candidate.clone(),
+            proposer,
+            eligible: eligible.to_vec(),
+        });
+        let mut verify = || {
             self.replica
-                .prepare_proposal(proposer, eligible, locks, candidate.clone(), now)?;
-        if let Some(old) = self.pending() {
-            if old != candidate {
-                return Err("Conflicting vote at reserved height".into());
+                .prepare_proposal(proposer, eligible, locks, candidate.clone(), now)
+        };
+        // Only compute bytes on the worker. It never receives a file handle,
+        // authority to vote, a private key or the ability to publish state.
+        // The journal remains exclusively held throughout this scope.
+        let (hash, frame) = std::thread::scope(|scope| -> Result<_> {
+            let encoder = row
+                .as_ref()
+                .filter(|_| {
+                    candidate["txs"]
+                        .as_array()
+                        .is_some_and(|txs| txs.len() >= 8)
+                })
+                .and_then(|record| {
+                    std::thread::Builder::new()
+                        .stack_size(4 << 20)
+                        .spawn_scoped(scope, move || EncodedRecord::new(record, start.checksum))
+                        .ok()
+                });
+            let result = verify();
+            let encoded = encoder
+                .map(|job| job.join())
+                .transpose()
+                .map_err(|_| "Reservation encoding interrupted")?;
+            let (hash, _) = result?;
+            Ok((hash, encoded.transpose()?))
+        })?;
+        if let Some(row) = row {
+            match frame {
+                Some(encoded) => self.log.append_encoded(encoded)?,
+                None => self.log.append(&row)?,
             }
-        } else {
-            let row = Record::Reserve {
-                proposal: candidate.clone(),
-                proposer,
-                eligible: eligible.to_vec(),
+            let Record::Reserve { proposal, .. } = row else {
+                unreachable!()
             };
-            let start = self.log.cursor();
-            self.log.append(&row)?;
             self.pending = Some(Reservation {
                 start,
                 digest: self.log.checksum,
-                proposal: candidate.clone(),
+                proposal,
             });
         }
         Ok(ReservedVote {
@@ -636,6 +684,7 @@ impl Journal {
         self.pending = None;
         self.permit = None;
         remember(&mut self.recent, &block);
+        self.receipt = Some(block);
         Ok(progress)
     }
     pub(crate) fn locate(&self, id: &str) -> Option<(u64, usize)> {
@@ -1177,6 +1226,13 @@ mod tests {
         drop(journal);
         let mut reopened = f.open()?;
         assert_eq!(reopened.seal(hash, votes.clone())?.tip, hash);
+        assert!(reopened.receipt(2).is_err());
+        assert_eq!(reopened.receipt(1)?, block);
+        assert!(reopened.receipt.is_none());
+        assert_eq!(reopened.receipt(1)?, block);
+        reopened.log.fault = true;
+        assert!(reopened.receipt(1).is_err());
+        reopened.log.fault = false;
         assert!(reopened.pending().is_none());
         assert!(reopened.seal(hash, votes.clone()).is_err());
         assert!(

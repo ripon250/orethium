@@ -133,6 +133,7 @@ fn mark_settled(blocks: &mut [Value], end: &Value, height: u64) {
 pub(crate) struct History {
     started: u64,
     pub(super) reader_port: Option<u16>,
+    pub(super) markets: Option<super::web_market_archive::Archive>,
     genesis: Value,
     blocks: Vec<Value>,
     bytes: usize,
@@ -150,6 +151,7 @@ impl History {
         Ok(Self {
             started: now()?,
             reader_port: None,
+            markets: super::web_market_archive::Archive::configured(head)?,
             genesis: state.clone(),
             blocks: vec![genesis],
             bytes: 0,
@@ -172,6 +174,9 @@ impl History {
           "stateRoot":head.state_root,"votes":ids,"txs":txs.iter().map(slim).collect::<Vec<_>>()});
         if let Some(h) = handoff {
             row["handoff"] = json!(h);
+        }
+        if let Some(markets) = &mut self.markets {
+            markets.record(head, prev, timestamp, txs);
         }
         self.checkpoints.push_back(Checkpoint {
             hash: head.tip.clone(),

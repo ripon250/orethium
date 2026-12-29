@@ -26,11 +26,14 @@ const routes=['/','/network','/explorer','/tokens','/developers','/faucet','/wal
 
 // Both sites use the same disposable, pinned network. The standalone wallet
 // still exposes the complete low-level action catalog on a separate origin.
-async function serve(kind:'portal'|'site',genesis:string,rpcPort:number,run:(origin:string)=>Promise<void>){
+async function serve(kind:'portal'|'site',genesis:string,rpcPort:number,run:(origin:string)=>Promise<void>,archive?:string){
   verifyRuntime();
   const sources=Array.from({length:4},(_,i)=>rpcPort+i).join(',');
   const child=spawn(executable,[kind,genesis,sources,'0','--supervised'],{
-    windowsHide:true,env:process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{}
+    windowsHide:true,env:{
+      ...(process.platform==='win32'?{SystemRoot:process.env.SystemRoot}:{}),
+      ...(archive&&kind==='site'?{OTH_SITE_DATA:archive,OTH_MARKET_ARCHIVE:'1'}:{})
+    }
   });
   try{
     const [startup]=await once(child.stdout,'data',{signal:AbortSignal.timeout(30000)});
@@ -450,7 +453,35 @@ async function check(){
         assert.equal((await get('/api/tokens?sort=new')).items[0].symbol,'FRESH');
         assert.equal((await get('/api/tokens?sort=popular')).items[0].popularityRank,1);
         assert.equal((await get('/api/token/FRESH/holders')).total,2);
-        assert.equal((await get('/api/token/FRESH/activity')).items[0].id,payment.id);
+        const activity=await get('/api/token/FRESH/activity');
+        assert.equal(activity.items[0].id,payment.id);
+        const market=await get('/api/markets/archive');
+        assert(market.enabled&&market.ready);
+        assert.equal(market.tip,receipt.head.tip);
+        assert.equal(market.indexedHeight,2);
+        assert.equal(market.events,2);
+        assert(market.bytes>0&&market.bytes<=market.maxBytes);
+        const older=await get('/api/token/FRESH/activity?offset=1&limit=1&tip='+market.tip);
+        assert.equal(older.items[0].id,token.id);
+        assert.equal(older.total,2);
+        // Replay the same pinned chain through both a fresh archive and the
+        // ordinary display window. Results must match the live projection.
+        for(const archive of [undefined,temp.path]){
+          await serve('site',genesis,rpcPort,async replay=>{
+            const read=async(path:string)=>{
+              const response=await fetch(replay+path,{redirect:'error',signal:AbortSignal.timeout(10000)});
+              assert.equal(response.status,200,path);
+              return response.json();
+            };
+            const status=await read('/api/markets/archive');
+            assert.equal(status.enabled,Boolean(archive));
+            assert.equal(status.ready,Boolean(archive));
+            assert.equal(status.tip,market.tip);
+            assert.deepEqual(await read('/api/token/FRESH/activity?tip='+market.tip),activity);
+            const popular='/api/tokens?sort=popular&tip='+market.tip;
+            assert.deepEqual(await read(popular),await get(popular));
+          },archive);
+        }
         assert.equal((await get('/api/portfolio/'+to)).tokens.items[0].liquid,1500000);
         assert.equal((await get('/api/credits/2?address='+to)).items[0].txId,payment.id);
         assert.equal((await get('/api/transaction/'+payment.id)).verified,true);
@@ -467,12 +498,13 @@ async function check(){
           const verified=await verifyArchive({pin:genesis,height,committeeData,frame,expectedHash:block.hash});
           assert.equal(verified.block.hash,block.hash);
         }
-        for(const [path,code] of [['compact/00',400],['compact/2.1',400],['compact/3',404],['credits/2?height=1',400],['tokens?q=a&q=b',400]] as const){
+        for(const [path,code] of [['compact/00',400],['compact/2.1',400],['compact/3',404],['credits/2?height=1',400],['tokens?q=a&q=b',400],
+          ['token/FRESH/activity?tip='+tip,400],['tokens?sort=popular&tip='+tip,400],['markets/archive?path=1',400]] as const){
           const response=await fetch(origin+'/api/'+path,{redirect:'error',signal:AbortSignal.timeout(10000)});
           assert.equal(response.status,code,path);
           await response.body?.cancel();
         }
-        console.log(JSON.stringify({actions:actions.length,simulation:true,staleRejected:true,tampered:4,finalized:3}));
+        console.log(JSON.stringify({actions:actions.length,simulation:true,staleRejected:true,tampered:4,finalized:3,archiveReplay:true,archiveEvents:market.events}));
         if(process.argv.includes('--browser')){
           await serve('portal',genesis,rpcPort,portal=>
             browserCheck(origin,portal,address=>{fundOnce(home,address,'2',password)},to,actions));
@@ -481,6 +513,11 @@ async function check(){
           // Both 1.125 OTH transfers plus 125 bps on the 1 OTH charity trade.
           const charity=(await get('/api/state')).tokens.STUDIO.feePaid[to];
           assert.equal(charity,12500);
+          const latest=await get('/api/markets/archive');
+          assert(latest.ready&&latest.events>market.events);
+          assert.equal(latest.indexedHeight,latest.height);
+          const history=await get('/api/token/STUDIO/activity?limit=1&offset=1&tip='+latest.tip);
+          assert(history.total>1&&history.items.length===1);
           assert.equal(portfolio.native.liquid,2*1125000+charity);
           assert.equal((await get('/api/publications?kind=text')).items[0].tx.action.title,'Test publication');
           for(const symbol of ['STUDIO','TIERED']){
@@ -492,7 +529,7 @@ async function check(){
           }
           console.log(JSON.stringify({charity,portfolio:true,publication:true,quotes:2}));
         }
-      });
+      },temp.path);
     }finally{await server.close()}
   }finally{temp.remove()}
 }

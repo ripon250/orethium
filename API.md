@@ -1,11 +1,13 @@
 # Orethium local API changes in 0.11
 
-## Build 25 native APIs
+## Build 26 native APIs
 
-The [native guide](docs/BUILD-25.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-26.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|
+| GET /api/markets/archive | Reports the bounded market history index and replay tip |
+| GET /api/token/SYMBOL/activity?offset=0&limit=25 | Use the first response tip as the tip parameter for subsequent pages |
 | GET /api/records/COLLECTION | Up to 25 verified rows and a continuation cursor |
 | GET /api/records/COLLECTION/CURSOR | The next page at the same tip |
 | oth_listRecords | Parameters [collection, cursor, limit], empty initial cursor, limit 1 through 100 |
@@ -13,6 +15,10 @@ The [native guide](docs/BUILD-25.md) covers the loopback application, operator a
 | GET or HEAD /api/downloads | Authenticated file index when the optional Rust mirror is configured |
 | GET or HEAD /api/downloads/ID | Verified attachment by allowlisted ID |
 | POST /rpc on a self-enrollment pool | Method join with a payout-key proof and a fresh worker credential |
+
+The separate read-only Rust reader can serve Android Portfolio using GET /api/status and GET /api/portfolio/ADDRESS?limit=100&offset=0. Keep the exact host port on both ends of a loopback tunnel. Validate the genesis before displaying balances. The original cursor interface remains available without the query string.
+
+The submission gateway distinguishes a stale preflight tip (-32003), an uncertain result (-32004), a rejected simulation (-32005) and a rejection before submission (-32006). Only a verified receipt advances the SDK cursor. Reconcile original transaction IDs after any uncertainty. Never retry automatically.
 
 Collections are tokens, nfts, contracts, governance, pools, invoices, orders, streams, milestones, escrows, names, certificates and changes. Responses include head, collection, rows and next. Keep the head pin when combining pages. Requery from the beginning after a stale cursor. A null next marks the end. Sparse pages can be empty. Rows include a projection of public fields. They exclude contract bytecode and private invoice references.
 

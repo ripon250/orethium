@@ -2,9 +2,9 @@
 
 Use these clients with local test OTH only. The same bundled wallet runs in a Chromium extension, on a standalone HTML page and inside the Android and iPhone shells. It has no node access. The separate Orethium website reads balances, checks the sender's next nonce, simulates transfers and submits them after confirmation.
 
-## Verify build 25 before signing
+## Verify build 26 before signing
 
-Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 25 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
+Keep the original encrypted backup separate. Compare the downloaded file with the signed catalog using a trusted checkout and its independently confirmed key pin. From the full source root run `node tools/verify-downloads.mjs ../downloads Orethium-Wallet-0.11.0-extension.zip`. Supply your own download folder, the exact file name and the matching `Orethium-0.11.0-Builds.json` in that folder. For an Android update verify build code 26 and the same local signing identity before installing over an existing wallet. Never uninstall your only copy to resolve a certificate conflict.
 
 After an update, open the offline client and compare the full mixed-case receiving address with your verified backup. Check that a new wallet shows Hybrid 04. If another tab changes the encrypted record while you are signing, the client locks and discards the pending review. Unlock the intended wallet and review a fresh request.
 
@@ -18,7 +18,7 @@ New wallets require two signatures for every transfer. Existing backups preserve
 | `OTH-LOCAL-2-3` | Restore Hybrid 03 or legacy backup | Existing hybrid wallet with both ML-DSA-65 and SLH-DSA-SHA2-128s. |
 | `OTH-LOCAL-1` | Restore Hybrid 03 or legacy backup | Original ML-DSA-65 wallet. The 04 committee rejects single-signature transfers. |
 
-The shared encrypted format also works in the [matching web wallet](http://127.0.0.1:19748/wallet). Use a trusted offline device for an offline key. This client excludes tagged single-algorithm formats 01 and 02 and the [independent savings key](http://127.0.0.1:19748/security/safe). Generating a new wallet leaves any prior funds at the original address.
+The shared encrypted format also works in the [matching web wallet](http://127.0.0.1:20026/wallet). Use a trusted offline device for an offline key. This client excludes tagged single-algorithm formats 01 and 02 and the [independent savings key](http://127.0.0.1:20026/security/safe). Generating a new wallet leaves any prior funds at the original address.
 
 ## Open a wallet
 
@@ -37,7 +37,7 @@ On a supported Android 11+ device, export the encrypted backup first and verify 
 
 The iOS source requires device-owner authentication with Face ID, Touch ID or the device passcode before showing the wallet on launch and after backgrounding. Set a device passcode before opening this build. On both platforms, signing still requires the wallet password and both hybrid signatures for a current wallet. The hardware protects access to the stored backup or app. The hybrid signing keys operate in application memory.
 
-Under **Receive**, choose **Create payment request**. Enter the network ID from a trusted node, amount and unique reference. Send the public JSON file to the payer for [Connect](http://127.0.0.1:19748/connect). The request expires in one hour. Mobile users can copy the text to a JSON file. A request is unsigned and provides no proof of payment or ownership. Verify the destination and amount independently.
+Under **Receive**, choose **Create payment request**. Enter the network ID from a trusted node, amount and unique reference. Send the public JSON file to the payer for [Connect](http://127.0.0.1:20026/connect). The request expires in one hour. Mobile users can copy the text to a JSON file. A request is unsigned and provides no proof of payment or ownership. Verify the destination and amount independently.
 
 ## Recovery and private key handling
 
@@ -59,14 +59,14 @@ Under **Receive**, choose **Create payment request**. Enter the network ID from 
 
 ## Balances and activity
 
-The [web wallet](http://127.0.0.1:19748/wallet) follows the selected node over its event stream with a polling fallback. Its unlocked view includes available OTH, staked OTH, issued tokens, locked token units, rewards and recent actions. A token row links to its Explorer entry and supports a reviewed transfer. During review or an open dialog, updates wait until the dialog closes.
+The [web wallet](http://127.0.0.1:20026/wallet) follows the selected node over its event stream with a polling fallback. Its unlocked view includes available OTH, staked OTH, issued tokens, locked token units, rewards and recent actions. A token row links to its Explorer entry and supports a reviewed transfer. During review or an open dialog, updates wait until the dialog closes.
 
 For the network-isolated desktop, Android, iOS or extension wallet, choose **View balances** or **Balances** in the web wallet and enter the portable wallet's public address. Copy the resulting JSON to **Import balances** on that device. Desktop and extension clients also support file selection. This exchange requires no private data. The snapshot contains the network ID, address, height, block hash, available and staked atomic OTH balances, and pairs of issued token symbols and available atomic balances. It omits locked units and is limited to 12,000 characters. Values have six decimal places on display. The portable wallet validates the format and matching address. It has no independent source of truth for these amounts. Snapshots are unsigned, can be stale or fabricated and are cleared on lock. Confirm with a trusted live node before signing. They are never used as signing instructions.
 
 ## Make a transfer
 
 1. Choose **Receive** to share the public QR or copy the complete mixed-case OTH address. Letter case is significant. Fund it using the local test network before sending.
-2. On the network computer, open [Wallet handoff](http://127.0.0.1:19748/handoff). Enter the sender, recipient, amount and optional public memo. Copy or download the unsigned request.
+2. On the network computer, open [Wallet handoff](http://127.0.0.1:20026/handoff). Enter the sender, recipient, amount and optional public memo. Copy or download the unsigned request.
 3. In the offline wallet select **Transfer** and paste the request. Desktop clients also accept a JSON file. Alternatively choose **Enter manually** and supply the exact network ID and next nonce shown by the node. One OTH is 1,000,000 atomic units.
 4. Verify the full sender, recipient, network ID, amount, nonce and memo using your own trusted node. Confirm with the wallet password. The wallet signs one transfer and returns JSON. A signature alone cannot move the balance without submission.
 5. Transfer only that signed JSON to the Handoff page. Use **Verify and simulate**, review the result again, then **Submit signed transfer**. Check the resulting transaction on the explorer. If a nonce becomes stale, inspect committed history before preparing a fresh request.
@@ -90,7 +90,7 @@ Orethium uses [BIP-39](https://github.com/bitcoin/bips/blob/master/bip-0039.medi
 
 1. Accept only 12 or 24 English words. Normalize NFKD, lowercase and join words with single ASCII spaces. Validate the checksum. Derive the BIP-39 seed using the empty BIP-39 passphrase. The separate device password only encrypts local storage.
 2. Apply [RFC 5869 HKDF](https://www.rfc-editor.org/rfc/rfc5869) with SHA-512, the 64-byte seed as input keying material, UTF-8 salt `OTH/v1/BIP39`, UTF-8 info `orethium-local-1/wallet/04/0` and output length 104 bytes. Both domain strings are literal with no trailing NUL. This is Orethium's specific derivation for a single address. It uses no BIP-32 or EVM derivation path.
-3. Use the first 32 bytes as the ML-DSA-65 key generation seed and the remaining 72 bytes as the SLH-DSA-SHA2-192f seed. Follow the [envelope and address rules](https://github.com/ripon250/orethium/blob/rust-devnet-25/ledger/ENVELOPES.md) for suite 04. See [browser source](https://github.com/ripon250/orethium/blob/rust-devnet-25/client/browser.js) for the reference implementation and the [known-answer test](https://github.com/ripon250/orethium/blob/rust-devnet-25/test/wallet-recovery.test.mjs) for the exact expected address. Never fund a test vector.
+3. Use the first 32 bytes as the ML-DSA-65 key generation seed and the remaining 72 bytes as the SLH-DSA-SHA2-192f seed. Follow the [envelope and address rules](https://github.com/ripon250/orethium/blob/rust-devnet-26/ledger/ENVELOPES.md) for suite 04. See [browser source](https://github.com/ripon250/orethium/blob/rust-devnet-26/client/browser.js) for the reference implementation and the [known-answer test](https://github.com/ripon250/orethium/blob/rust-devnet-26/test/wallet-recovery.test.mjs) for the exact expected address. Never fund a test vector.
 4. The plaintext format is `OTHSK1.<suite>.<seed>.<address>`. Suite is the literal string `03` or `04`. The seed is the 80-byte or 104-byte combined signing seed respectively, encoded in unpadded canonical base64url. Regenerate the full public address and reject any mismatch. The address comparison catches transcription errors. It does not authenticate the supplier.
 5. Keep all key derivation local. Never pass passwords, phrases or private keys to RPC or Explorer. Signatures are domain-separated by transaction or message type. Validate the intended network ID and destination on a trusted device before approval.
 
@@ -138,7 +138,7 @@ node wallets/smoke.mjs
 
 The test uses a disposable Chromium profile and four fresh Hybrid 04 validators. It creates a wallet, decodes the receiving QR, signs and submits a website-prepared transfer and restores the backup in the standalone UI for a manual transfer. It checks both older backup formats, invalid passwords, tampered backups and signatures, replay, missing network IDs and attempts to override the suite. The recipient ends with 2.000003 test OTH after two Hybrid 04 transfers and one Hybrid 03 transfer.
 
-The 0.8 Android debug APK upgraded an existing 0.6 test wallet in a disposable API 35 emulator. Its lock screen retained the same Hybrid 04 vault. Native recovery and transfer paths were not re-tested there. Use `node --test test/wallet-recovery.test.mjs` to reproduce the mnemonic and private-key checks, and `node tools/wallet-ui.mjs` for the web and standalone round trips, issued token transfer, balance snapshot and event-driven update checks. See `evidence/wallets.json` in the full project for recorded results. Physical devices, iOS compilation, Edge-specific behavior and store publication remain unverified.
+The Build 26 Android wallet installed and launched on a disposable API 35 x86-64 emulator. The installed APK matched the verified archive. Separate Java and C# tests exercised native transfers and rejected tampering with either component signature. These checks did not exercise recovery on physical hardware. Use `node --test test/wallet-recovery.test.mjs` to reproduce the mnemonic and private-key checks, and `node tools/wallet-ui.mjs` for the web and standalone round trips, issued token transfer, balance snapshot and event-driven update checks. See `evidence/wallets.json` in the full project for recorded results. Physical devices, iOS compilation, Edge-specific behavior and store publication remain unverified.
 
 ## Native Rust portal
 

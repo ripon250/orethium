@@ -14,19 +14,15 @@ const MIN_BINARY: usize = 128;
 const MAX_BINARY: usize = 65535;
 
 pub(super) fn pack(raw: Vec<u8>) -> Result<Vec<u8>> {
-    if !raw.is_ascii() {
-        // Valid UTF-8 cannot contain either reserved byte.
-        std::str::from_utf8(&raw)?;
-    }
+    // UTF-8 excludes both reserved marker bytes. Search quotes with the
+    // standard library's optimized ASCII character iterator.
+    let text = std::str::from_utf8(&raw)?;
     let mut out = Vec::with_capacity(raw.len());
     out.extend_from_slice(HEADER);
     let mut fields = HashMap::<&[u8], u16>::new();
     let mut last = 0;
     let mut start = 0;
-    for (i, &c) in raw.iter().enumerate() {
-        if c != b'"' {
-            continue;
-        }
+    for (i, _) in text.match_indices('"') {
         let part = &raw[start..i];
         if part.len() >= MIN_BINARY.div_ceil(3) * 4
             && part.len() <= MAX_BINARY.div_ceil(3) * 4

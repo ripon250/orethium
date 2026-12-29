@@ -15,6 +15,9 @@ pub use dashboard::explorer;
 #[path = "portal.rs"]
 mod application;
 #[cfg(feature = "node")]
+#[path = "web_market_archive.rs"]
+mod web_market_archive;
+#[cfg(feature = "node")]
 #[path = "web_state.rs"]
 pub(crate) mod web_state;
 #[cfg(feature = "node")]

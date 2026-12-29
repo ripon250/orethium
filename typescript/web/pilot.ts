@@ -1,9 +1,10 @@
 type PilotContext = M.UI<'rpc'> & {nav:M.Studio['nav']|null;root:Element;standalone?:boolean;devnet?:boolean;mesh?:(data:M.Mesh|null)=>void;
-  native?:{genesis:string;network:string;seats:number};unavailable?:boolean};
+  native?:{genesis:string;network:string;seats:number;firstHandoff?:number;replay:ReturnType<typeof nativeCertificateVerifier>};unavailable?:boolean};
 type Status = M.Mesh['status'] & {genesis:string;network:string;validatorSuite:number;gateway:boolean;disposable:boolean;validatorCount:number;firstHandoff?:number};
 import type * as M from './models.js';
 // The pilot has its own identity, signing session and data source. Devnet keys are never passed here.
 import {createWallet,unlock,sign,validAddress,verifyTip} from './crypto.js';
+import type {nativeCertificateVerifier} from './crypto.js';
 import {parsePayouts} from './payments.js';
 import {icon} from './icons.js';
 
@@ -200,11 +201,13 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     'Network changed. Verify the network pin and reload.');
   }
   async function certified(s: Status,h=s.height){
-    if(native&&s.firstHandoff!==undefined)check(Number.isSafeInteger(s.firstHandoff)&&h<=s.firstHandoff,
-      'The browser cannot verify a successor committee. Use the Rust verifier for blocks after the operator transition.');
+    if(native)check(native.firstHandoff===s.firstHandoff,'Operator history changed. Reload the network view.');
     const b:M.SignedBlock=await request('block/'+h);
     check(b.height===h,'Unexpected block height.');
-    const proof=verifyTip(meta,b,anchor,h===s.height?s.tip:b.hash);
+    const expected=h===s.height?s.tip:b.hash;
+    const proof=native&&s.firstHandoff!==undefined
+      ?await native.replay(meta,b,anchor,expected,height=>request('block/'+height))
+      :verifyTip(meta,b,anchor,expected);
     if(native)check(proof.hybrid,'Expected a hybrid certificate.');
     return {b,proof};
   }
@@ -220,6 +223,7 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     check(!txid||txs.length===1,'Transaction missing from certified block.');
     return '<div class="ct-block">'+item('Block #'+b.height,b.height?proof.signatures+' vote signatures verified':'Verified genesis')+
       '<code>'+safe(b.hash)+'</code>'+item('Transactions',b.txs.length)+
+      (native&&'handoff' in b?item('Verified handoff','New committee from #'+(b.height+1)):'')+
       txs.map(t=>{
         const payments=t.action.payments??(t.action.to?[{to:t.action.to,amount:t.action.amount}]:[]);
         return '<div class="ct-tx">'+item(safe(t.action.type),txid||devnet||standalone?short(t.id):inspectLink(t.id,short(t.id)))+

@@ -248,6 +248,16 @@ export class NativeReader {
       signal:AbortSignal.timeout(65000)});
     if(!response.ok)throw Error('Reader unavailable');
     const row=await response.json();
+    // A rejection is never a receipt. Bind it to this request, keep the
+    // verified cursor unchanged and never replay the batch automatically.
+    if(confirm && row?.id===id && row.jsonrpc==='2.0' && row.result===undefined){
+      switch(row.error?.code){
+        case -32003: throw Error('Stale preflight tip. Refresh the verified head');
+        case -32004: throw Error('Unconfirmed submission. Reconcile original IDs before retrying');
+        case -32005: throw Error('Gateway rejected the simulation');
+        case -32006: throw Error('Gateway reports rejection before submission');
+      }
+    }
     const head=row?.result?.head;
     if(row?.id!==id||row.jsonrpc!=='2.0'||row.error||head?.genesis!==this.#pin||
       ![head.tip,head.network,head.stateRoot].every(hex)||![head.height,head.votes,head.transactions].every(amount)||

@@ -1,6 +1,6 @@
 {
-  "version": "0.8.0",
-  "checkedAtUtc": "2026-12-28T08:50:39.750Z",
+  "version": "0.11.0",
+  "checkedAtUtc": "2026-12-29T20:12:06.393Z",
   "command": "node wallets/smoke.mjs",
   "scope": "Disposable local mesh with four suite 04 validators and a fresh Chromium profile",
   "browser": {
@@ -16,19 +16,36 @@
     ],
     "mixedCaseAddressValidated": true,
     "receivingQrDecodedAndMatched": true,
+    "offlineRequestParsedByConnect": true,
+    "precisionOverflowRejected": true,
+    "simulatedAndroidBridge": {
+      "enrollment": true,
+      "cancellation": true,
+      "passwordStillRequired": true,
+      "relock": true,
+      "hardwareTested": false
+    },
     "encryptedVaultRestoredAcrossClients": true,
     "incorrectPasswordRejected": true,
     "missingNetworkRejected": true,
     "alteredBackupRejected": true,
     "unknownBackupFieldsRejected": true,
     "backupAddressAndSuiteMismatchRejected": true,
+    "staleRequestClearedAfterFailedFileImport": true,
+    "reselectFileAfterError": true,
+    "idleUnlockCleared": true,
+    "restoreInputFrozenDuringValidation": true,
+    "crossTabRemovalLocks": true,
+    "removalDuringDecryptAbortsSignature": true,
+    "invalidStoredRecordPreserved": true,
+    "replacementRequiresPassword": true,
     "signedHandoffBuiltVerifiedSimulatedAndSubmittedThroughWebsite": true,
     "replayRejected": true,
     "manualTransferSignedAndSubmitted": true,
     "recipientBalanceAtomic": 2000003,
     "publicBundleBytes": 2001,
     "signatureBundleBytes": 38974,
-    "relayBytes": 55126,
+    "relayBytes": 55147,
     "suite": "04 · ML-DSA-65 + SLH-DSA-SHA2-192f",
     "committeeSuite": 4,
     "tamperedComponentsRejected": true,
@@ -38,70 +55,6 @@
     "legacyBackupRestored": true,
     "legacyBlockedByHybridNetwork": true,
     "offlineWalletHttpRequests": 0,
-    "edgeTestedSeparately": false,
-    "sha256": "DC5ECE7A8D7C23015956C63CC05C6A6B7153C5F143EA028B94306F75E924A38B",
-    "archiveEntriesMatchedToSource": 13,
-    "archive": "Orethium-Wallet-0.8.0-extension.zip"
-  },
-  "offline": {
-    "artifact": "Orethium-Wallet-0.8.0-offline.zip",
-    "sha256": "FA3F1364963468A8FF15A8400516D01447E97C5B929AB76F8BB6F7DB3FAE60E0",
-    "archiveEntriesMatchedToSource": 10
-  },
-  "android": {
-    "artifact": "Orethium-Wallet-0.8.0-android-debug.apk",
-    "sha256": "325A3636A732D929451E381E617BBFFD18A7856F24BE520AE8E5B92DE45523C2",
-    "packageName": "dev.orethium.localwallet",
-    "versionCode": 8,
-    "minSdk": 28,
-    "targetSdk": 36,
-    "requestedPermissions": [],
-    "debugSignatureV3Verified": true,
-    "zipAlignmentVerified": true,
-    "sharedUiFilesMatchedToSource": 9,
-    "emulatorOrDeviceTested": true,
-    "physicalDeviceTested": false,
-    "emulator": {
-      "api": 35,
-      "installed": true,
-      "upgradeFrom": "0.6.0",
-      "hybrid04LockScreenRendered": true
-    },
-    "scope": "Disposable Android emulator with a pre-existing local test wallet. Verified upgrade, launch, address display, Hybrid 04 policy and lock form. Native recovery and native transfers were not re-tested on this APK."
-  },
-  "ios": {
-    "artifact": "Orethium-Wallet-0.8.0-ios-source.zip",
-    "sha256": "E078EF10696587EBA404FDFE99A1C4FF17CAA10C3A91717AEBBE661E12A0C475",
-    "archiveEntriesMatchedToSource": 16,
-    "deploymentTarget": "16.0",
-    "infoPlistParsed": true,
-    "xcodeBuildTested": false,
-    "simulatorOrDeviceTested": false,
-    "scope": "Source only. Build, signing and native behavior remain unverified."
-  },
-  "recovery": {
-    "webAndOffline": true,
-    "phraseRecovery": true,
-    "privateSeedRecovery": true,
-    "availableTokenSnapshot": true,
-    "liveNativeAndTokenUpdates": true,
-    "tokenTransfer": true,
-    "secretAbsentFromRequestsAndStorage": true,
-    "widths": [
-      1440,
-      1024,
-      768,
-      390,
-      320
-    ],
-    "errors": [],
-    "command": "node tools/wallet-ui.mjs",
-    "scope": "Desktop Chrome with emulated viewports. Web and standalone HTML, generated test secrets and disposable four-validator chain. Checks inspect page storage and outbound request bodies for those generated plaintext secrets."
-  },
-  "unitTests": {
-    "command": "node --test test/wallet-recovery.test.mjs",
-    "passed": 3
-  },
-  "independentSecurityAudit": false,
-  "storePublication": false
+    "edgeTestedSeparately": false
+  }
 }

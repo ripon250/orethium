@@ -42,6 +42,7 @@ public final class MainActivity extends Activity {
     private EditText walletField, genesisField;
     private TextView status, details;
     private Button refresh;
+    private CheckBox legacyReader;
     private String address, pin, lastTip;
     private long lastHeight=-1;
     private int generation;
@@ -114,11 +115,18 @@ public final class MainActivity extends Activity {
             icon.setBounds(0,0,dp(32),dp(32));
             title.setCompoundDrawables(null,null,icon,null);
         }
-        line(page,"READ ONLY    •    127.0.0.1:19749",12,MINT);
+        TextView endpoint=line(page,"",12,MINT);
         form=panel(page,BLUE);
         walletField=field("PUBLIC WALLET ADDRESS","OTH…   •   Case sensitive");
         genesisField=field("TRUSTED GENESIS HASH","64 hexadecimal characters");
         line(form,"USE THE HASH FROM YOUR NODE OPERATOR. NEVER ENTER A RECOVERY PHRASE, PASSWORD OR PRIVATE KEY.",12,MUTED);
+        legacyReader=new CheckBox(this);
+        legacyReader.setText("USE COMPATIBILITY PORT 19749");
+        legacyReader.setTextColor(MUTED);
+        legacyReader.setTextSize(12);
+        legacyReader.setTypeface(Typeface.MONOSPACE);
+        legacyReader.setMinHeight(dp(48));
+        form.addView(legacyReader);
         button(form,"WATCH ADDRESS  →",true,v->connect());
         details=line(page,"",12,MUTED); details.setVisibility(View.GONE);
         controls=new LinearLayout(this);
@@ -136,7 +144,14 @@ public final class MainActivity extends Activity {
         results=new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
         page.addView(results);
         line(page,"",4,MUTED);
-        line(page,"USB   /   ADB REVERSE TCP:19749 TCP:19749",11,MINT);
+        TextView bridge=line(page,"",11,MINT);
+        Runnable updatePort=()->{
+            int port=Reader.port(legacyReader.isChecked());
+            endpoint.setText("READ ONLY    /    127.0.0.1:"+port);
+            bridge.setText("USB   /   ADB REVERSE TCP:"+port+" TCP:"+port);
+        };
+        legacyReader.setOnCheckedChangeListener((v,checked)->updatePort.run());
+        updatePort.run();
         line(page,"UPDATES EVERY 5 SECONDS WHILE OPEN. THE LOCAL READER CHECKS BLOCKS. THIS APP CANNOT SIGN OR SEND.",12,MUTED);
     }
 
@@ -194,10 +209,11 @@ public final class MainActivity extends Activity {
         if(manual){status.setTextColor(MUTED);status.setText("CHECKING LOCAL READER…");}
         final int check=generation;
         final String a=address,p=pin;
+        final Reader reader=new Reader(legacyReader.isChecked());
         pending=worker.submit(()->{
             Snapshot snap=null;
             String error="READER OFFLINE   /   CHECK USB & ADB REVERSE";
-            try {snap=Reader.read(a,p);}
+            try {snap=reader.read(a,p);}
             catch(Rejected e){error=e.getMessage();}
             catch(IOException e){/* Local connection unavailable. */}
             catch(Exception e){error="INVALID READER RESPONSE";}
@@ -270,15 +286,17 @@ public final class MainActivity extends Activity {
     }
     private static final class Reader {
         private static final String HOST="127.0.0.1";
-        private static final int PORT=19749;
+        private final int localPort;
+        private static int port(boolean legacy){return legacy?19749:24919;}
+        Reader(boolean legacy){localPort=port(legacy);}
         private static final String WRONG="UNEXPECTED READER DATA";
         private static void check(boolean ok,String why)throws Rejected{
             if(!ok)throw new Rejected(why);
         }
-        private static JSONObject get(String path)throws Exception{
+        private JSONObject get(String path)throws Exception{
             if(Thread.currentThread().isInterrupted())throw new IOException();
-            URL url=new URL("http",HOST,PORT,path);
-            check(HOST.equals(url.getHost())&&url.getPort()==PORT&&"http".equals(url.getProtocol())
+            URL url=new URL("http",HOST,localPort,path);
+            check(HOST.equals(url.getHost())&&url.getPort()==localPort&&"http".equals(url.getProtocol())
                     &&url.getUserInfo()==null&&url.getRef()==null,WRONG);
             HttpURLConnection c=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);
             try{
@@ -345,7 +363,7 @@ public final class MainActivity extends Activity {
                     vesting>0?amount(vesting):null,amount(liquid)});
             }
         }
-        static Snapshot read(String address,String pin)throws Exception{
+        Snapshot read(String address,String pin)throws Exception{
             JSONObject status=get("/api/status");
             identity(status,pin); // Do not disclose the watched address until the pin matches.
             String network=status.getString("network");

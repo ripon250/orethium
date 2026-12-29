@@ -72,6 +72,7 @@ export type Job = {network:string;from:string;nonce:number;epoch:number;networkB
 export type Mining = SDK.Emission;
 export type State = {
   nativeSite?:boolean;nativeFaucet?:boolean;
+  firstHandoff?:number;operators?:Array<{height:number;roster:unknown}>;
   network:string;chainId:string;token:string;height:number;timestamp:number;supply:number;issued:number;treasury:string;
   emission:Mining;economy:SDK.LedgerState['economy'] & {
     participation?:{start:number|null;members:number[]};

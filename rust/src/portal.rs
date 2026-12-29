@@ -13,7 +13,7 @@ use super::web_state;
 #[path = "web_auth.rs"]
 mod web_auth;
 #[path = "web_explorer.rs"]
-mod web_explorer;
+pub(super) mod web_explorer;
 #[path = "web_services.rs"]
 mod web_services;
 #[path = "web_write.rs"]

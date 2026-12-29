@@ -45,14 +45,17 @@ async function check(seats:number){
       assert.equal((await rpc(readerPort,write,[before.tip,'x'.repeat(2100)])).status,413);
       assert.equal((await (await rpc(readerPort,write,[])).json()).error.code,-32601);
       assert.equal((await (await rpc(port,write,[genesis,rows])).json()).error.code,-32003);
+      // A preflight failure is distinct from an uncertain network result.
+      // Invalid rows must never be forwarded or advance the reader.
+      const localRejection=-32006;
       const wrong=await signTransfers04(sender,'7'.repeat(64),1,[{to,amount:1}]);
-      assert.equal((await (await rpc(port,write,[before.tip,wrong])).json()).error.code,-32004);
+      assert.equal((await (await rpc(port,write,[before.tip,wrong])).json()).error.code,localRejection);
       for(const index of [1,3301,3310,38973]){
         const bytes=Buffer.from(rows[0].signature,'base64');
         assert(index<bytes.length);
         bytes[index]^=1;
         const changed={...rows[0],signature:bytes.toString('base64')};
-        assert.equal((await (await rpc(port,write,[before.tip,[changed]])).json()).error.code,-32004);
+        assert.equal((await (await rpc(port,write,[before.tip,[changed]])).json()).error.code,localRejection);
       }
       assert.deepEqual(await reader.head(),before);
       const result=await gw.submitVerified(before,rows);
@@ -68,7 +71,9 @@ async function check(seats:number){
         assert.equal((await (await rpc(readerPort,reconcile,[ids])).json()).error.code,-32602);
       }
       await assert.rejects(gw.submitVerified(before,rows),/Stale/);
-      assert.equal((await (await rpc(port,write,[result.head.tip,rows])).json()).error.code,-32004);
+      assert.equal((await (await rpc(port,write,[result.head.tip,rows])).json()).error.code,localRejection);
+      await assert.rejects(gw.submitVerified(result.head,rows),/rejection before submission/);
+      assert.deepEqual(await gw.head(),result.head);
       for(let i=0;i<seats;i++)assert.equal((await new NativeReader(genesis,rpcPort+i).head()).tip,result.head.tip);
       const extra=generateFastWallet().address;
       const multi=signTx(sender,33,{type:'multiTransfer',network,payments:[{to,amount:11},{to:extra,amount:13}],memo:'native batch'});
@@ -99,7 +104,7 @@ async function check(seats:number){
       assert.equal((await reader.account(sender.address)).account.staked,1000);
       for(const id of next.ids)assert.equal((await reader.receiptSummary(id)).status,'finalized');
       await assert.rejects(gw.submitActions(result.head,mixed),/Stale/);
-      assert.equal((await (await rpc(port,actions,[next.head.tip,mixed])).json()).error.code,-32004);
+      assert.equal((await (await rpc(port,actions,[next.head.tip,mixed])).json()).error.code,localRejection);
       for(let i=0;i<seats;i++)assert.equal((await new NativeReader(genesis,rpcPort+i).head()).tip,next.head.tip);
       console.log(JSON.stringify({seats,verified:rows.length,actions:mixed.length,height:next.head.height,
         readOnly:true,transferOnly:true,wrongNetwork:true,tampered:4,replay:true}));

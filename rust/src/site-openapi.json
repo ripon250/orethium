@@ -1791,10 +1791,90 @@
         }
       }
     },
+    "/api/markets/archive": {
+      "get": {
+        "summary": "Native market archive status",
+        "description": "Index of verified events rebuilt during playback. Check enabled and ready before reading a history beyond the recent window.",
+        "responses": {
+          "200": {
+            "description": "Current head, archive availability and enabled index limits",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "enabled",
+                    "ready",
+                    "genesis",
+                    "height",
+                    "network",
+                    "tip"
+                  ],
+                  "properties": {
+                    "enabled": {
+                      "type": "boolean"
+                    },
+                    "ready": {
+                      "type": "boolean"
+                    },
+                    "genesis": {
+                      "type": "string"
+                    },
+                    "network": {
+                      "type": "string"
+                    },
+                    "tip": {
+                      "type": "string"
+                    },
+                    "height": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "indexedHeight": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "events": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "bytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "maxEvents": {
+                      "type": "integer",
+                      "minimum": 0
+                    },
+                    "maxBytes": {
+                      "type": "integer",
+                      "minimum": 0
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Verified network unavailable"
+          }
+        }
+      }
+    },
     "/api/tokens": {
       "get": {
         "summary": "Token leaderboard or latest issues",
         "parameters": [
+          {
+            "name": "tip",
+            "in": "query",
+            "required": false,
+            "description": "Exact tip returned by the first page. Restart at offset zero if the head changes.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
           {
             "name": "limit",
             "in": "query",
@@ -2082,6 +2162,16 @@
       "get": {
         "summary": "Token history",
         "parameters": [
+          {
+            "name": "tip",
+            "in": "query",
+            "required": false,
+            "description": "Exact tip returned by the first page. Restart at offset zero if the head changes.",
+            "schema": {
+              "type": "string",
+              "pattern": "^[a-f0-9]{64}$"
+            }
+          },
           {
             "name": "symbol",
             "in": "path",

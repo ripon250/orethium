@@ -1,4 +1,4 @@
-export type Pair = {format:'OTH-PAIR-1';token:string;port:number;network:string;from:string};
+export type Pair = {format:'OTH-PAIR-1'|'OTH-PAIR-2';token:string;port:number;network:string;from:string};
 export type Work = {network:string;from:string;nonce:number;epoch:number;networkBits?:number;shareBits?:number} &
   ({format:'OTH-WORK-1';start?:never}|{format:'OTH-POOL-1'|'OTH-POOL-2';payout:string;worker:string;round:string;start:number;count:number});
 import {sha256} from '@noble/hashes/sha2.js';
@@ -13,12 +13,29 @@ export function parsePair(text:string):Pair {
   if(typeof text!=='string'||text.length>2048) throw Error('Invalid pairing code.');
   let pair;
   try { pair=JSON.parse(text); } catch { throw Error('Invalid pairing code.'); }
-  if(pair?.format!=='OTH-PAIR-1'||Object.keys(pair).length!==5||
+  if((pair?.format!=='OTH-PAIR-1'&&pair?.format!=='OTH-PAIR-2')||Object.keys(pair).length!==5||
      !Number.isInteger(pair.port)||pair.port<1024||pair.port>65535||
      !validAddress(pair.from)||typeof pair.token!=='string'||!/^[a-f0-9]{64}$/.test(pair.token)||
      typeof pair.network!=='string'||!/^[a-f0-9]{64}$/.test(pair.network))
     throw Error('Invalid pairing code. Export a new one from your wallet.');
   return pair;
+}
+
+// A native relay never receives a pairing token before this independent
+// comparison against the wallet operator's trusted public genesis hash.
+export function checkGateway(text:string,pair:Pair,pin:string) {
+  if(pair.format!=='OTH-PAIR-2'||typeof pin!=='string'||!/^[a-f0-9]{64}$/.test(pin)||
+     typeof text!=='string'||text.length>32768) throw Error('Invalid gateway or genesis pin.');
+  let status;
+  try { status=JSON.parse(text); } catch { throw Error('Invalid gateway reply.'); }
+  const count=status?.validatorCount;
+  if(status?.chainId!=='orethium-local-1'||status.connected!==true||status.gateway!==true||
+     (Object.hasOwn(status,'readOnly')&&status.readOnly!==false)||status.publicLaunch!==false||
+     status.validatorSuite!==4||status.decimals!==6||!validAddress(status.treasury)||status.treasury===pair.from||
+     !((count===4&&status.profile==='devnet'&&status.quorum===3)||
+       (count===7&&status.profile==='testnet'&&status.quorum===5))||
+     status.network!==pair.network||status.genesis!==pin)
+    throw Error('Gateway mismatch. Check the network, pairing and trusted genesis hash.');
 }
 
 export function parseRelay(text:string,pair:Pair) {

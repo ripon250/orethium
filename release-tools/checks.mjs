@@ -24,7 +24,9 @@ const hex = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value)
 const positive = (n) => Number.isSafeInteger(n) && n > 0;
 // Generated reports (including web/results.js) consume the manifest and must stay outside it.
 const files = [
+  'rust/src/reviews.rs',
   'rust/src/distribution.rs',
+  'docs/BUILD-26.md',
   'docs/BUILD-25.md',
   'docs/ARCHIVE-25.md',
   'rust/src/archive.rs',
@@ -38,6 +40,7 @@ const files = [
   'rust/src/web_community.rs',
   'rust/src/web_explorer.rs',
   'rust/src/web_services.rs',
+  'rust/src/web_market_archive.rs',
   'rust/src/web_state.rs',
   'rust/src/web_write.rs',
   'web/assets/gems.png',
@@ -54,6 +57,7 @@ const files = [
   'rust/src/verify_workers.rs',
   'tooling/tools/build-space.mts',
   'tools/build-space.mjs',
+  'tools/handoff-check.mts',
   'tools/site-check.mts',
   'typescript/web/native-site.ts',
   'web/native-site.js',

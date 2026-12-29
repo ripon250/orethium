@@ -20,6 +20,8 @@ pub mod miner;
 pub mod node;
 #[cfg(feature = "node")]
 pub mod pool;
+#[cfg(feature = "node")]
+pub mod reviews;
 pub mod rpc;
 mod transfer;
 #[cfg(feature = "node")]

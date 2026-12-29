@@ -38,7 +38,9 @@ test('source records are ordered, scoped and checked against local files', () =>
   assert.equal(new Set(m.records.map(r => r.path)).size,m.records.length);
   const paths = m.records.map(r => r.path);
   for (const path of ['.github/workflows/codeql.yml','.github/workflows/local.yml',
+    'rust/src/reviews.rs',
     'rust/src/distribution.rs',
+    'docs/BUILD-26.md',
     'docs/BUILD-25.md',
     'docs/ARCHIVE-25.md',
     'rust/src/archive.rs',
@@ -52,6 +54,7 @@ test('source records are ordered, scoped and checked against local files', () =>
     'rust/src/web_community.rs',
     'rust/src/web_explorer.rs',
     'rust/src/web_services.rs',
+    'rust/src/web_market_archive.rs',
     'rust/src/web_state.rs',
     'rust/src/web_write.rs',
     'web/assets/gems.png',
@@ -68,6 +71,7 @@ test('source records are ordered, scoped and checked against local files', () =>
     'rust/src/verify_workers.rs',
     'tooling/tools/build-space.mts',
     'tools/build-space.mjs',
+    'tools/handoff-check.mts',
     'tools/site-check.mts',
     'typescript/web/native-site.ts',
     'web/native-site.js',

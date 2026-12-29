@@ -35,7 +35,7 @@ import { labGuides } from './lab-guides.js';
 import { evidence } from './results.js';
 import { icon } from './icons.js';
 import { education } from './education.js';
-import { createWallet, unlock, sign, qr, validAddress, verifyTip } from './crypto.js';
+import { createWallet, unlock, sign, qr, validAddress, verifyTip, nativeCertificateVerifier } from './crypto.js';
 const $ = (s: string) => document.querySelector<HTMLElement>(s)!;
 const main = $('#main'),
   modal = $('#modal') as HTMLDialogElement,
@@ -214,12 +214,28 @@ function spendingView() {
     : ac;
 }
 const nativeTestnet = () => !!state?.nativeSite && state.validatorKeys.length===7;
-// verifyTip authenticates the pinned genesis committee. A successor needs
-// independent proof of the transition before the browser can accept receipts.
-const rotated = (view:M.State|null) => !!view?.nativeSite && ('operators' in view || 'firstHandoff' in view);
-const rotationNotice='Validator keys changed. Browser payments and mining are paused until this wallet can verify the operator transition.';
+// Untrusted public state may advertise a rotation. Only a replay starting
+// from pinned genesis may authorize use of the resulting validator keys.
+const replay=nativeCertificateVerifier();
+const rotated=(view:M.State|null)=>!!view?.nativeSite&&('operators' in view||'firstHandoff' in view);
+const rechecked=new WeakSet<M.State>();
+const rotationNotice='Could not verify the operator transition. Signing is paused. Reconnect to the original network with its full signed block history.';
 function requireReceiptVerifier(){
-  if(rotated(state))throw Error(rotationNotice);
+  if(rotated(state)&&(!state||!rechecked.has(state)))throw Error(rotationNotice);
+}
+async function checkRotation(view:M.State,signal?:AbortSignal){
+  if(!rotated(view))return;
+  const saved=JSON.parse(localStorage.getItem(checkpointKey)||'null');
+  const pin=saved?.genesis??view.blocks[0].hash;
+  const target=view.blocks.at(-1)!;
+  if(pin!==view.blocks[0].hash||target.height!==view.height||!Array.isArray(view.operators)||
+     !view.operators.length||view.operators.length>64||view.operators[0].height!==view.firstHandoff||
+     (saved&&(saved.height>view.height||saved.network!==view.network)))throw Error(rotationNotice);
+  const [metadata,block]=await Promise.all([rpc('committee',null,signal),rpc('block/'+view.height,null,signal)]);
+  if(block.height!==view.height||metadata.genesis.network!==view.network||
+    JSON.stringify(view.validatorKeys)!==JSON.stringify(metadata.keys))throw Error(rotationNotice);
+  await replay(metadata,block,pin,target.hash,h=>rpc('block/'+h,null,signal),saved??undefined,view.operators);
+  rechecked.add(view);
 }
 const seatCount = () => requireState().validatorKeys.length;
 // A native website is bound to one genesis. Its own wallet signs only against
@@ -411,7 +427,10 @@ function verifyContinuity(next: M.State,checkpoint: {height:number;genesis:strin
         return pauseContinuity();
     }
   }catch{return pauseContinuity()}
-  const now={network:next.network,genesis:next.blocks[0].hash,height:next.height,tip:next.blocks.at(-1)!.hash};
+  const now={network:next.network,genesis:next.blocks[0].hash,height:next.height,tip:next.blocks.at(-1)!.hash,
+    ...(next.nativeSite?{nativeSite:true,firstHandoff:next.firstHandoff}:{})};
+  if((previous?.nativeSite&&!next.nativeSite)||(previous?.firstHandoff!==undefined&&previous.firstHandoff!==now.firstHandoff))
+    return pauseContinuity();
   let savedHash=previous&&next.blocks[previous.height]?.hash;
   if(previous&&(next.readOnly||next.nativeSite)&&next.pruned){
     savedHash=next.blocks.find(b=>b.height===previous.height)?.hash;
@@ -455,8 +474,20 @@ async function reload(signal?:AbortSignal) {
     pauseContinuity();
     return;
   }
+  if(rotated(result)){
+    try {
+      await checkRotation(result,signal);
+    } catch {
+      if(request===stateRequest){
+        pauseContinuity();
+        main.innerHTML='<section class="wrap panel" role="alert"><h2>Operator history unavailable</h2><p>'+rotationNotice+'</p></section>';
+      }
+      return;
+    }
+    if(request!==stateRequest)return;
+  }
   if (!verifyContinuity(result,checkpoint)) return;
-  if(rotated(result)&&!rotated(state)){
+  if(rotated(result)&&result.operators.length!==state?.operators?.length){
     lock();
     modal.close();
   }
@@ -541,7 +572,7 @@ function shell() {
   $('#header').innerHTML = `<div class="wrap top">${brand}<nav>${links}<a href="/downloads" class="top-builds ${r==='downloads'?'on':''}" aria-label="Downloads" title="Downloads">${icon('download',17)}<span>Downloads</span></a></nav><div class="right">
  ${btn('search', '', 'search', 'iconbtn glass', 'aria-label="Search the blockchain"')}${motionButton()}${addrLink()}${btn('menu', '', 'menu', 'iconbtn menu glass', 'aria-label="Menu" aria-expanded="false"')}</div></div>
  <nav class="wrap mobile">${links}${link(['/wallet', 'Wallet', 'wallet'])}${link(['/faucet', 'Faucet', 'droplet'])}${link(['/downloads','Downloads','download'])}</nav>`;
-  if(rotated(state))$('#header').insertAdjacentHTML('beforeend','<div class="wrap notice" role="status">'+icon('shield-check',17)+rotationNotice+'</div>');
+
   $('#footer').innerHTML =
     `<div class="wrap foot">${brand}<div>Local ${testnetView()?'testnet':'devnet'} · Test assets only</div>${a('/downloads', 'Downloads', 'download', 'btn compact')}${a('/roadmap', 'Roadmap', 'list-filter', 'textlink')}${a('/lab', 'Network lab', 'activity', 'textlink')}${a('/developers', 'Documentation', 'arrow-up-right', 'textlink')}</div>
  <nav class="dock">${routesUX
@@ -645,7 +676,7 @@ function home() {
   const tip = requireState().blocks.at(-1)!;
   const onlineStatus = quorumReady();
   return `<section class="hero">${atmosphere(true)}<div class="heroText">
- <div class="overline">${badge(onlineStatus ? 'Online' : 'Offline', onlineStatus)}<i></i> Local ${nativeTestnet()?'testnet':'devnet'} · v0.11.0 · Build 25</div>
+ <div class="overline">${badge(onlineStatus ? 'Online' : 'Offline', onlineStatus)}<i></i> Local ${nativeTestnet()?'testnet':'devnet'} · v0.11.0 · Build 26</div>
  <h1>Orethium<br><span>Layer one.</span></h1>
  <p>Mine OTH, create tokens and send payments<br class="large"> with post-quantum signatures.</p>
  <div class="actions"><a class="btn primary" href="/wallet">${icon('wallet', 17)}Open wallet</a><a class="btn" href="/explorer">${icon('scan', 17)}Explorer</a><a class="btn" href="/faucet">${icon('droplet', 17)}Faucet</a></div>
@@ -1862,7 +1893,9 @@ async function checkCurrentCertificate(signal?:AbortSignal) {
   const pin=JSON.parse(localStorage.getItem(checkpointKey)||'null');
   if(!pin||pin.genesis!==current.blocks[0].hash||pin.tip!==current.blocks.at(-1)!.hash)throw Error('Check your network pin before signing.');
   const [committee,block]:[Parameters<typeof verifyTip>[0],M.SignedBlock]=await Promise.all([rpc('committee',null,signal),rpc('block/'+current.height,null,signal)]);
-  const summary=verifyTip(committee,block,pin.genesis,pin.tip);
+  const summary=rotated(current)
+    ? await replay(committee,block,pin.genesis,pin.tip,h=>rpc('block/'+h,null,signal),pin)
+    : verifyTip(committee,block,pin.genesis,pin.tip);
   if(current!==state||committee.genesis.network!==current.network||block.height!==current.height||summary.hybrid!==hybridNetwork())throw Error('Network changed. Review the block again.');
   return summary;
 }
@@ -2610,7 +2643,7 @@ function render() {
     const header=main.querySelector('.ex-header');
     header?.insertAdjacentHTML('afterend',networkPicker(false,nativeTestnet())+operatorLinks());
     const history=main.querySelector('[data-history]');
-    if(history)mountPilot({root:history,rpc,nav,devnet:!state.nativeSite,standalone:!!state.nativeSite,native:state.nativeSite?{genesis:state.blocks[0].hash,network:state.network,seats:seatCount()}:undefined});
+    if(history)mountPilot({root:history,rpc,nav,devnet:!state.nativeSite,standalone:!!state.nativeSite,native:state.nativeSite?{genesis:state.blocks[0].hash,network:state.network,seats:seatCount(),firstHandoff:state.firstHandoff,replay}:undefined});
     if(['/operations/speed','/lab'].includes(location.pathname))header?.insertAdjacentHTML('afterend',landingNetwork());
     refreshLanding();
   }
@@ -2852,7 +2885,9 @@ async function certifiedResult(ack: M.Block,expected: {txs?:M.Tx[];to?:string},a
      (block.height===anchor.height+1&&block.prevHash!==anchor.tip)||
      !Array.isArray(block.txs)||block.txs.length!==ack.txs.length||
      block.txs.some((tx,i)=>tx.id!==ack.txs[i]?.id||tx.action?.network!==anchor.network))throw mismatch();
-  const verified=verifyTip(committee,block,anchor.genesis,ack.hash);
+  const verified=rotated(state)
+    ? await replay(committee,block,anchor.genesis,ack.hash,h=>rpc('block/'+h,null,signal),anchor)
+    : verifyTip(committee,block,anchor.genesis,ack.hash);
   if(verified.hybrid!==anchor.hybrid)throw mismatch();
   if(expected.txs){
     if(block.txs.length!==expected.txs.length||expected.txs.some((signed,i)=>{

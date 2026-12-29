@@ -496,7 +496,7 @@ impl Seat {
                 chain.commit(certificate.clone())?;
             }
             // Report only the locally verified certificate from the journal.
-            let archived = chain.block(head.height + 1)?;
+            let archived = chain.receipt(head.height + 1)?;
             if archived["hash"] != certificate["hash"]
                 || archived["txs"] != certificate["txs"]
                 || archived.get("handoff") != certificate.get("handoff")
@@ -599,23 +599,54 @@ impl Seat {
         let mut compact = std::collections::BTreeSet::new();
         let locks = self.locks(&body)?;
         let keys = self.cfg.keys()?;
-        let proposal = proposal_frame(&body, &eligible)?;
         let remote = if pending.as_ref().is_none_or(|p| p == &body)
             && permit.as_ref() == body.get("handoff")
         {
+            // The encoder has no channel. The first byte can only be sent
+            // after reserve_vote successfully validates and fsyncs the lock.
             let (local, remote) = thread::scope(|scope| -> Result<_> {
                 let mut guard = self.chain()?;
                 if !guard.active(&self.cfg)? {
                     return Err("Inactive proposal roster".into());
                 }
-                let reservation =
-                    guard.reserve_vote(&self.signer, self.id, &eligible, &locks, &body, now()?)?;
+                let (reservation, proposal) = thread::scope(|scope| -> Result<_> {
+                    let staged = body["txs"]
+                        .as_array()
+                        .is_some_and(|rows| rows.len() >= 8)
+                        .then(|| {
+                            thread::Builder::new()
+                                .stack_size(4 << 20)
+                                .spawn_scoped(scope, || proposal_frame(&body, &eligible))
+                                .ok()
+                        })
+                        .flatten();
+                    let reservation = guard.reserve_vote(
+                        &self.signer,
+                        self.id,
+                        &eligible,
+                        &locks,
+                        &body,
+                        now()?,
+                    )?;
+                    let frame = match staged {
+                        Some(worker) => worker
+                            .join()
+                            .map_err(|_| "Proposal encoding interrupted")??,
+                        None => proposal_frame(&body, &eligible)?,
+                    };
+                    Ok((reservation, frame))
+                })?;
                 // A reservation has already been fsynced at this point. Exchange
                 // the validated proposal while producing our own vote. Release
                 // the lock immediately after signing, before waiting on any peer.
+                let destinations = &mut peers;
+                let expected = &hash;
+                let enrolled = &keys;
                 let collecting = thread::Builder::new()
                     .stack_size(4 << 20)
-                    .spawn_scoped(scope, || request_votes(&mut peers, &proposal, &hash, &keys))?;
+                    .spawn_scoped(scope, move || {
+                        request_votes(destinations, &proposal, expected, enrolled)
+                    })?;
                 let local = reservation.sign();
                 drop(guard);
                 let remote = collecting
@@ -633,6 +664,7 @@ impl Seat {
                 body.clone(),
                 now()?,
             )?;
+            let proposal = proposal_frame(&body, &eligible)?;
             request_votes(&mut peers, &proposal, &hash, &keys)
         };
         for (id, mut vote) in remote {

@@ -2,15 +2,16 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=24800,
-    [ValidateRange(1024,65535)][int]$SitePort=20025,
+    [ValidateRange(1024,65519)][int]$BasePort=24900,
+    [ValidateRange(1024,65535)][int]$SitePort=20026,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-25'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-26'),
     [string]$Downloads,
     [string]$ManifestSHA256,
     [string]$Fund,
     [ValidateRange(1,9007199254740991)][long]$Sequence=1,
     [switch]$EnableLocalFaucet,
+    [switch]$EnableMarketArchive,
     [switch]$Initialize
 )
 $ErrorActionPreference='Stop'
@@ -36,8 +37,9 @@ function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
     $info.RedirectStandardInput=$true
     $info.RedirectStandardOutput=$true
     $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
-    foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256','OTH_SITE_DATA')) { [void]$info.Environment.Remove($variable) }
+    foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256','OTH_SITE_DATA','OTH_MARKET_ARCHIVE')) { [void]$info.Environment.Remove($variable) }
     if ($Arguments[0] -eq 'site') { $info.Environment['OTH_SITE_DATA']=$dir }
+    if ($Arguments[0] -eq 'site' -and $EnableMarketArchive) { $info.Environment['OTH_MARKET_ARCHIVE']='1' }
     if ($Arguments[0] -eq 'site' -and $Downloads) {
         $info.Environment['OTH_SITE_DOWNLOADS']=$Downloads
         $info.Environment['OTH_SITE_CATALOG_SHA256']=$ManifestSHA256

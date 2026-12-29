@@ -28,7 +28,7 @@ COMPONENTS = {
             ["backend/exchange/", "backend/records.mts", "typescript/sdk/", "typescript/web/portable.ts", "typescript/web/publication.ts", "typescript/web/proof-format.ts", "typescript/tsconfig.json", "sdk/", "API.md"],
             "npm run check:typescript"),
     "sdk-rust": ("Rust SDK", "Native client, hybrid wallet, validator, certified replay and RPC library with locked dependencies.",
-                 RUST + ["rust/mobile/", "docs/BUILD-25.md", "docs/ARCHIVE-25.md", "docs/BUILD-24.md", "Start-Rust.ps1", "docs/NATIVE-23.md", "docs/OPERATORS-23.md", "docs/BUILD-23.md", "docs/ADMISSION-23.md", "docs/PORTAL-23.md", "docs/POOL-23.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
+                 RUST + ["rust/mobile/", "docs/BUILD-26.md", "docs/BUILD-25.md", "docs/ARCHIVE-25.md", "docs/BUILD-24.md", "Start-Rust.ps1", "docs/NATIVE-23.md", "docs/OPERATORS-23.md", "docs/BUILD-23.md", "docs/ADMISSION-23.md", "docs/PORTAL-23.md", "docs/POOL-23.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
     "wallet": ("Wallet", "Browser extension, desktop wallet and offline transfer approval adapters.",
                ["wallets/extension/", "wallets/app.js", "wallets/build.mjs", "wallets/platform.d.ts", "wallets/README.md", "wallets/smoke.mjs", "desktop/", "typescript/wallets/", "rust/mobile/", "typescript/web/wallet.ts", "web/wallet.css"],
                "node wallets/smoke.mjs"),
@@ -38,7 +38,7 @@ COMPONENTS = {
             ["wallets/ios/", "miners/ios/", "wallets/README.md", "miners/README.md", "rust/mobile/OthWallet.swift", "rust/mobile/oth_wallet.h", "rust/mobile/module.modulemap", "rust/mobile/README.md"],
             "xcodebuild -list -project wallets/ios/Orethium.xcodeproj"),
     "explorer": ("Explorer", "TypeScript block explorer, transaction views, independent reader and verified native queries.",
-                 SITE + ["rust/src/site-downloads.json", "rust/src/site-openapi.json", "rust/src/web_auth.rs", "rust/src/web_community.rs", "rust/src/web_explorer.rs", "rust/src/web_services.rs", "rust/src/web_state.rs", "rust/src/web_write.rs", "rust/src/site.rs", "rust/src/site.css", "rust/src/site.html", "rust/src/explorer.rs", "rust/src/reader.rs", "backend/services/reader.mts", "backend/services/native-rpc.mts", "backend/services/catalog.mts", "backend/network/native.mts", "typescript/web/explorer.ts", "typescript/web/insights.ts", "web/explorer.css", "services/reader.mjs", "services/native-rpc.mjs", "sdk/native.ts", "rust/src/query.rs", "tools/explorer-ui.mjs", "tools/mirror.mjs", "tooling/tools/explorer-ui.mts", "tooling/tools/mirror.mts", "sdk/index.d.mts", "rust/src/recent.rs", "rust/src/views.rs", "rust/src/rpc.rs", "tools/cluster-check.mts", "tools/gateway-check.mts", "API.md"], "node --test test/preview.test.mjs"),
+                 SITE + ["rust/src/site-downloads.json", "rust/src/site-openapi.json", "rust/src/web_auth.rs", "rust/src/web_community.rs", "rust/src/web_explorer.rs", "rust/src/web_services.rs", "rust/src/web_market_archive.rs", "rust/src/web_state.rs", "rust/src/web_write.rs", "rust/src/site.rs", "rust/src/site.css", "rust/src/site.html", "rust/src/explorer.rs", "rust/src/reader.rs", "backend/services/reader.mts", "backend/services/native-rpc.mts", "backend/services/catalog.mts", "backend/network/native.mts", "typescript/web/explorer.ts", "typescript/web/insights.ts", "web/explorer.css", "services/reader.mjs", "services/native-rpc.mjs", "sdk/native.ts", "rust/src/query.rs", "tools/explorer-ui.mjs", "tools/mirror.mjs", "tooling/tools/explorer-ui.mts", "tooling/tools/mirror.mts", "sdk/index.d.mts", "rust/src/recent.rs", "rust/src/views.rs", "rust/src/rpc.rs", "tools/cluster-check.mts", "tools/gateway-check.mts", "API.md"], "node --test test/preview.test.mjs"),
     "web": ("Web client", "TypeScript frontend, wallet interface, landing pages and original design assets.",
             ["typescript/web/", "typescript/client/", "typescript/tsconfig.json", "client/", "web/", "docs/TYPESCRIPT.md", "tools/typescript.mjs", "tools/typescript.mts"], "npm run check:typescript"),
     "docs": ("Developer documentation", "Protocol, deployment, integration and security guides for the Orethium experimental network.",
@@ -97,7 +97,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 
 {purpose}
 
-**Build 25 · Devnet candidate** · [Core source]({UPSTREAM}/tree/rust-devnet-25) · [Local installation]({UPSTREAM}/blob/rust-devnet-25/docs/BUILD-25.md) · [Project updates](https://x.com/orethium_qt)
+**Build 26 · Devnet candidate** · [Core source]({UPSTREAM}/tree/rust-devnet-26) · [Local installation]({UPSTREAM}/blob/rust-devnet-26/docs/BUILD-26.md) · [Project updates](https://x.com/orethium_qt)
 
 {intro} Use disposable credentials and test assets. Suite 04 requires both ML-DSA-65 and SLH-DSA-SHA2-192f. This release has no production approval or external audit.
 
@@ -106,7 +106,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 Clone the matching release next to this directory. From that checkout, verify and apply this component to a fresh integration copy. Node.js 24.21 or later, Python 3.11 or later and stable Rust are used by the project. Apple builds require Xcode.
 
 ```sh
-git clone --branch rust-devnet-25 --depth 1 {UPSTREAM}.git ../orethium-base
+git clone --branch rust-devnet-26 --depth 1 {UPSTREAM}.git ../orethium-base
 cd ../orethium-base
 python release-tools/components.py integrate {component} ../integration --source ../orethium-{component}
 cd ../integration
@@ -116,7 +116,7 @@ npm ci --ignore-scripts
 
 SOURCE.json records the exact upstream Git tree and SHA-256 digest of each supplied source. Run the integration command with --edited only for changes you have reviewed. The tool refuses to overwrite an existing integration folder. Work on TypeScript sources before running npm run build:typescript.
 
-[Operating guide]({UPSTREAM}/blob/rust-devnet-25/docs/BUILD-25.md) · [Security policy]({UPSTREAM}/blob/rust-devnet-25/SECURITY.md)
+[Operating guide]({UPSTREAM}/blob/rust-devnet-26/docs/BUILD-26.md) · [Security policy]({UPSTREAM}/blob/rust-devnet-26/SECURITY.md)
 """
     (out/"README.md").write_bytes(doc.encode())
     return info

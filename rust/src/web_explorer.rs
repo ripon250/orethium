@@ -1,6 +1,7 @@
 //! Read-only projections for the shared browser. Block bodies are retrieved
 //! through the same pinned source as the wallet and matched against replay.
 use super::Sources;
+use crate::rpc::web_market_archive::Archive;
 use crate::{Result, authenticated_signer, valid_address, validator::Progress};
 use data_encoding::BASE64;
 use serde_json::{Value, json};
@@ -25,7 +26,7 @@ fn segments(path: &str) -> Option<Vec<&str>> {
 
 pub(super) fn accepts(path: &str) -> bool {
     segments(path).is_some_and(|parts| match parts.as_slice() {
-        ["tokens" | "publications"] => true,
+        ["tokens" | "publications"] | ["markets", "archive"] => true,
         ["account" | "portfolio", owner] => valid_address(owner),
         ["compact", height] => {
             !path.contains('?') && decimal(height, 0, 999_999_999_999_999).is_ok()
@@ -225,6 +226,12 @@ impl Query {
         result["items"] = Value::Array(rows.into_iter().skip(offset).take(limit).collect());
         Ok(result)
     }
+    fn market_tip(&self, head: &Progress) -> Result<()> {
+        if self.get("tip").is_some_and(|pin| pin != head.tip) {
+            return Err("Market tip changed, refresh the first page".into());
+        }
+        Ok(())
+    }
     fn matches(&self, field: &Value) -> bool {
         self.get("q").is_none_or(|q| {
             field
@@ -324,6 +331,34 @@ fn asset(state: &Value, symbol: &str) -> Value {
         "name":t["name"].as_str().unwrap_or("Orethium"),"issuer":t["owner"],"supply":if native{&state["issued"]}else{&t["supply"]},
         "market":state["pools"][symbol].is_object().then(||format!("{symbol}/OTH"))})
 }
+/// A bounded, validated account page for the read-only loopback companion.
+/// Reuse the site's asset accounting without enabling any other site route.
+pub(in crate::rpc) struct PortfolioPage<'a> {
+    address: &'a str,
+    query: Query,
+}
+
+impl<'a> PortfolioPage<'a> {
+    pub(in crate::rpc) fn parse(path: &'a str) -> Result<Self> {
+        let address = path
+            .strip_prefix("/api/portfolio/")
+            .and_then(|rest| rest.split_once('?'))
+            .map(|(owner, _)| owner)
+            .filter(|owner| valid_address(owner))
+            .ok_or("Invalid portfolio address")?;
+        let query = Query::parse(path)?;
+        query.only(&["limit", "offset"])?;
+        query.required("limit")?;
+        query.required("offset")?;
+        query.bounds(true)?;
+        Ok(Self { address, query })
+    }
+
+    pub(in crate::rpc) fn read(&self, state: &Value, head: &Progress) -> Result<Value> {
+        portfolio(state, head, self.address, &self.query)
+    }
+}
+
 fn portfolio(state: &Value, head: &Progress, address: &str, q: &Query) -> Result<Value> {
     q.only(&["offset", "limit"])?;
     if !valid_address(address) {
@@ -431,7 +466,7 @@ impl Reserve {
             token,
             supply,
             units: 1_000_000,
-            fixed: (t["tiered"] != true).then(|| num(&t["creatorFeeBps"]) * 10),
+            fixed: Book::fixed_fee(t),
         })
     }
     fn rate(&self) -> u64 {
@@ -605,16 +640,18 @@ struct Book {
     swaps: u64,
     traders: BTreeSet<String>,
     pool: Option<Reserve>,
-    events: Vec<Value>,
-    rank: Option<usize>,
+    fixed: Option<u64>,
 }
 impl Book {
+    fn fixed_fee(token: &Value) -> Option<u64> {
+        (token["tiered"] != true).then(|| num(&token["creatorFeeBps"]) * 10)
+    }
     fn trade(&mut self, who: &str, volume: u64) {
         self.volume += u128::from(volume);
         self.swaps += 1;
         self.traders.insert(who.to_owned());
     }
-    fn summary(&self, state: &Value, symbol: &str) -> Result<Value> {
+    fn summary(&self, state: &Value, symbol: &str, rank: Option<usize>) -> Result<Value> {
         let t = &state["tokens"][symbol];
         let p = &state["pools"][symbol];
         let people = holders(state, symbol)?;
@@ -622,6 +659,7 @@ impl Book {
         let reserves = num(&p["token"]);
         let liquidity = num(&p["oth"]);
         if self.supply != num(&t["supply"])
+            || self.fixed != Self::fixed_fee(t)
             || self.created == 0
             || self.pool.map_or((0, 0), |r| (r.oth, r.token)) != (liquidity, reserves)
         {
@@ -639,28 +677,29 @@ impl Book {
             "traders":self.traders.len(),"volumeOth":volume,"liquidityOth":liquidity,"tokenReserve":reserves,
             "priceOth":if reserves==0{None}else{Some(liquidity as f64/reserves as f64)},"creatorFees":num(&t["creatorFees"]),
             "createdAt":self.created_at,"createdHeight":self.height,"createdTx":self.created_tx,
-            "lastActivity":self.last,"popularityRank":self.rank}),
+            "lastActivity":self.last,"popularityRank":rank}),
         )
     }
 }
-fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(String, Book)>> {
-    if state["tokens"]
-        .as_object()
-        .is_some_and(|registry| registry.is_empty())
-    {
-        return Ok(vec![]);
-    }
-    if blocks.len() as u64 != num(&state["height"]) + 1 {
-        return Err("Market history requires a full archive".into());
-    }
-    let mut books = BTreeMap::<String, Book>::new();
-    let mut streams = BTreeMap::<&str, (&Value, u64)>::new();
-    let mut orders = BTreeMap::<&str, (&Value, &Value)>::new();
-    let mut locks = BTreeMap::<&str, u64>::new();
-    let mut sequence = 0;
-    for b in blocks {
-        let ts = num(&b["timestamp"]);
-        for tx in rows(&b["txs"]) {
+// A single deterministic projection drives both ordinary requests and
+// the disk-backed archive. Only pending order, lock, and vesting state is
+// retained alongside the per-market aggregates and unique trader sets.
+#[derive(Default)]
+pub(in crate::rpc) struct MarketIndex {
+    books: BTreeMap<String, Book>,
+    streams: BTreeMap<String, (Value, u64)>,
+    orders: BTreeMap<String, (Value, Value)>,
+    locks: BTreeMap<String, u64>,
+}
+impl MarketIndex {
+    pub(in crate::rpc) fn record(
+        &mut self,
+        height: u64,
+        ts: u64,
+        txs: &[Value],
+        mut emit: impl FnMut(&str, Value) -> Result<()>,
+    ) -> Result<()> {
+        for tx in txs {
             let original = &tx["action"];
             let tx_id = tx["id"].as_str().ok_or("Missing market transaction ID")?;
             let sender = tx["from"].as_str().ok_or("Missing sender")?;
@@ -668,19 +707,22 @@ fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(Str
             let key = original["id"].as_str().unwrap_or_default();
             let mut action = original;
             let mut maker = &Value::Null;
+            let closed;
             let mut earned = None;
             match kind {
                 "placeOrder" => {
-                    orders.insert(tx_id, (original, &tx["from"]));
+                    self.orders
+                        .insert(tx_id.to_owned(), (original.clone(), tx["from"].clone()));
                 }
                 "fillOrder" | "cancelOrder" => {
-                    (action, maker) = orders.remove(key).ok_or("Missing order history")?;
+                    closed = self.orders.remove(key).ok_or("Missing order history")?;
+                    (action, maker) = (&closed.0, &closed.1);
                 }
                 "fundStream" if original["symbol"] != "OTH" => {
-                    streams.insert(tx_id, (original, 0));
+                    self.streams.insert(tx_id.to_owned(), (original.clone(), 0));
                 }
                 "claimStream" => {
-                    let Some((stream, claimed)) = streams.get_mut(key) else {
+                    let Some((stream, claimed)) = self.streams.get_mut(key) else {
                         continue;
                     };
                     action = stream;
@@ -715,20 +757,21 @@ fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(Str
                     continue;
                 };
                 if kind == "createToken" {
-                    sequence += 1;
-                    books.insert(
+                    let sequence = self.books.len() as u64 + 1;
+                    self.books.insert(
                         symbol.to_owned(),
                         Book {
                             created: sequence,
                             created_at: ts,
                             created_tx: tx["id"].clone(),
-                            height: num(&b["height"]),
+                            height,
+                            fixed: Book::fixed_fee(action),
                             supply: num(&action["supply"]),
                             ..Book::default()
                         },
                     );
                 }
-                let Some(book) = books.get_mut(symbol) else {
+                let Some(book) = self.books.get_mut(symbol) else {
                     continue;
                 };
                 let event_type = if routed { "swap" } else { kind };
@@ -737,7 +780,7 @@ fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(Str
                 } else {
                     action["side"].clone()
                 };
-                let mut event = json!({"id":tx_id,"height":b["height"],"timestamp":ts,"type":event_type,
+                let mut event = json!({"id":tx_id,"height":height,"timestamp":ts,"type":event_type,
                     "from":if kind=="transferFromToken"{&action["owner"]}else{&tx["from"]},"signer":sender,
                     "to":action.get("to").unwrap_or(&action["spender"]),"side":side,"amount":action["amount"],
                     "oth":null,"creatorFee":null,"priceOth":null});
@@ -747,8 +790,9 @@ fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(Str
                         event["to"] = json!(sender);
                     }
                     "createPool" => {
-                        book.pool =
-                            Some(Reserve::new(action, &state["tokens"][symbol], book.supply)?);
+                        let mut reserve = Reserve::new(action, &Value::Null, book.supply)?;
+                        reserve.fixed = book.fixed;
+                        book.pool = Some(reserve);
                         event["oth"] = action["oth"].clone();
                         event["amount"] = action["token"].clone();
                     }
@@ -812,10 +856,11 @@ fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(Str
                         }
                     }
                     "lockToken" => {
-                        locks.insert(tx_id, amount);
+                        self.locks.insert(tx_id.to_owned(), amount);
                     }
                     "unlockToken" => {
-                        event["amount"] = json!(locks.remove(key));
+                        event["amount"] =
+                            json!(self.locks.remove(key).ok_or("Missing token lock")?);
                     }
                     "claimStream" => {
                         event["amount"] = json!(earned);
@@ -824,27 +869,79 @@ fn books(state: &Value, blocks: &[Value], only: Option<&str>) -> Result<Vec<(Str
                     _ => continue,
                 }
                 book.last = ts;
-                if only == Some(symbol) {
-                    if let Some(pool) = book.pool {
-                        event["priceOth"] = json!(pool.oth as f64 / pool.token as f64);
-                    }
-                    book.events.push(event);
+                if let Some(pool) = book.pool {
+                    event["priceOth"] = json!(pool.oth as f64 / pool.token as f64);
                 }
+                emit(symbol, event)?;
+            }
+            if kind == "claimStream" && ts >= num(&action["endsAt"]) {
+                self.streams.remove(key);
             }
         }
+        Ok(())
     }
-    let mut books: Vec<_> = books.into_iter().collect();
-    books.sort_by_key(|(_, m)| {
-        std::cmp::Reverse((m.traders.len(), m.volume, m.transfers, m.created))
-    });
-    for (rank, (_, m)) in books
-        .iter_mut()
-        .filter(|(_, m)| m.transfers != 0 || m.swaps != 0)
-        .enumerate()
-    {
-        m.rank = Some(rank + 1);
+
+    fn ranked(&self) -> Rankings<'_> {
+        let mut list: Vec<_> = self.books.iter().collect();
+        list.sort_by_key(|(_, m)| {
+            std::cmp::Reverse((m.traders.len(), m.volume, m.transfers, m.created))
+        });
+        let mut rank = 0;
+        list.into_iter()
+            .map(|(name, book)| {
+                let position = (book.transfers != 0 || book.swaps != 0).then(|| {
+                    rank += 1;
+                    rank
+                });
+                (name.as_str(), book, position)
+            })
+            .collect()
     }
-    Ok(books)
+}
+
+type Rankings<'a> = Vec<(&'a str, &'a Book, Option<usize>)>;
+
+#[derive(Default)]
+struct Rebuilt {
+    index: MarketIndex,
+    events: Vec<Value>,
+}
+impl Rebuilt {
+    fn books<'a>(
+        &'a mut self,
+        state: &Value,
+        blocks: &[Value],
+        head: &Progress,
+        archive: Option<&'a Archive>,
+        only: Option<&str>,
+    ) -> Result<Rankings<'a>> {
+        if let Some(archive) = archive {
+            return Ok(archive.projection(head)?.ranked());
+        }
+        if state["tokens"]
+            .as_object()
+            .is_some_and(|registry| registry.is_empty())
+        {
+            return Ok(vec![]);
+        }
+        if blocks.len() as u64 != head.height + 1 || num(&state["height"]) != head.height {
+            return Err("Market history requires a full archive".into());
+        }
+        for b in blocks {
+            self.index.record(
+                num(&b["height"]),
+                num(&b["timestamp"]),
+                b["txs"].as_array().ok_or("Missing history rows")?,
+                |symbol, event| {
+                    if only == Some(symbol) {
+                        self.events.push(event);
+                    }
+                    Ok(())
+                },
+            )?;
+        }
+        Ok(self.index.ranked())
+    }
 }
 
 // Each leg represents an explicit, committed delivery. Respect ledger
@@ -969,7 +1066,16 @@ pub(super) fn read(sources: &mut Sources, path: &str) -> Result<Option<Value>> {
     let state = sources.replica.state();
     let blocks = sources.slim_blocks();
     let cursor = json!({"height":head.height,"tip":head.tip});
+    let archive = sources
+        .replica
+        .website
+        .as_ref()
+        .and_then(|h| h.markets.as_ref());
     let data = match parts.as_slice() {
+        ["markets", "archive"] => {
+            q.only(&[])?;
+            archive.map_or_else(||json!({"enabled":false,"ready":false,"height":head.height,"tip":head.tip,"genesis":head.genesis,"network":head.network}), |a|a.status(&head))
+        }
         ["block", key] => {
             q.only(&[])?;
             let height = if key.len() == 64 {
@@ -1090,23 +1196,30 @@ pub(super) fn read(sources: &mut Sources, path: &str) -> Result<Option<Value>> {
         ["quote", s] => quote(state, &head, s, &q, false)?,
         ["route", s] => quote(state, &head, s, &q, true)?,
         ["tokens"] => {
-            q.only(&["sort", "q", "offset", "limit"])?;
-            let mut items = books(state, blocks, None)?;
+            q.only(&["sort", "q", "offset", "limit", "tip"])?;
+            q.market_tip(&head)?;
+            let (offset, limit) = q.bounds(false)?;
+            let mut local = Rebuilt::default();
+            let mut items = local.books(state, blocks, &head, archive, None)?;
             match q.get("sort").unwrap_or("new") {
-                "popular" => items.retain(|(_, m)| m.rank.is_some()),
-                "new" => items.sort_by_key(|(_, m)| std::cmp::Reverse(m.created)),
+                "popular" => items.retain(|(_, _, rank)| rank.is_some()),
+                "new" => items.sort_by_key(|(_, m, _)| std::cmp::Reverse(m.created)),
                 _ => return Err("Invalid token order".into()),
             }
+            items.retain(|(s, _, _)| {
+                q.matches(&state["tokens"][*s]["name"]) || q.matches(&state["tokens"][*s]["symbol"])
+            });
+            let total = items.len();
+            // Holder aggregation is substantially more expensive than ranking.
+            // Do the work only for the requested page of markets.
             let rows = items
                 .into_iter()
-                .filter(|(s, _)| {
-                    q.matches(&state["tokens"][s]["name"])
-                        || q.matches(&state["tokens"][s]["symbol"])
-                })
-                .map(|(s, m)| m.summary(state, &s))
+                .skip(offset)
+                .take(limit)
+                .map(|(s, m, rank)| m.summary(state, s, rank))
                 .collect::<Result<Vec<_>>>()?;
-            let mut page = q.page(rows, cursor, false)?;
-            page["head"] = json!(head);
+            let mut page = json!({"height":head.height,"tip":head.tip,"offset":offset,"limit":limit,
+                "total":total,"items":rows,"head":head});
             if q.0.is_empty() {
                 page["tokens"] = crate::views::state_query(
                     &sources.replica,
@@ -1126,26 +1239,39 @@ pub(super) fn read(sources: &mut Sources, path: &str) -> Result<Option<Value>> {
             if detail {
                 q.only(&[])?;
             } else {
-                q.only(&["offset", "limit"])?;
+                q.only(&["offset", "limit", "tip"])?;
+                q.market_tip(&head)?;
             }
             let key = symbol(s)?;
             if state["tokens"][&key].is_null() {
                 return Ok(None);
             }
-            let Some((_, mut market)) = books(state, blocks, (!detail).then_some(key.as_str()))?
+            let mut local = Rebuilt::default();
+            let Some((_, market, rank)) = local
+                .books(
+                    state,
+                    blocks,
+                    &head,
+                    archive,
+                    (!detail).then_some(key.as_str()),
+                )?
                 .into_iter()
-                .find(|(sym, _)| sym == &key)
+                .find(|(sym, _, _)| *sym == key)
             else {
                 return Ok(None);
             };
-            let mut summary = market.summary(state, &key)?;
+            let mut summary = market.summary(state, &key, rank)?;
             if detail {
                 summary["creatorFeeBps"] = state["tokens"][&key]["creatorFeeBps"].clone();
                 summary["feeVault"] = state["tokens"][&key]["feeVault"].clone();
                 json!({"height":head.height,"tip":head.tip,"token":summary,"head":head})
+            } else if let Some(archive) = archive {
+                let (offset, limit) = q.bounds(false)?;
+                let (total, items) = archive.page(&head, &key, offset, limit)?;
+                json!({"height":head.height,"tip":head.tip,"offset":offset,"limit":limit,"total":total,"items":items})
             } else {
-                market.events.reverse();
-                q.page(market.events, cursor, false)?
+                local.events.reverse();
+                q.page(local.events, cursor, false)?
             }
         }
         _ => return Ok(None),
@@ -1175,6 +1301,7 @@ mod tests {
         for path in [
             "/api/block/0",
             "/api/tokens?sort=new",
+            "/api/markets/archive",
             "/api/token/orb/activity",
             "/api/compact/2",
         ] {
@@ -1191,6 +1318,13 @@ mod tests {
         ] {
             assert!(!accepts(path));
         }
+        let current = head(17);
+        assert!(
+            Query::parse(&format!("?tip={}", current.tip))?
+                .market_tip(&current)
+                .is_ok()
+        );
+        assert!(Query::parse("?tip=stale")?.market_tip(&current).is_err());
         assert!(Query::parse("/api/tokens?q=one&%71=two").is_err());
         assert!(Query::parse("/api/tokens?q=%e1").is_err());
         assert_eq!(
@@ -1290,20 +1424,21 @@ mod tests {
         let blocks = vec![
             json!({"height":0,"txs":[]}),
             json!({"height":1,"timestamp":1,"txs":[
-                {"id":"a","from":"creator","action":{"type":"createToken","symbol":"ORB","supply":10000000000u64}},
+                {"id":"a","from":"creator","action":{"type":"createToken","symbol":"ORB","supply":10000000000u64,"creatorFeeBps":75}},
                 {"id":"b","from":"creator","action":{"type":"createPool","symbol":"ORB","oth":500000000,"token":2500000000u64}},
                 {"id":"c","from":"buyer","action":result["action"]}
             ]}),
         ];
-        let list = books(&state, &blocks, Some("ORB"))?;
-        let (_, book) = &list[0];
-        assert!(book.summary(&state, "ORB").is_err());
+        let mut local = Rebuilt::default();
+        let list = local.books(&state, &blocks, &head(1), None, Some("ORB"))?;
+        let (_, book, rank) = list[0];
+        assert!(book.summary(&state, "ORB", rank).is_err());
         state["pools"]["ORB"]["oth"] = json!(500992500);
         state["pools"]["ORB"]["token"] = json!(2500000000u64 - expected);
-        let summary = book.summary(&state, "ORB")?;
+        let summary = book.summary(&state, "ORB", rank)?;
         assert_eq!(summary["popularityRank"], 1);
         assert_eq!(summary["volumeOth"], 1000000);
-        assert_eq!(book.events[2]["creatorFee"], 7500);
+        assert_eq!(local.events[2]["creatorFee"], 7500);
         state["tokens"]["ORB"]["tiered"] = json!(true);
         assert_eq!(
             quote(&state, &head(1), "ORB", &q, false)?["action"]["maxCreatorFeeMilliPct"],

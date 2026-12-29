@@ -50,3 +50,26 @@ The file contains the version marker `OTH/SNAPSHOT/DELTA/25` followed by a NUL b
 The verifier replays the full base and the logical later snapshot from the pinned genesis. It checks canonical frame encoding, both Suite 04 signature components, the quorum, ordered state transitions, the declared tips and both digest pins. It requires an exact base prefix, including vote order. A shorter or identical history, an alternative valid certificate in the shared prefix, a changed byte or trailing data fails verification.
 
 Output creation starts after successful verification. Every copied frame is checked again before writing. The body is synced before installing the header. On an interrupted write, treat the new path as incomplete and retry with another unused path. The procedure assumes a trusted local directory and stable inputs. File locking is cooperative on some filesystems.
+
+## Build 26 market history
+
+The optional native market archive extends the website's token listings, popularity rankings and per-token activity beyond the recent block window. It is a local search index of public events. The separate public snapshots described above remain the recovery backups.
+
+For a Windows site, add `-EnableMarketArchive` to the normal `Start-Rust.ps1` launch. Keep the same data directory, seats and ports when resuming. For direct `oth site` use, set `OTH_MARKET_ARCHIVE=1` and `OTH_SITE_DATA` to a trusted, writable local directory. Leave the flag unset to use only the ordinary in-memory display window.
+
+The site starts at the pinned genesis. It builds this index during the normal certified replay, after both signatures, quorum and state execution are verified. It updates aggregate market statistics, pending orders, token locks and streams incrementally. Each public activity row is written to a temporary file. Positions, row lengths and SHA3-256 digests stay in memory. The archive stores no extra copies of full blocks, wallet credentials, signatures or token artwork. Every returned activity row is checked against its in-memory digest. Summary validation reconciles token supply, fee mode and pool reserves with verified state. The cache is isolated from signing and consensus.
+
+### Query and paginate
+
+Use `GET /api/markets/archive` on the native site to check the current network, tip and archive availability. The enabled response includes `ready`, `indexedHeight`, `events`, `bytes`, `maxEvents` and `maxBytes`. A token route such as a swap between two pools produces a row for each affected market.
+
+```text
+GET /api/tokens?sort=popular&offset=0&limit=25
+GET /api/token/ORB
+GET /api/token/ORB/activity?offset=0&limit=25
+GET /api/token/ORB/activity?offset=25&limit=25&tip=VERIFIED_TIP
+```
+
+Substitute an issued symbol for `ORB` and the first page's exact lowercase tip for `VERIFIED_TIP`. Limits range from 1 to 100. Activity starts with the newest event. Both the token list and activity accept an optional `tip` query parameter. If the head has advanced, the site rejects the pinned page. Start a fresh scan to prevent missed or duplicated events.
+
+The temporary file is released on process exit and rebuilt on restart. Keep the validator history required for replay. The archive stops indexing at 250,000 events or 128 MiB of event bytes, whichever comes first. Those limits exclude the memory used by lookup tables and market statistics. A discontinuity, a failed write, a detected integrity error or a capacity breach disables the affected history service. The site does not silently substitute partial activity. A restart rebuilds the index after a transient failure. A history exceeding the configured bounds requires a larger reviewed deployment or a separate archival service. Wallet and validator operations remain independent. Individual full block and transaction lookups retain their separate retention limits.

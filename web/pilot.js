@@ -196,11 +196,13 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     'Network changed. Verify the network pin and reload.');
   }
   async function certified(s,h=s.height){
-    if(native&&s.firstHandoff!==undefined)check(Number.isSafeInteger(s.firstHandoff)&&h<=s.firstHandoff,
-      'The browser cannot verify a successor committee. Use the Rust verifier for blocks after the operator transition.');
+    if(native)check(native.firstHandoff===s.firstHandoff,'Operator history changed. Reload the network view.');
     const b=await request('block/'+h);
     check(b.height===h,'Unexpected block height.');
-    const proof=verifyTip(meta,b,anchor,h===s.height?s.tip:b.hash);
+    const expected=h===s.height?s.tip:b.hash;
+    const proof=native&&s.firstHandoff!==undefined
+      ?await native.replay(meta,b,anchor,expected,height=>request('block/'+height))
+      :verifyTip(meta,b,anchor,expected);
     if(native)check(proof.hybrid,'Expected a hybrid certificate.');
     return {b,proof};
   }
@@ -216,6 +218,7 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     check(!txid||txs.length===1,'Transaction missing from certified block.');
     return '<div class="ct-block">'+item('Block #'+b.height,b.height?proof.signatures+' vote signatures verified':'Verified genesis')+
       '<code>'+safe(b.hash)+'</code>'+item('Transactions',b.txs.length)+
+      (native&&'handoff' in b?item('Verified handoff','New committee from #'+(b.height+1)):'')+
       txs.map(t=>{
         const payments=t.action.payments??(t.action.to?[{to:t.action.to,amount:t.action.amount}]:[]);
         return '<div class="ct-tx">'+item(safe(t.action.type),txid||devnet||standalone?short(t.id):inspectLink(t.id,short(t.id)))+

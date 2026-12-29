@@ -242,6 +242,25 @@ impl Replica {
     }
 
     fn commit_block(&mut self, block: Block) -> Result<Progress> {
+        self.commit_inner(block, || Ok(()))
+    }
+
+    /// The journal writer runs after certificate and state verification, before
+    /// the new head becomes visible. Any write failure leaves this replica unchanged.
+    #[cfg(feature = "node")]
+    pub(crate) fn commit_durable(
+        &mut self,
+        value: &Value,
+        persist: impl FnOnce() -> Result<()>,
+    ) -> Result<Progress> {
+        self.commit_inner(serde_json::from_value(value.clone())?, persist)
+    }
+
+    fn commit_inner(
+        &mut self,
+        block: Block,
+        persist: impl FnOnce() -> Result<()>,
+    ) -> Result<Progress> {
         self.check_header(&block)?;
         verify_votes(&block, &self.keys)?;
         let next = self.execute(&block)?;
@@ -262,6 +281,7 @@ impl Replica {
             leader_order: leader_order(&next)?,
             ..self.head.clone()
         };
+        persist()?;
         self.timestamp = block.timestamp;
         self.state = next;
         self.head = head;

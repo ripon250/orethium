@@ -8,11 +8,11 @@ import {BUILD_PIN} from './build-pin.mjs';
 const version='0.11.0';
 // The extracted node includes this client even without a sibling build catalog.
 // Updated by miners/build.mjs when the offline page is rebuilt.
-export const MINER_SHA256='661ed3071051f4e122b4be6b0659bd6551f552fdd9ecd6b1aed74e13c028b7c7';
+export const MINER_SHA256='fb876df6cdbf2bd7cbf19c403f89cb7a75f12aa86aa8c075ec4373ab99424d9f';
 const record=(name,group,title,kind,description)=>({name,group,title,kind,description});
 export const manifestName='Orethium-0.11.0-Builds.json';
 export const artifacts=Object.freeze({
-  rust:record('Orethium-Rust-0.11.0-Windows-x64.zip','Developers','Rust node tools','Windows x64 · ZIP','Verify a pinned chain, run the local RPC reader, or search for mining proofs. See the included Devnet guide for the supported actions and binary pin.'),
+  rust:record('Orethium-Rust-0.11.0-Windows-x64.zip','Developers','Rust node tools','Windows x64 · ZIP','Run a local four or seven validator chain with encrypted identities and hybrid votes. Includes the native GPU tool, offline wallet library and setup guide.'),
   windows:record('Orethium-Wallet-0.11.0-Windows-x64.zip','Windows','Desktop wallet','x64 · ZIP','Extract the whole folder before opening the wallet. Local node required.'),
   winminer:record('Orethium-Miner-0.11.0-Windows-x64.zip','Windows','Desktop miner','x64 · ZIP','Unlock your test wallet and start continuous CPU or WebGPU mining. Stop from the mining page.'),
   android:record('Orethium-Wallet-0.11.0-android-debug.apk','Android','Mobile wallet','Debug APK','Keep a separate test wallet on your Android device. Back up the encrypted wallet before changing installations.'),
@@ -24,7 +24,7 @@ export const artifacts=Object.freeze({
   ios:record('Orethium-Wallet-0.11.0-ios-source.zip','iOS','iOS wallet','Xcode source','Build and sign the wallet project in Xcode on macOS. No installable IPA is included.'),
   iosminer:record('Orethium-Miner-0.11.0-ios-source.zip','iOS','iOS miner','Xcode source','Build on macOS for offline tickets or paired foreground mining with a local relay. Requires Xcode and device signing.'),
   source:record('Orethium-0.11.0-local.zip','Developers','Full node & explorer','Source ZIP','Run devnet, seven-validator pilot, gateway, snapshot tools, self-hosted explorer and pool. Includes tests and operating guides.'),
-  sdk:record('Orethium-0.11.0-SDK.zip','Developers','Integration kit','SDK ZIP','JavaScript, TypeScript declarations, Rust client source, Python and PHP readers, API schema and merchant tools.'),
+  sdk:record('Orethium-0.11.0-SDK.zip','Developers','Integration kit','SDK ZIP','JavaScript, TypeScript declarations, Rust validator and wallet source, Python and PHP readers, API schema and merchant tools.'),
   docs:record('Orethium-0.11.0-Guides.zip','Developers','Offline documentation','Docs ZIP','Protocol, mining, operator, exchange and integration guides in Markdown with the OpenAPI schema.'),
   hashes:{...record('Orethium-0.11.0-SHA256.txt','Verification','File checksums','SHA-256','Compare downloaded files with the approved local content hashes.'),checksums:true}
 });

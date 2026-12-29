@@ -196,7 +196,7 @@ pub(crate) fn canonical(value: &Value) -> Result<Vec<u8>> {
     Ok(serde_json::to_vec(&sorted)?)
 }
 
-fn digest(domain: &str, value: &Value) -> Result<String> {
+pub(crate) fn digest(domain: &str, value: &Value) -> Result<String> {
     let bytes = Sha3_256::new()
         .chain_update(format!("{PREFIX}{domain}\0"))
         .chain_update(canonical(value)?)
@@ -317,6 +317,27 @@ fn verify_hybrid(ml: &PublicKey, slh: &SecondKey, message: &[u8], sig: &[u8]) ->
     let (ml_sig, slh_sig) = sig.split_at(ML_SIG);
     verify_ml(ml, message, ml_sig)?;
     slh.verify(message, slh_sig)
+}
+
+pub(crate) fn verify_envelope(public: &[u8], message: &[u8], signature: &[u8]) -> Result<()> {
+    if public.len() != 1 + ML_KEY + FAST_KEY
+        || signature.len() != 1 + ML_SIG + FAST_SIG
+        || public[0] != 4
+        || signature[0] != 4
+    {
+        return Err("Both Suite 04 signature components are required".into());
+    }
+    let (ml, slh) = public[1..].split_at(ML_KEY);
+    verify_hybrid(
+        &raw_ml(ml)?,
+        &SecondKey::decode(4, slh)?,
+        message,
+        &signature[1..],
+    )
+}
+
+pub(crate) fn vote_message(seat: u8, hash: &str) -> Vec<u8> {
+    format!("{PREFIX}VOTE\0{seat}\0{hash}").into_bytes()
 }
 
 // Wallet identifiers include the encoding byte.

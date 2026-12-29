@@ -83,20 +83,27 @@ impl HybridSigningKey {
     ) -> Result<Value> {
         let public = self.public_key();
         let (tx, message) = transfer_payload(&public, network, sequence, to, amount, memo)?;
+        let signed = self.sign_envelope(&message)?;
+        complete_transfer(tx, &message, &signed)
+    }
+
+    /// Internal protocol operations supply a fixed, disjoint domain prefix.
+    /// This primitive is deliberately not exposed to wallet callers or RPC.
+    pub(crate) fn sign_envelope(&self, message: &[u8]) -> Result<Vec<u8>> {
         let ml = self
             .ml
             .expanded_key()
-            .try_sign_with_rng(&mut SysRng, &message)
-            .map_err(|_| "ML-DSA-65 transfer signing failed")?;
+            .try_sign_with_rng(&mut SysRng, message)
+            .map_err(|_| "ML-DSA-65 signing failed")?;
         let slh = self
             .slh
-            .try_sign_with_rng(&mut SysRng, &message)
-            .map_err(|_| "SLH-DSA-SHA2-192f transfer signing failed")?;
+            .try_sign_with_rng(&mut SysRng, message)
+            .map_err(|_| "SLH-DSA-SHA2-192f signing failed")?;
         let mut signed = Vec::with_capacity(38974);
         signed.push(4);
         signed.extend_from_slice(&ml.encode());
         signed.extend_from_slice(&slh.to_bytes());
-        complete_transfer(tx, &message, &signed)
+        Ok(signed)
     }
 }
 

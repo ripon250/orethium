@@ -17,6 +17,61 @@ use serde_json::{Value, json};
 use sha3::{Digest, Sha3_256};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "accounts.rs"]
+mod accounts;
+#[path = "assets.rs"]
+mod assets;
+#[path = "contracts.rs"]
+mod contracts;
+#[path = "evidence.rs"]
+mod evidence;
+#[path = "registry.rs"]
+mod registry;
+
+fn string<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    v[key]
+        .as_str()
+        .ok_or_else(|| "Expected string field".into())
+}
+
+fn address<'a>(v: &'a Value, key: &str) -> Result<&'a str> {
+    let addr = string(v, key)?;
+    check(valid_address(addr), "Invalid address")?;
+    Ok(addr)
+}
+
+fn label(value: &str, max: usize) -> bool {
+    !value.is_empty() && value.encode_utf16().count() <= max && crate::transfer::valid_memo(value)
+}
+
+fn accumulate(balance: &mut u64, value: u64) -> Result<()> {
+    *balance = balance
+        .checked_add(value)
+        .filter(|n| *n <= MAX_SAFE)
+        .ok_or("Unsafe cumulative value")?;
+    Ok(())
+}
+
+fn deadline(v: &Value, key: &str, now: u64) -> Result<u64> {
+    let end = number(v, key)?;
+    check(
+        end > now && end <= now + 365 * DAY,
+        "Invalid validity window",
+    )?;
+    Ok(end)
+}
+
+fn credit(accounts: &mut BTreeMap<String, Account>, to: &str, amount: u64, now: u64) -> Result<()> {
+    check(valid_address(to), "Invalid recipient")?;
+    let a = accounts.entry(to.to_owned()).or_default();
+    a.touch(now);
+    add(&mut a.balance, amount)
+}
+
+fn present<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
 const DAY: u64 = 86_400_000;
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
 const EPOCH: u64 = 10;
@@ -64,7 +119,15 @@ struct Account {
     controller: Option<String>,
     guardians: Vec<String>,
     threshold: u64,
-    recovery: Option<Value>,
+    recovery: Option<accounts::Recovery>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    rotation: Option<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shield: Option<accounts::shield::Shield>,
     #[serde(skip_serializing_if = "Option::is_none")]
     require_hybrid: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -75,6 +138,12 @@ struct Account {
     rewards: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     mined: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    paid_requests: Option<BTreeMap<String, String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    publishing: Option<registry::Publishing>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    last_note_height: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     settled_invoices: Option<BTreeMap<String, String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -97,6 +166,11 @@ impl Account {
     }
 
     fn debit(&mut self, units: u64) -> Result<()> {
+        subtract(&mut self.balance, units)?;
+        self.record_daily(units)
+    }
+
+    fn record_daily(&mut self, units: u64) -> Result<()> {
         let total = self
             .spent_today
             .checked_add(units)
@@ -105,7 +179,6 @@ impl Account {
             self.daily_limit == 0 || total <= self.daily_limit,
             "Daily limit exceeded",
         )?;
-        subtract(&mut self.balance, units)?;
         self.spent_today = total.min(SUPPLY);
         Ok(())
     }
@@ -165,7 +238,7 @@ struct Economy {
     claimed: u64,
     fee: u64,
     fees: u64,
-    evidence: BTreeMap<String, Value>,
+    evidence: BTreeMap<String, evidence::Evidence>,
     validators: Vec<Validator>,
     #[serde(skip_serializing_if = "Option::is_none")]
     participation: Option<Participation>,
@@ -186,15 +259,35 @@ struct State {
     profile: Option<String>,
     accounts: BTreeMap<String, Account>,
     economy: Economy,
-    tokens: BTreeMap<String, Value>,
-    nfts: BTreeMap<String, Value>,
-    pools: BTreeMap<String, Value>,
-    proposals: BTreeMap<String, Value>,
-    grants: BTreeMap<String, Value>,
-    contracts: BTreeMap<String, Value>,
-    multisigs: BTreeMap<String, Value>,
-    payments: BTreeMap<String, Value>,
-    sponsorships: BTreeMap<String, Value>,
+    tokens: BTreeMap<String, assets::Token>,
+    nfts: BTreeMap<String, assets::Nft>,
+    pools: BTreeMap<String, assets::Pool>,
+    proposals: BTreeMap<String, accounts::Proposal>,
+    grants: BTreeMap<String, accounts::Grant>,
+    contracts: BTreeMap<String, contracts::Contract>,
+    multisigs: BTreeMap<String, accounts::Vault>,
+    payments: BTreeMap<String, accounts::Instruction>,
+    sponsorships: BTreeMap<String, accounts::Sponsorship>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    names: Option<BTreeMap<String, registry::Name>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    certificates: Option<BTreeMap<String, registry::Certificate>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    changes: Option<BTreeMap<String, registry::Change>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    difficulty: Option<registry::Difficulty>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    payout_upgrade: Option<registry::Upgrade>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    streams: Option<BTreeMap<String, assets::commerce::Stream>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    milestones: Option<BTreeMap<String, assets::commerce::Milestone>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    limit_orders: Option<BTreeMap<String, assets::commerce::Order>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    shield_sends: Option<BTreeMap<String, accounts::shield::SendRecord>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    safes: Option<BTreeMap<String, accounts::Safe>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     escrows: Option<BTreeMap<String, Escrow>>,
 }
@@ -345,23 +438,7 @@ impl State {
                 && self.profile.as_deref() == (count == 7).then_some("testnet"),
             "Unexpected chain or committee",
         )?;
-        check(
-            [
-                &self.grants,
-                &self.tokens,
-                &self.pools,
-                &self.proposals,
-                &self.contracts,
-                &self.multisigs,
-                &self.payments,
-                &self.nfts,
-                &self.sponsorships,
-                &e.evidence,
-            ]
-            .iter()
-            .all(|map| map.is_empty()),
-            "Unsupported ledger extension",
-        )?;
+        self.check_evidence()?;
         check(
             self.height <= MAX_SAFE
                 && self.timestamp < MAX_SAFE - 365 * DAY
@@ -369,7 +446,8 @@ impl State {
                 && e.epoch_length == EPOCH
                 && e.epoch_reward == REWARD
                 && e.fee == 1000
-                && e.fees == 0
+                && e.fees <= MAX_SAFE
+                && e.fees.is_multiple_of(e.fee)
                 && e.distributed <= RESERVE
                 && e.reserve == RESERVE - e.distributed
                 && e.claimed <= e.distributed,
@@ -410,10 +488,6 @@ impl State {
         for (addr, a) in &self.accounts {
             check(
                 valid_address(addr)
-                    && a.controller.is_none()
-                    && a.guardians.is_empty()
-                    && a.threshold == 0
-                    && a.recovery.is_none()
                     && a.nonce <= MAX_SAFE
                     && a.require_hybrid == (a.nonce > 0).then_some(true)
                     && a.require_fast.is_none_or(|flag| flag && a.nonce > 0)
@@ -438,7 +512,7 @@ impl State {
                         (1..=SUPPLY).contains(&units)
                             && is_id(id)
                             && crate::transfer::valid_memo(memo)
-                            && invoice(memo)
+                            && (invoice(memo) || registry::request_ref(memo))
                             && *reference == format!("{units}/{memo}"),
                         "Invalid settled invoice",
                     )?;
@@ -471,8 +545,9 @@ impl State {
                     && v.address != self.treasury
                     && v.address
                         == address_from_bytes(&BASE64.decode(self.validator_keys[i].as_bytes())?)?
-                    && v.self_stake == BOND
-                    && v.slashed == 0
+                    && v.self_stake > 0
+                    && v.self_stake <= BOND
+                    && v.slashed == BOND - v.self_stake
                     && v.score.unsigned_abs() <= MAX_SAFE
                     && (v.delegated, v.active) == bonds[i],
                 "Invalid validator bond or identity",
@@ -484,6 +559,11 @@ impl State {
         for (id, escrow) in self.escrows.iter().flatten() {
             add(&mut total, escrow.held(id, self)?)?;
         }
+        self.check_accounts(&mut total)?;
+        self.check_registry(&mut total)?;
+        self.check_shield(&mut total)?;
+        self.check_assets(&mut total)?;
+        self.check_contracts()?;
         add(&mut total, pending)?;
         check(
             scores == 0
@@ -605,6 +685,8 @@ impl State {
                 }
             }
         }
+        self.retarget();
+        self.settle_holders()?;
         self.validate()
     }
 
@@ -634,8 +716,7 @@ impl State {
         Ok(())
     }
 
-    fn execute(&mut self, tx: &Value, epoch: u64) -> Result<()> {
-        let signer = authenticated_signer(tx)?;
+    fn execute(&mut self, tx: &Value, epoch: u64, signer: String) -> Result<()> {
         let key = tx["publicKey"].as_str().ok_or("Missing public key")?;
         let version = BASE64
             .decode(key.as_bytes())?
@@ -646,9 +727,12 @@ impl State {
         let id = tx["id"].as_str().ok_or("Missing id")?;
         let action = &tx["action"];
         check(
-            matches!(version, 3 | 4) && from == signer && action["network"] == self.network,
+            matches!(version, 3 | 4)
+                && self.controller(from) == signer
+                && action["network"] == self.network,
             "Hybrid sender or installation mismatch",
         )?;
+        let limited_payouts = self.limited_payouts();
         let owner = self.accounts.entry(from.to_owned()).or_default();
         owner.touch(self.timestamp);
         let sequence = next_transaction_sequence(owner.nonce)?;
@@ -665,7 +749,10 @@ impl State {
         if !matches!(kind, "atomicTransfer" | "atomicPayout") {
             owner.pending_batch = None;
         }
+        self.guard(kind, action, from, version)?;
+        let owner = self.accounts.get_mut(from).ok_or("Missing payer")?;
         match kind {
+            kind if kind.starts_with("shield") => self.shield_action(tx, &signer, version)?,
             "transfer" | "multiTransfer" | "atomicTransfer" | "atomicPayout" => {
                 let mut contents = action.clone();
                 let map = contents.as_object_mut().ok_or("Invalid payment")?;
@@ -695,7 +782,7 @@ impl State {
                             "transfer"
                         }),
                     );
-                    let item = Payment::parse(id, &contents, from, self.profile.is_some())?;
+                    let item = Payment::parse(id, &contents, from, limited_payouts)?;
                     if part == 0 {
                         check(prev == 0, "Invalid first payment link")?;
                         owner.pending_batch = Some(Batch {
@@ -757,10 +844,11 @@ impl State {
                         .ok_or("Missing atomic payment")?
                         .items
                 } else {
-                    vec![Payment::parse(id, &contents, from, self.profile.is_some())?]
+                    vec![Payment::parse(id, &contents, from, limited_payouts)?]
                 };
                 let mut sent = 0;
                 for item in &settlement {
+                    owner.guard_rows(&item.rows(), self.timestamp)?;
                     add(&mut sent, item.total()?)?;
                 }
                 owner.debit(sent)?;
@@ -826,6 +914,7 @@ impl State {
                 add(&mut owner.balance, due)?;
                 add(&mut self.economy.claimed, due)?;
             }
+            "reportDoubleVote" => self.report_double_vote(from, action)?,
             "mine" => {
                 fields(action, &["epoch", "solution"])?;
                 let solution = u32::try_from(number(action, "solution")?)?;
@@ -838,7 +927,7 @@ impl State {
                             sequence,
                             epoch,
                             solution,
-                            18,
+                            self.difficulty.as_ref().map_or(18, |d| d.bits),
                         )?,
                     "Invalid mining proof, claimant or epoch",
                 )?;
@@ -853,6 +942,9 @@ impl State {
                 check(reward > 0, "No released mining budget")?;
                 add(&mut self.issued, reward)?;
                 add(&mut e.mined, reward)?;
+                if let Some(d) = &mut self.difficulty {
+                    accumulate(&mut d.claims, 1)?;
+                }
                 add(owner.mined.get_or_insert(0), reward)?;
                 add(&mut owner.balance, reward)?;
             }
@@ -921,7 +1013,22 @@ impl State {
                 record.settlement = Some(id.to_owned());
                 add(&mut owner.balance, record.amount)?;
             }
-            _ => return Err("Unsupported action in native OTH execution".into()),
+            "fundStream" | "claimStream" | "fundMilestone" | "releaseMilestone"
+            | "refundMilestone" | "swapRoute" | "placeOrder" | "fillOrder" | "cancelOrder"
+            | "addLiquidity" | "removeLiquidity" => {
+                self.commerce_action(kind, action, from, id, version)?
+            }
+            "publish" | "registerName" | "renewName" | "offerName" | "cancelName"
+            | "acceptName" | "sendName" | "certifyFile" | "revokeFile" | "requestPay"
+            | "sealedNote" | "proposeChange" | "voteChange" | "fundService" | "upgradePayouts"
+            | "fundProposal" | "proposeTarget" | "executeChange" => {
+                self.registry_action(kind, action, from, id)?
+            }
+            "deploy" | "call" => self.contract_action(kind, action, from)?,
+            "createToken" | "sendToken" | "approveToken" | "transferFromToken" | "revokeToken"
+            | "burnToken" | "lockToken" | "unlockToken" | "issueNft" | "transferNft"
+            | "createPool" | "swap" => self.asset_action(kind, action, from, id, version)?,
+            _ => self.account_action(tx, &signer, version)?,
         }
         Ok(())
     }
@@ -1161,7 +1268,7 @@ impl Batch {
         check(
             (payout || self.kind == "atomicTransfer")
                 && valid_hash(&self.plan)
-                && self.signer == from
+                && self.signer == account.controller.as_deref().unwrap_or(from)
                 && self.version == if account.require_fast.is_some() { 4 } else { 3 }
                 && self.until > state.timestamp
                 && self.until <= state.timestamp + 3_600_000
@@ -1179,7 +1286,7 @@ impl Batch {
                 payout == matches!(item.action, Body::MultiTransfer { .. }),
                 "Atomic body mismatch",
             )?;
-            item.validate(from, state.profile.is_some())?;
+            item.validate(from, state.limited_payouts())?;
             add(&mut total, item.total()?)?;
         }
         check(
@@ -1230,6 +1337,38 @@ fn check_list(txs: &[Value]) -> Result<()> {
     Ok(())
 }
 
+// Only signature checks are independent. Replay their results in input order
+// so a later bad signature never masks an earlier rejected state transition.
+fn verify_all(txs: &[Value]) -> Result<Vec<Result<String>>> {
+    let workers = std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4)
+        .min(txs.len());
+    let verify = |batch: &[Value]| batch.iter().map(authenticated_signer).collect::<Vec<_>>();
+    if workers < 2 {
+        return Ok(verify(txs));
+    }
+    std::thread::scope(|scope| {
+        let mut handles = Vec::new();
+        for batch in txs.chunks(txs.len().div_ceil(workers)) {
+            handles.push(
+                std::thread::Builder::new()
+                    .stack_size(4 * 1024 * 1024)
+                    .spawn_scoped(scope, move || verify(batch))?,
+            );
+        }
+        let mut signers = Vec::with_capacity(txs.len());
+        for handle in handles {
+            signers.extend(
+                handle
+                    .join()
+                    .map_err(|_| "Transaction verifier interrupted")?,
+            );
+        }
+        Ok(signers)
+    })
+}
+
 /// Validate and execute one proposed block atomically against its authenticated
 /// parent. This function never mutates the parent or skips a rejected action.
 pub fn apply_block(previous: &Value, txs: &[Value], height: u64, timestamp: u64) -> Result<Value> {
@@ -1237,8 +1376,9 @@ pub fn apply_block(previous: &Value, txs: &[Value], height: u64, timestamp: u64)
     let mut state = State::read(previous)?;
     let epoch = state.economy.epoch;
     state.begin(height, timestamp)?;
-    for tx in txs {
-        state.execute(tx, epoch)?;
+    state.refresh_grants();
+    for (tx, signer) in txs.iter().zip(verify_all(txs)?) {
+        state.execute(tx, epoch, signer?)?;
     }
     state.finish()?;
     Ok(serde_json::to_value(state)?)

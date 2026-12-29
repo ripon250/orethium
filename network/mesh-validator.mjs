@@ -4,6 +4,7 @@
 import { generateKeyPairSync, createPrivateKey, createPublicKey } from 'node:crypto';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { nativeValidator } from './native.mjs';
 import { protect, unprotect } from '../services/vault.mjs';
 import { generateBundle, envelopeSigner, HYBRID, FAST, isHybrid } from '../ledger/envelope.mjs';
 import { validatorSignature } from './protocol.mjs';
@@ -32,6 +33,7 @@ let shuttingDown = false,
   proposing = false,
   voting = false;
 let draft;
+let native, committing=false;
 const traffic = {
   drafts: 0,
   compactDrafts: 0,
@@ -43,6 +45,7 @@ const traffic = {
   commits: 0,
   pulled: 0,
   parallel: 0,
+  nativeChecks: 0,
 };
 const tip = () => blocks.at(-1);
 const SKEW_MS = 30_000;
@@ -132,6 +135,16 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
   checkpointHeight=replay.checkpointHeight??0;
   replayedBlocks=replay.replayedBlocks??tip().height;
   check(blocks.length<=settings.hotBlocks+1,'Journal exceeded the hot block limit');
+  let verifierLost = false;
+  if (process.env.OTH_RUST_VALIDATOR !== undefined) {
+    check(process.env.OTH_RUST_VALIDATOR==='1' && !checkpointHeight && !settings.pruneEvery,
+      'Rust validators require OTH_RUST_VALIDATOR=1 and an unpruned archive');
+    native=await nativeValidator(genesis,blocks[0],readBlock,tip(),()=>{
+      // A validator without its required verifier must leave the live roster.
+      verifierLost = true;
+      if (transport && !shuttingDown) void shutdown();
+    });
+  }
   transport = await listenMesh({
     id,
     privateKey,
@@ -144,6 +157,12 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
     onRequest: handlePeer,
     onChange: notify,
   });
+  // A worker can exit while the listener is still binding. Never announce
+  // readiness or join peers with a dead mandatory verifier.
+  if (verifierLost) {
+    await shutdown();
+    throw new Error('Rust verifier stopped during validator startup');
+  }
   return status();
 }
 
@@ -155,7 +174,8 @@ function persist(block) {
   if (!previous || previous.hash === block.hash) return db.commit(block);
   db.supersede(block,id,keys);
 }
-function commit(block, proof) {
+async function commit(block, proof = undefined) {
+  check(!committing, 'Another certificate is being checked');
   verifyCertificate(keys, proof ? { hash: block.hash, votes: proof } : block);
   if (proof) block.votes = proof;
 
@@ -163,7 +183,18 @@ function commit(block, proof) {
     staged && staged.body === block && staged.parent === tip().hash
       ? staged.next
       : execute(tip(), state, block, applyBlock);
-  persist(block);
+  if (native) {
+    committing=true;
+    try {
+      await native.commit(block);
+      persist(block);
+    } catch(error) {
+      // The replica may have advanced before a local storage failure. Halt
+      // signing until a restart can replay the journal from genesis.
+      native.close();
+      throw error;
+    } finally { committing=false; }
+  } else persist(block);
   state = next;
   blocks.push(block);
   if (blocks.length>settings.hotBlocks+1) blocks.splice(1,1);
@@ -176,8 +207,8 @@ async function heads() {
   const peers = transport.links();
   return Promise.all(
     peers.map(async (peer) => ({
-      peer,
       ...(await transport.request(peer, 'head')),
+      peer,
     })),
   );
 }
@@ -197,7 +228,7 @@ async function pull() {
         return status();
       }
       const block = await transport.request(source.peer, 'read', height);
-      commit(block);
+      await commit(block);
       traffic.pulled++;
     }
   }
@@ -275,13 +306,14 @@ async function vote(proposer, body, verified) {
   check(proposer === elect(), 'Unexpected proposer for this validator set');
   const now = Date.now();
   check(
-    !voting &&
+    !voting && !committing &&
       !('votes' in body) &&
       Number.isSafeInteger(body.timestamp) &&
       body.timestamp <= now + SKEW_MS,
     'Invalid or concurrent live proposal',
   );
   voting = true;
+  let locks;
   try {
     // An old candidate may anchor an earlier issuance date. A lone proposal
     // cannot backdate the chain, even on a long-idle installation. Allow
@@ -297,6 +329,7 @@ async function vote(proposer, body, verified) {
       );
       const needed=threshold-Math.floor(keys.length/3);
       check(evidence.length >= needed, 'Stale proposal requires '+needed+' matching validator locks');
+      locks=evidence.map(entry=>'peer' in entry ? entry.peer : id);
     }
     let next = verified;
     if (
@@ -314,6 +347,11 @@ async function vote(proposer, body, verified) {
       next = execute(tip(), state, body, () => run.state);
     }
     next ??= execute(tip(), state, body, applyBlock);
+    if (native) {
+      await native.prepare(proposer,[id,...transport.links()],body,locks);
+      check(!committing && proposer===elect(),'Proposer changed during Rust replay');
+      traffic.nativeChecks++;
+    }
     check(
       body.prevHash === tip().hash && body.height === tip().height + 1,
       'Proposal expired before vote',
@@ -354,7 +392,7 @@ async function certify(body, next, prepared) {
   check(votes.length >= threshold, 'Quorum lost. Pending proposal is locked.');
   // The body stays private to this process until the certificate is attached.
   const block = Object.assign(body, { votes });
-  const checkpoint = commit(block);
+  const checkpoint = await commit(block);
   const proof = { height: block.height, hash: block.hash, votes };
   await Promise.allSettled(
     transport
@@ -448,14 +486,14 @@ async function handlePeer(peer, op, data, compactBytes) {
           staged.body.height === data.height,
         'Certificate has no matching locally verified proposal',
       );
-      const result = commit(staged.body, data.votes);
+      const result = await commit(staged.body, data.votes);
       traffic.certificates++;
       traffic.commits++;
       return result;
     }
     case 'commit': {
       check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
-      const result = commit(data);
+      const result = await commit(data);
       traffic.commits++;
       return result;
     }
@@ -517,6 +555,7 @@ async function handleSupervisor(op, data) {
 async function shutdown() {
   if (shuttingDown) return;
   shuttingDown = true;
+  native?.close();
   await transport?.close();
   db?.close();
   await executor?.close();

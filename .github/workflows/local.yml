@@ -23,3 +23,28 @@ jobs:
       - run: npm run continuity
       - run: npm run release:check
       - run: npm run review:source
+  native-tests:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24.21.0'
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+      - run: cargo test --release --locked --manifest-path rust/Cargo.toml
+      - run: cargo build --release --locked --manifest-path rust/Cargo.toml --bin oth --examples
+      - run: node rust/execution-interop.mjs rust/target/release/examples/native.exe
+      - run: node rust/miner-interop.mjs rust/target/release/oth.exe
+      - name: Require Rust validation in the live hybrid mesh
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:OTH_RUST_SHA256 = (Get-FileHash rust/target/release/oth.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          $env:OTH_RUST_VALIDATOR = '1'
+          node rust/validator-interop.mjs rust/target/release/oth.exe
+          node rust/rpc-interop.mjs

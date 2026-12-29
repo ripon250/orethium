@@ -1,6 +1,6 @@
-# Orethium Rust client
+# Orethium Rust node tools
 
-The Rust library can create an address and sign a transfer offline for the default `0x04` hybrid network. The library and the read-only `oth` command-line tool support the four-validator devnet and seven-validator testnet over IPv4 loopback. They verify signed history without wallet secrets. The library also retains the legacy signer for compatibility networks.
+The library supports offline signing, certified replay, native OTH execution and CPU mining. The CLI can also follow a pinned chain and submit candidate proofs to a previously paired local wallet. See the [Build 16 guide](../docs/BUILD-16.md) for instructions, supported actions and limits. Legacy compatibility APIs remain separate from the Suite 04 validator and replica.
 
 ## Build and run
 

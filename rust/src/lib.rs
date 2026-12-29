@@ -1,8 +1,12 @@
 //! Local validator client and offline transfer signing. Amounts are integer micro-OTH.
 
+pub mod execution;
+pub mod miner;
+pub mod rpc;
 mod transfer;
 pub use transfer::{HybridSigningKey, next_transaction_sequence, sign_transfer, signing_address};
 mod verify;
+pub use verify::validator;
 pub use verify::{Verification, authenticated_signer, verify_transaction};
 mod protected;
 
@@ -383,10 +387,14 @@ impl Default for Client {
 impl Client {
     /// The endpoint is restricted to IPv4 loopback. Redirects and proxies are disabled.
     pub fn new(port: u16) -> Self {
+        Self::with_timeout(port, Duration::from_secs(10))
+    }
+
+    fn with_timeout(port: u16, timeout: Duration) -> Self {
         let agent = ureq::Agent::config_builder()
             .proxy(None)
             .max_redirects(0)
-            .timeout_global(Some(Duration::from_secs(10)))
+            .timeout_global(Some(timeout))
             .build()
             .new_agent();
         Self { port, agent }

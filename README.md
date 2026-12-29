@@ -15,11 +15,13 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 17 · Test assets only**
+**Experimental Devnet · 0.11.0, build 18 · Test assets only**
 
-[Rust validator, RPC and mining guide](docs/BUILD-17.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.17)
+[Rust validator, RPC and mining guide](docs/BUILD-18.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.18)
 
-Build 17 runs four or seven independent Rust validators on one computer. Each process checks both Suite 04 signatures, persists its vote before signing and replays committed blocks on restart. The release also includes a native GPU tool and offline wallet bindings. The web preview and application services still use Node.js. Read the guide for the two network modes, recovery limits and unsupported operations.
+Build 18 starts four or seven native Rust validators. Each checks both Suite 04 signatures, journals its vote before signing and verifies certified history on restart. Try the private operator handoff, replay a snapshot, follow live heads and query receipts. The separate web preview uses Node.js with required Rust validation. Its TypeScript sources build to the same browser URLs.
+
+[Operator rehearsal](docs/NATIVE-18.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-18.md)
 
 Orethium is an independent blockchain prototype. A developer can create a network on a laptop, send OTH between two wallets, stop a validator and check the resulting history with a second process. The node, validators, wallet clients, mining software, explorer and integration libraries are all in this repository. No existing chain account or hosted RPC subscription is needed.
 
@@ -46,7 +48,13 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Start the bundled node and reader from the checkout. Keep the terminal open.
+Install the Rust executable first. On Windows x64 verify the signed Build 18 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+
+```powershell
+npm run install:native -- C:\OrethiumTools\oth.exe
+```
+
+To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-18.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
 
 ```sh
 npm run preview
@@ -216,9 +224,9 @@ Use Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SLH-DSA-SHA2-128s,
 node server.mjs
 ```
 
-Open [Orethium on this computer](http://127.0.0.1:19748/) and keep the terminal running. The equivalent command is `npm start`. The package includes the compiled browser assets, so neither launch command requires an npm install. Stop the node with **Ctrl+C**. Restarting with the same data directory replays the saved chain.
+Open [Orethium on this computer](http://127.0.0.1:19748/) and keep the terminal running. The equivalent command is `npm run start:web`. The package includes the compiled browser assets, so neither launch command requires an npm install. Stop the node with **Ctrl+C**. Restarting with the same data directory replays the saved chain.
 
-Windows users can double-click `Start-Orethium.cmd` to run the same node. The homepage shows the current validator group, the latest signed block and a payment walkthrough. Choose the pause button in the header for a still view. This choice is remembered in your current browser. With no override, the site follows the system's reduced motion setting.
+Windows users can double-click `Start-Preview.cmd` for the web node, reader and pool. The homepage shows the current validator group, the latest signed block and a payment walkthrough. Choose the pause button in the header for a still view. This choice is remembered in your current browser. With no override, the site follows the system's reduced motion setting.
 
 Browse the [Developer hub](http://127.0.0.1:19748/developers) for searchable guides, code examples and an interactive read console. Each application includes its own quick guide. The [Network lab](http://127.0.0.1:19748/lab) separates local benchmark results from live network status.
 

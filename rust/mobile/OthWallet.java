@@ -8,9 +8,31 @@ public final class OthWallet {
 
     private static native byte[] executeNative(byte[] secret, byte[] request);
 
+    private static native byte[] handoffNative(byte[] password, byte[] input);
+
+    /** Empty password reviews the order. A password requires a prior 64-byte review token. */
+    public static byte[] handoff(byte[] password, byte[] input) {
+        if (password == null) throw new IllegalArgumentException("Missing password buffer");
+        try {
+            int prefix = password.length == 0 ? 0 : 64;
+            if (password.length > 1024 || input == null || input == password ||
+                input.length <= prefix || input.length > 4096 + prefix)
+                throw new IllegalArgumentException("Invalid handoff buffers");
+            byte[] result = Loader.handoff(password, input);
+            if (result == null || result.length <= 64 || result.length > 65536)
+                throw new IllegalArgumentException("Transfer approval rejected");
+            return result;
+        } finally {
+            Arrays.fill(password, (byte)0);
+        }
+    }
+
     private static final class Loader {
         static {
             System.loadLibrary("oth_wallet");
+        }
+        static byte[] handoff(byte[] password, byte[] input) {
+            return handoffNative(password, input);
         }
         static byte[] call(byte[] secret, byte[] request) {
             return executeNative(secret, request);

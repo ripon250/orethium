@@ -87,7 +87,48 @@ const fmt = n => String(Math.floor(n / 1e6)) + (n % 1e6 ? '.' + String(n % 1e6).
 let vault, timer, epoch = 0, unlocked = false, busy = false, snapshot = null
 let loading=true, storageError='', readSequence=0, storageRecord=null
 const wrapped = () => !!android?.protectedVault?.()
-let sequence = 0, pending
+let sequence = 0, pending, approval
+// The device supplies its own encrypted backup. No password, decrypted seed or
+// signing key crosses this bridge. Native review is mandatory on Suite 04 mobile.
+function cancelApproval() {
+  if (!approval) return
+  const active=approval
+  approval=null
+  active.reject(Error('Transfer approval canceled.'))
+  if (android) android.cancelTransfer(active.id)
+  else if (ios) void ios.postMessage({op:'cancelTransfer'}).catch(()=>{})
+}
+if (android) window.addEventListener('message', event=>{
+  if(!approval || typeof event.data!=='string' || event.data.length>65548)return
+  const prefix='OTH:'+approval.id+':'
+  if(!event.data.startsWith(prefix))return
+  approval.resolve(event.data.slice(prefix.length))
+})
+async function nativeTransfer(order) {
+  check(!approval && !document.hidden,'Unlock the app to review this transfer.')
+  const id=++sequence
+  try {
+    const raw=await new Promise((resolve,reject)=>{
+      approval={id,resolve,reject}
+      const text=JSON.stringify(order)
+      if(android)android.reviewTransfer(id,text)
+      else ios.postMessage({op:'reviewTransfer',text}).then(resolve,reject)
+    })
+    check(raw && typeof raw==='string' && new TextEncoder().encode(raw).length<=65536,
+      'Transfer canceled or rejected by the device.')
+    const result=JSON.parse(raw)
+    const tx=result?.txs?.[0]
+    check(result?.format==='OTH-SIGNED-1' && result.chainId===chain && result.txs.length===1 &&
+      tx?.from===order.from && tx.chainId===chain && tx.nonce===order.nonce &&
+      Object.keys(tx.action).length===5 && Object.keys(order.action).every(k=>order.action[k]===tx.action[k]),
+      'Device returned a different transfer.')
+    parseEnvelope(bytes(tx.publicKey),'publicKey',current)
+    parseEnvelope(bytes(tx.signature),'signature',current)
+    return raw
+  } finally {
+    if(approval?.id===id)approval=null
+  }
+}
 function biometric(enroll) {
   check(!pending && android?.biometric,'Wait for the device prompt to finish.')
   return new Promise((resolve,reject)=>{
@@ -141,6 +182,8 @@ function resetTimer() {
 }
 function lock() {
   epoch++
+  cancelApproval()
+  if(android?.lockTransfer)android.lockTransfer()
   unlocked = false
   busy = false
   clearTimeout(timer)
@@ -542,17 +585,24 @@ function review(req) {
   check(typeof memo==='string' && memo.length<=120 && (!memo||memo.trim().length>0) &&
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}\p{Cs}]/u.test(memo),'Memo must contain up to 120 printable characters.')
   const action={type:'transfer',to:a.to,amount:a.amount,memo,network:a.network}
+  const native=mobile && policy().tag===current
   page('<div class="eyebrow">Review transfer</div><h1 id="transferAmount"></h1>'+
     '<p>Check the recipient and network against a trusted local node. The wallet cannot verify balances offline.</p>'+
     '<form><div class="panel">'+btn('copyNet','Copy network ID',copyIcon,'text')+
-    '</div>'+suiteBadge()+password('confirm','Confirm wallet password')+
-    '<button type="submit" class="primary">Sign transfer</button>'+btn('cancel','Cancel')+'</form>',request)
+    '</div>'+suiteBadge()+
+    (native?'<p>Check the full details again in the device prompt. Enter your password there to approve both signatures.</p>':password('confirm','Confirm wallet password'))+
+    '<button type="submit" class="primary">'+(native?'Review on device':'Sign transfer')+'</button>'+btn('cancel','Cancel')+'</form>',request)
   $('transferAmount').textContent=fmt(a.amount)+' OTH'
   $('copyNet').before(line('From',vault.address),line('Recipient',a.to),line('Network ID',a.network))
   $('copyNet').after(line('Next nonce',nonce),line('Public memo',memo||'No memo'))
   $('copyNet').onclick=()=>copy($('copyNet'),a.network)
-  $('cancel').onclick=home
+  $('cancel').onclick=()=>{cancelApproval();home()}
   form(async alive=>{
+    if(native){
+      const text=await nativeTransfer({format:'OTH-REQUEST-1',chainId:chain,from:vault.address,nonce,action})
+      if(alive())output(false,text)
+      return
+    }
     const pass=field('confirm').value
     field('confirm').value=''
     const wallet=await openVault(vault,pass)

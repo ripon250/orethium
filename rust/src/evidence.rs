@@ -30,7 +30,10 @@ fn checked_vote(record: &str, id: u8, key: &[u8], committee: usize) -> Result<(u
             && votes.len() <= committee,
         "Invalid signed evidence header",
     )?;
-    let body = json!({"height":height,"timestamp":timestamp,"prevHash":prev,"stateRoot":root,"txs":block["txs"]});
+    let mut body = json!({"height":height,"timestamp":timestamp,"prevHash":prev,"stateRoot":root,"txs":block["txs"]});
+    if let Some(handoff) = block.get("handoff") {
+        body["handoff"] = handoff.clone();
+    }
     check(
         digest("BLOCK", &body)? == hash,
         "Evidence block digest mismatch",
@@ -50,7 +53,11 @@ impl State {
         let n = self.validator_keys.len();
         let i = seat(a, n)?;
         let id = (i + 1) as u8;
-        let key = BASE64.decode(self.validator_keys[i].as_bytes())?;
+        let first = string(a, "first")?;
+        check(first.len() <= 384 * 1024, "Oversized evidence")?;
+        let reference: Value = serde_json::from_str(first)?;
+        let epoch_height = assets::positive(&reference, "height")?;
+        let key = BASE64.decode(self.signing_keys(epoch_height)[i].as_bytes())?;
         let (height, first) = checked_vote(string(a, "first")?, id, &key, n)?;
         let (other, second) = checked_vote(string(a, "second")?, id, &key, n)?;
         check(

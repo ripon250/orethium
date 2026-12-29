@@ -250,6 +250,8 @@ struct State {
     chain_id: String,
     network: String,
     validator_keys: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    operators: Vec<OperatorEpoch>,
     treasury: String,
     supply: u64,
     issued: u64,
@@ -301,6 +303,95 @@ fn network(treasury: &str, keys: &[String]) -> Result<String> {
     let mut row = vec![domain, treasury];
     row.extend(keys.iter().map(String::as_str));
     Ok(HEXLOWER.encode(&Sha3_256::digest(serde_json::to_vec(&row)?)))
+}
+
+/// An operator transition changes the keys responsible for signing a fixed
+/// set of bonded seats. The underlying stake owners and network ID stay fixed.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct Handoff {
+    pub keys: Vec<String>,
+    pub commitment: String,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OperatorEpoch {
+    height: u64,
+    roster: Handoff,
+}
+
+impl State {
+    fn signing_keys(&self, height: u64) -> &[String] {
+        self.operators
+            .iter()
+            .rev()
+            .find(|e| e.height < height)
+            .map_or(&self.validator_keys, |e| &e.roster.keys)
+    }
+    fn check_operators(&self) -> Result<()> {
+        if self.operators.is_empty() {
+            return Ok(());
+        }
+        check(
+            self.operators.len() <= 64,
+            "Operator history exceeds Devnet limit",
+        )?;
+        let mut ml = std::collections::BTreeSet::new();
+        let mut slh = std::collections::BTreeSet::new();
+        let mut first = 0;
+        let mut include = |keys: &[String]| -> Result<()> {
+            validate_committee(keys)?;
+            for k in keys {
+                let bytes = BASE64.decode(k.as_bytes())?;
+                check(
+                    address_from_bytes(&bytes)? != self.treasury,
+                    "Treasury cannot operate an active seat",
+                )?;
+                check(
+                    ml.insert(bytes[1..1953].to_vec()) && slh.insert(bytes[1953..].to_vec()),
+                    "Operator key component reused across epochs",
+                )?;
+            }
+            Ok(())
+        };
+        include(&self.validator_keys)?;
+        for epoch in &self.operators {
+            check(
+                epoch.height > first
+                    && epoch.height <= self.height
+                    && epoch.roster.keys.len() == self.validator_keys.len()
+                    && crate::valid_hash(&epoch.roster.commitment),
+                "Invalid operator checkpoint",
+            )?;
+            include(&epoch.roster.keys)?;
+            first = epoch.height;
+        }
+        Ok(())
+    }
+}
+
+pub(crate) fn apply_candidate(
+    previous: &Value,
+    txs: &[Value],
+    height: u64,
+    timestamp: u64,
+    handoff: Option<&Handoff>,
+) -> Result<Value> {
+    if let Some(roster) = handoff {
+        check(txs.is_empty(), "Handoff requires a dedicated block")?;
+        let mut state = State::read(previous)?;
+        state.begin(height, timestamp)?;
+        state.refresh_grants();
+        state.operators.push(OperatorEpoch {
+            height,
+            roster: roster.clone(),
+        });
+        state.finish()?;
+        Ok(serde_json::to_value(state)?)
+    } else {
+        apply_block(previous, txs, height, timestamp)
+    }
 }
 
 /// Construct the exact unissued-mining genesis for an enrolled four- or
@@ -438,6 +529,7 @@ impl State {
                 && self.profile.as_deref() == (count == 7).then_some("testnet"),
             "Unexpected chain or committee",
         )?;
+        self.check_operators()?;
         self.check_evidence()?;
         check(
             self.height <= MAX_SAFE
@@ -1487,5 +1579,61 @@ mod tests {
         assert!(check_list(&vec![Value::Null; 4097]).is_err());
         let oversized = json!({"data":"a".repeat(MAX_BLOCK_BYTES)});
         assert!(check_list(&[oversized]).is_err());
+    }
+}
+
+#[cfg(test)]
+mod operator_history_tests {
+    use super::*;
+    use crate::HybridSigningKey;
+
+    #[test]
+    fn handoff_preserves_bonds_and_indexes_signing_keys_by_evidence_height() -> Result<()> {
+        let account = HybridSigningKey::generate()?;
+        let fresh = || {
+            (0..4)
+                .map(|_| Ok(BASE64.encode(&HybridSigningKey::generate()?.public_key())))
+                .collect::<Result<Vec<_>>>()
+        };
+        let original = fresh()?;
+        let genesis = genesis(&account.address()?, &original)?;
+        let keys = fresh()?;
+        let mut handoff = Handoff {
+            keys: keys.clone(),
+            commitment: "c".repeat(64),
+        };
+        let next = apply_candidate(&genesis, &[], 1, 1, Some(&handoff))?;
+        let state = State::read(&next)?;
+        assert_eq!(state.signing_keys(1), original);
+        assert_eq!(state.signing_keys(2), keys);
+        assert_eq!(genesis["network"], next["network"]);
+        assert_eq!(
+            genesis["economy"]["validators"][0]["address"],
+            next["economy"]["validators"][0]["address"]
+        );
+        assert!(
+            apply_candidate(&next, &[], 2, 2, Some(&handoff)).is_err(),
+            "reused key"
+        );
+        assert!(
+            apply_candidate(&genesis, &[Value::Null], 1, 1, Some(&handoff)).is_err(),
+            "extra actions"
+        );
+        handoff.keys[0] = BASE64.encode(&account.public_key());
+        assert!(
+            apply_candidate(&genesis, &[], 1, 1, Some(&handoff)).is_err(),
+            "treasury reuse"
+        );
+        for range in [1..1953, 1953..2001] {
+            let mut bytes = BASE64.decode(keys[0].as_bytes())?;
+            let old = BASE64.decode(original[3].as_bytes())?;
+            bytes[range.clone()].copy_from_slice(&old[range]);
+            handoff.keys[0] = BASE64.encode(&bytes);
+            assert!(
+                apply_candidate(&genesis, &[], 1, 1, Some(&handoff)).is_err(),
+                "partial key reuse"
+            );
+        }
+        Ok(())
     }
 }

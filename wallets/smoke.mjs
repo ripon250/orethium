@@ -329,6 +329,11 @@ try {
     let wrapped=false, accepted=false
     window.OthNative={
       save:()=>false, copy:()=>false,
+      lockTransfer(){},cancelTransfer(){},
+      reviewTransfer(id,text){
+        if (JSON.parse(text).format !== 'OTH-REQUEST-1') throw Error('Unexpected mobile request')
+        window.dispatchEvent(new MessageEvent('message',{data:'OTH:'+id+':'}))
+      },
       load:()=>wrapped?'':sealed, protectedVault:()=>wrapped, canProtect:()=>true,
       biometric(id,enroll){
         if(enroll)wrapped=true
@@ -356,6 +361,14 @@ try {
   await write('password',pass)
   await submit()
   assert.equal(await addr(),from)
+  await click('send')
+  await write('json',JSON.stringify(req))
+  await submit()
+  await p.getByText('Review on device',{exact:true}).waitFor()
+  assert.equal(await p.locator('#confirm').count(),0,'No web signing password on mobile')
+  await submit()
+  await p.locator('#error').waitFor()
+  assert.equal(await p.locator('#export,#confirm').count(),0,'Canceled native approval must not fall back')
   await click('lock')
   assert.equal(await p.locator('#password').count(),0)
   await p.locator('h1',{hasText:'Device protection'}).waitFor()

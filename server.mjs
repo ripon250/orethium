@@ -44,7 +44,7 @@ export const localDir =
 export async function start({
   blindProvider,
   companions,
-  hybridValidators = false,
+  hybridValidators = process.env.OTH_RUST_VALIDATOR === undefined ? false : 4,
   password = process.env.OTH_KEY_PASSWORD,
   dir = process.env.OTH_DATA || localDir,
   port = Number(process.env.OTH_PORT || 19748),
@@ -385,6 +385,8 @@ export async function start({
   };
 }
 if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) {
+  const {requireRustVotes}=await import('./network/runtime.mts');
+  requireRustVotes();
   const node = await start({hybridValidators:4});
   console.log('Orethium local devnet at ' + node.url);
   for (const signal of ['SIGINT', 'SIGTERM'])

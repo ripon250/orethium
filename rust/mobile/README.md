@@ -2,6 +2,17 @@
 
 These separate Rust builds keep validator service dependencies out of the mobile library and graphics drivers out of ordinary wallet builds. Use a complete source checkout. The GPU build embeds the shared shader from `web/gpu.js`. The JavaScript interop tests use the repository's Devnet, ledger, Node 24.21 or later and the usual locked npm install.
 
+## Encrypted handoff API
+
+Build 18 adds `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
+
+1. Load the device’s own password-encrypted Suite 04 backup. Bound the UTF-8 input to 4,096 bytes. Construct a JSON array containing exactly that backup and the `OTH-REQUEST-1` direct transfer. Do not accept caller-selected key material in an embedded web view.
+2. Call with an empty password. Split the raw result after 64 bytes. Retain those bytes as a review token and display all remaining UTF-8 text in native controls. Verify the account, network, balance, spending policy, next nonce, memo, recipient and amount separately. An offline signer cannot check any remote state.
+3. On explicit approval prepend the token to the exact original bytes. Call with a fresh writable password buffer of 1 to 1,024 UTF-8 bytes. A changed request or token is rejected. PBKDF2-HMAC-SHA256 with 600,000 iterations and authenticated AES-256-GCM match the existing encrypted format. Rust checks the derived address and both signatures. The reply is an `OTH-SIGNED-1` submission document. No networking occurs in this API.
+4. Erase mutable password buffers regardless of the result. Managed UI frameworks can retain temporary copies. Never log passwords, decrypted keys or raw vault inputs. Clear the review and pending result when the session ends. Only the host can ensure that a person actually approved the displayed details.
+
+Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It checks the amount, changed review token, password erasure and rejection of each altered signature.
+
 ## Signing a transfer
 
 The device API handles direct OTH transfers signed by the account's original Suite 04 key pair. Every signature includes ML-DSA-65 and SLH-DSA-SHA2-192f. The signer verifies the result before returning it. There is no generic signing endpoint, wallet server, signing key output or broadcasting method. Rotated authorities, other suites, session keys, mining and multisig workflows use their existing clients.

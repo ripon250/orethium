@@ -8,9 +8,9 @@ if errorlevel 1 (
  exit /b 1
 )
 echo Orethium local devnet - test assets only
-if not defined OTH_PORT set "OTH_PORT=19748"
-echo Wait for the local node address. Press Ctrl+C here to stop.
-node.exe server.mjs
+echo Native Rust committee. Use Start-Preview.cmd for the separate web Devnet.
+echo Wait for the local RPC and genesis record. Press Ctrl+C here to stop.
+node.exe tools/devnet.mts
 if errorlevel 1 (
  echo Check the node settings and available port before trying again.
  pause

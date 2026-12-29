@@ -7,6 +7,8 @@ use crate::{
     vault::{self, Enrollment},
     verify::{verify_envelope, vote_message},
 };
+#[path = "frames.rs"]
+mod frames;
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,6 +42,10 @@ pub(crate) fn initialize(dir: &Path, seat: u8, commitment: &str) -> Result<()> {
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields, tag = "entry", rename_all = "camelCase")]
 enum Record {
+    Permit {
+        target: Value,
+        signature: String,
+    },
     Reserve {
         proposal: Value,
         proposer: u8,
@@ -76,7 +82,8 @@ impl Log {
         }
         self.checksum = sum;
         self.offset += 36 + count as u64;
-        Ok(Some((start, serde_json::from_slice(&bytes)?)))
+        let raw = frames::unpack(&bytes, MAX_ENTRY)?;
+        Ok(Some((start, serde_json::from_slice(&raw)?)))
     }
     fn hash(&self, bytes: &[u8]) -> [u8; 32] {
         Sha3_256::new()
@@ -93,6 +100,7 @@ impl Log {
         if bytes.len() > MAX_ENTRY {
             return Err("Journal limit exceeded".into());
         }
+        let bytes = frames::pack(bytes)?;
         let sum = self.hash(&bytes);
         let start = self.offset;
         self.fault = true;
@@ -110,11 +118,65 @@ impl Log {
     }
 }
 
+fn signer_key(replica: &Replica, seat: u8) -> Result<Vec<u8>> {
+    let state = replica.state();
+    let keys = state["operators"]
+        .as_array()
+        .and_then(|v| v.last())
+        .map_or(&state["validatorKeys"], |row| &row["roster"]["keys"]);
+    Ok(BASE64.decode(
+        keys[usize::from(seat - 1)]
+            .as_str()
+            .ok_or("Missing operator")?
+            .as_bytes(),
+    )?)
+}
+fn permit_message(id: u8, replica: &Replica, target: &Value) -> Result<Vec<u8>> {
+    let h = replica.progress()?;
+    let roster: crate::execution::Handoff = serde_json::from_value(target.clone())?;
+    let next_time = replica.state()["timestamp"]
+        .as_u64()
+        .ok_or("Invalid state time")?
+        + 1;
+    crate::execution::apply_candidate(
+        replica.state(),
+        &[],
+        h.height + 1,
+        next_time,
+        Some(&roster),
+    )?;
+    Ok(serde_json::to_vec(&(
+        "OTH/operator/permit/18",
+        id,
+        h.genesis,
+        h.tip,
+        h.height,
+        target,
+    ))?)
+}
+
+// This is a bounded hint. The caller reads the original block and checks the
+// transaction ID again. Rebuild only from the certified replay at startup.
+type Recent = std::collections::VecDeque<(String, u64, usize)>;
+fn remember(recent: &mut Recent, block: &Value) {
+    if let (Some(height), Some(txs)) = (block["height"].as_u64(), block["txs"].as_array()) {
+        for (position, tx) in txs.iter().enumerate() {
+            if let Some(id) = tx["id"].as_str() {
+                if recent.len() == 8192 {
+                    recent.pop_front();
+                }
+                recent.push_back((id.to_string(), height, position));
+            }
+        }
+    }
+}
 pub(crate) struct Journal {
+    recent: Recent,
     replica: Replica,
     seat: u8,
     log: Log,
     pending: Option<Value>,
+    permit: Option<Value>,
     // Store record positions instead of retaining every full certificate in RAM.
     blocks: Vec<(u64, [u8; 32])>,
 }
@@ -142,19 +204,34 @@ impl Journal {
         };
         let mut replica = Replica::from_genesis(&cfg.pin, cfg.genesis.clone())?;
         let mut pending: Option<Value> = None;
+        let mut permit: Option<Value> = None;
         let mut blocks = Vec::new();
+        let mut recent = Recent::new();
         loop {
             let previous = log.checksum;
             let Some((position, entry)) = log.next()? else {
                 break;
             };
             match entry {
+                Record::Permit { target, signature } => {
+                    if pending.is_some() || permit.is_some() {
+                        return Err("Duplicate handoff permit".into());
+                    }
+                    let msg = permit_message(seat, &replica, &target)?;
+                    let key = signer_key(&replica, seat)?;
+                    let bytes = BASE64.decode(signature.as_bytes())?;
+                    verify_envelope(&key, &msg, &bytes)?;
+                    permit = Some(target);
+                }
                 Record::Reserve {
                     proposal,
                     proposer,
                     eligible,
                 } => {
                     require_suite04(&proposal)?;
+                    if proposal.get("handoff") != permit.as_ref() {
+                        return Err("Unauthorized stored proposal".into());
+                    }
                     if pending.is_some() || !eligible.contains(&seat) {
                         return Err("Invalid or conflicting vote reservation".into());
                     }
@@ -166,9 +243,11 @@ impl Journal {
                 }
                 Record::Finalize { block } => {
                     require_suite04(&block)?;
+                    remember(&mut recent, &block);
                     replica.commit(block)?;
                     blocks.push((position, previous));
                     pending = None;
+                    permit = None;
                 }
             }
         }
@@ -177,8 +256,58 @@ impl Journal {
             seat,
             log,
             pending,
+            permit,
             blocks,
+            recent,
         })
+    }
+
+    pub fn active(&self, cfg: &Enrollment) -> Result<bool> {
+        let state = self.reader()?.state();
+        let last = state["operators"].as_array().and_then(|rows| rows.last());
+        Ok(match last {
+            Some(row) => {
+                row["roster"]["commitment"] == cfg.commitment()?
+                    && row["roster"]["keys"] == json!(cfg.keys()?)
+            }
+            None => cfg.successors.is_empty(),
+        })
+    }
+    pub fn permit(&self) -> Option<&Value> {
+        self.permit.as_ref()
+    }
+
+    pub fn authorize(
+        &mut self,
+        cfg: &Enrollment,
+        signer: &HybridSigningKey,
+        target: &Enrollment,
+    ) -> Result<Value> {
+        if self.pending.is_some()
+            || self.permit.is_some()
+            || !self.active(cfg)?
+            || target.pin != cfg.pin
+            || target.successors.is_empty()
+            || signer_key(self.reader()?, self.seat)? != signer.public_key()
+            || target
+                .transport_keys
+                .iter()
+                .any(|k| cfg.transport_keys.contains(k))
+        {
+            return Err("Refusing handoff permit".into());
+        }
+        let roster = json!({"commitment":target.commitment()?,"keys":target.successors});
+        let msg = permit_message(self.seat, self.reader()?, &roster)?;
+        let sig = signer.sign_envelope(&msg)?;
+        verify_envelope(&signer.public_key(), &msg, &sig)?;
+        self.log.append(&Record::Permit {
+            target: roster.clone(),
+            signature: BASE64.encode(&sig),
+        })?;
+        self.permit = Some(roster);
+        Ok(
+            json!({"seat":self.seat,"parent":self.progress()?.tip,"commitment":target.commitment()?}),
+        )
     }
     pub fn reader(&self) -> Result<&Replica> {
         if self.log.fault {
@@ -227,8 +356,8 @@ impl Journal {
         // Check before persisting a reservation. A valid signature by a key
         // belonging to some other seat cannot authorize a local vote.
         let public = signer.public_key();
-        if self.reader()?.state()["validatorKeys"][usize::from(self.seat - 1)]
-            != BASE64.encode(&public)
+        if signer_key(self.reader()?, self.seat)? != public
+            || candidate.get("handoff") != self.permit.as_ref()
         {
             return Err("Vote signer does not match enrolled seat".into());
         }
@@ -269,7 +398,16 @@ impl Journal {
             Ok(())
         })?;
         self.pending = None;
+        self.permit = None;
+        remember(&mut self.recent, &block);
         Ok(progress)
+    }
+    pub(crate) fn locate(&self, id: &str) -> Option<(u64, usize)> {
+        self.recent
+            .iter()
+            .rev()
+            .find(|entry| entry.0 == id)
+            .map(|(_, h, p)| (*h, *p))
     }
 }
 
@@ -334,6 +472,8 @@ mod tests {
                 pin,
                 first_port: 24000,
                 transport_keys,
+                hosts: vec![],
+                successors: vec![],
             };
             let mut nonce = [0u8; 16];
             SysRng.try_fill_bytes(&mut nonce)?;

@@ -1,0 +1,9 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": { "strict": true },
+  "include": [
+    "client/*.ts", "miners/proof.ts", "web/dom.ts", "web/envelope.ts", "web/portable.ts",
+    "web/proof-format.ts", "web/publication.ts", "web/tiers.ts", "web/gpu.ts", "web/safe-intent.ts",
+    "web/statements11.ts", "web/sign-worker.ts", "web/education.ts", "web/results.ts"
+  ]
+}

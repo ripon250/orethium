@@ -1,6 +1,17 @@
 package dev.orethium.localwallet;
 
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.graphics.Typeface;
+import android.text.InputType;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+import android.widget.ScrollView;
+import android.webkit.WebMessage;
+import dev.orethium.wallet.OthWallet;
+import java.nio.ByteBuffer;
+import java.nio.CharBuffer;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.SharedPreferences;
@@ -44,6 +55,7 @@ public final class MainActivity extends Activity {
     private WebView web;
     private CancellationSignal prompt;
     private boolean foreground;
+    private Vault bridge;
     private static final String ALIAS = "oth-hybrid-device-protection-v1";
 
     @Override protected void onCreate(Bundle state) {
@@ -83,7 +95,8 @@ public final class MainActivity extends Activity {
                 return assetsOnly(req.getUrl());
             }
         });
-        web.addJavascriptInterface(new Vault(), "OthNative");
+        bridge = new Vault();
+        web.addJavascriptInterface(bridge, "OthNative");
         setContentView(frame);
         web.loadUrl(PAGE);
     }
@@ -114,6 +127,107 @@ public final class MainActivity extends Activity {
 
     private final class Vault {
         private final SharedPreferences prefs = getSharedPreferences("local-vault", MODE_PRIVATE);
+        // This is a password-encrypted backup. Retain the unwrapped outer
+        // biometric layer only while this foreground session remains unlocked.
+        private String authorizedBackup;
+        private int activeRequest;
+        private AlertDialog confirmation;
+
+        private void finish(int id, String signed) {
+            if (activeRequest != id) return;
+            activeRequest = 0;
+            if (confirmation != null) {
+                confirmation.dismiss();
+                confirmation = null;
+            }
+            if (foreground && web != null && PAGE.equals(web.getUrl())) {
+                web.postWebMessage(new WebMessage("OTH:" + id + ":" + signed), Uri.parse(ORIGIN));
+            }
+        }
+        void reset() {
+            authorizedBackup = null;
+            if (activeRequest != 0) finish(activeRequest, "");
+        }
+        @JavascriptInterface public void lockTransfer() { runOnUiThread(this::reset); }
+        @JavascriptInterface public void cancelTransfer(int id) {
+            if (id > 0) runOnUiThread(() -> finish(id, ""));
+        }
+        @JavascriptInterface public void reviewTransfer(int id, String order) {
+            if (id <= 0 || order == null || order.length() > 4096) return;
+            runOnUiThread(() -> {
+                if (!foreground || web == null || !PAGE.equals(web.getUrl()) ||
+                    activeRequest != 0 || prompt != null) return;
+                activeRequest = id;
+                String backup = protectedVault() ? authorizedBackup : load();
+                if (backup == null || backup.isEmpty()) { finish(id, ""); return; }
+                byte[] data = ("[" + backup + "," + order + "]").getBytes(StandardCharsets.UTF_8);
+                try {
+                    byte[] review = OthWallet.handoff(new byte[0], data);
+                    confirm(id, data, review);
+                } catch (RuntimeException | LinkageError rejected) {
+                    finish(id, "");
+                }
+            });
+        }
+
+        private void confirm(int id, byte[] data, byte[] review) {
+            byte[] approved = Arrays.copyOf(review, 64 + data.length);
+            System.arraycopy(data, 0, approved, 64, data.length);
+            LinearLayout entries = new LinearLayout(MainActivity.this);
+            entries.setOrientation(LinearLayout.VERTICAL);
+            int pad = Math.round(20 * getResources().getDisplayMetrics().density);
+            entries.setPadding(pad, pad, pad, pad);
+            TextView details = new TextView(MainActivity.this);
+            details.setText(new String(review, 64, review.length - 64, StandardCharsets.UTF_8));
+            details.setTypeface(Typeface.MONOSPACE);
+            details.setTextDirection(View.TEXT_DIRECTION_LTR);
+            details.setTextSize(14);
+            details.setTextColor(Color.WHITE);
+            entries.addView(details);
+            EditText password = new EditText(MainActivity.this);
+            password.setHint("Wallet password");
+            password.setSingleLine(true);
+            password.setSaveEnabled(false);
+            password.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+            password.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
+            password.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
+            entries.addView(password);
+            ScrollView scroll = new ScrollView(MainActivity.this);
+            scroll.addView(entries);
+            AlertDialog dialog = new AlertDialog.Builder(MainActivity.this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("RUST  /  HYBRID 04")
+                .setView(scroll)
+                .setNegativeButton("Cancel", (d,w) -> finish(id,""))
+                .setPositiveButton("Sign transfer", null)
+                .setOnCancelListener(d -> finish(id,"")).create();
+            dialog.setOnDismissListener(d -> password.getText().clear());
+            dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+            confirmation = dialog;
+            dialog.show();
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setFilterTouchesWhenObscured(true);
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+                if (!foreground || id != activeRequest || password.length() == 0) return;
+                button.setEnabled(false);
+                ByteBuffer encoded = StandardCharsets.UTF_8.encode(CharBuffer.wrap(password.getText()));
+                byte[] pass = new byte[encoded.remaining()];
+                encoded.get(pass);
+                encoded.clear();
+                while (encoded.hasRemaining()) encoded.put((byte)0);
+                password.getText().clear();
+                password.setEnabled(false);
+                Runnable job = () -> {
+                    try {
+                        byte[] result = OthWallet.handoff(pass, approved);
+                        runOnUiThread(() -> finish(id, new String(result, StandardCharsets.UTF_8)));
+                    } catch (RuntimeException | LinkageError rejected) {
+                        runOnUiThread(() -> finish(id, ""));
+                    } finally { Arrays.fill(pass, (byte)0); }
+                };
+                // Allocate enough stack for both software signature providers.
+                new Thread(null, job, "oth-transfer", 4 * 1024 * 1024).start();
+            });
+        }
+
         private boolean canonical(String text, int length) {
             byte[] decoded = Base64.decode(text, Base64.NO_WRAP);
             return decoded.length == length && Base64.encodeToString(decoded, Base64.NO_WRAP).equals(text);
@@ -203,7 +317,10 @@ public final class MainActivity extends Activity {
                                         .putString("wrapped",Base64.encodeToString(output,Base64.NO_WRAP))
                                         .remove("sealed").commit();
                                     reply(request,ok?"protected":"");
-                                } else reply(request,new String(output,StandardCharsets.UTF_8));
+                                } else {
+                                    authorizedBackup = new String(output, StandardCharsets.UTF_8);
+                                    reply(request, authorizedBackup);
+                                }
                             } catch (Exception denied) { reply(request,""); }
                             finally {
                                 if(input!=null)Arrays.fill(input,(byte)0);
@@ -251,6 +368,7 @@ public final class MainActivity extends Activity {
     }
     @Override protected void onPause() {
         foreground=false;
+        if (bridge != null) bridge.reset();
         if(prompt!=null) { prompt.cancel(); prompt=null; }
         if (web != null) web.evaluateJavascript("window.othLock && window.othLock()", null);
         super.onPause();

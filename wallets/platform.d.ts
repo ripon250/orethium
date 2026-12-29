@@ -11,6 +11,9 @@ interface Window {
     load(): string;
     save(sealed: string): boolean;
     copy(text: string): boolean;
+    reviewTransfer(request: number, order: string): void;
+    cancelTransfer(request: number): void;
+    lockTransfer(): void;
     protectedVault(): boolean;
     canProtect(): boolean;
     biometric(request: number, enroll: boolean): void;
@@ -22,6 +25,8 @@ interface Window {
   webkit?: {
     messageHandlers?: {
       oth?: {
+        postMessage(message: {op: 'reviewTransfer', text: string}): Promise<string>;
+        postMessage(message: {op: 'cancelTransfer'}): Promise<boolean>;
         postMessage(message: {op: 'load'}): Promise<string>;
         postMessage(message: {op: 'save' | 'copy', text: string}): Promise<boolean>;
       };

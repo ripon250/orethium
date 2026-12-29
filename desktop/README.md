@@ -1,4 +1,4 @@
-# Orethium desktop · Windows x64 · 0.11.0 · Build 17
+# Orethium desktop · Windows x64 · 0.11.0 · Build 18
 
 These are separate local test applications. Extract the entire archive for each application to its own installation directory. Use a current WebView2 Runtime and .NET Framework 4.8. Start the full node from the separate Orethium source archive with Start-Orethium.cmd. Both desktop programs expect the trusted local node on port 19748. Close the app before changing servers. Use [Downloads](http://127.0.0.1:19748/downloads) in either app or a regular browser for other builds. Check the file digest before use.
 
@@ -11,12 +11,22 @@ These are separate local test applications. Extract the entire archive for each 
 - Clicking Network JSON, OpenAPI JSON, a signed block or transaction JSON link, or Export snapshot opens that exact loopback URL in your default browser. The embedded view stays on its current page. Local build and offline miner downloads accept binary attachments only.
 - Session lock, session disconnect and suspend notifications trigger a fresh view at the app's opening page. Unsaved form entries and foreground jobs can be lost. Always stop a job and lock the wallet yourself before stepping away. The OS may deliver notifications late or skip them.
 
+## Approve an offline payment in Rust
+
+The wallet’s top bar opens **Offline transfer**. Use a trusted copy of the executable and its adjacent `oth_wallet.dll`. This separate Windows dialog handles only direct transfers from the original Suite 04 signer. The embedded web wallet continues to handle its other operations.
+
+1. Open the native dialog. Choose an encrypted `OTH-LOCAL-2-4` JSON backup and a separate `OTH-REQUEST-1` JSON from Handoff. Never select a plaintext key.
+2. Compare the complete recipient, amount, network ID, account nonce and public memo with a trusted source. This offline review cannot validate current balances, policy or pending payments.
+3. Enter the wallet password in the native field and select **Sign transfer**. The native library verifies both signatures before returning the public result. The embedded website has no signing bridge.
+4. Save to a new JSON file. Handoff accepts this `OTH-SIGNED-1` file for submission. Anyone with a copy can submit it. Verify finality before paying again.
+
 ## Build
 
 Download the official Microsoft.Web.WebView2 1.0.4443.33 NuGet package. The script verifies its digest and the Microsoft signatures on the libraries. Supply a fresh folder outside the source tree.
 
 ```powershell
-./desktop/build.ps1 -NugetZip ../webview.nupkg -Destination ../desktop-build
+cargo build --locked --release --manifest-path rust/mobile/Cargo.toml
+./desktop/build.ps1 -NugetZip ../webview.nupkg -Destination ../desktop-build -WalletDll rust/mobile/target/release/oth_wallet.dll
 ```
 
 With the trusted local node running, pass --self-test to a compiled executable to check that its view renders and fits the window in a disposable profile. The test checks the offline miner attachment response and cancels it before saving. It never starts a mining job or enters credentials.

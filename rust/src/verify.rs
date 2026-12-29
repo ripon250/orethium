@@ -112,14 +112,26 @@ struct Block {
     state_root: String,
     txs: Vec<Value>,
     votes: Vec<Vote>,
+    #[serde(default, deserialize_with = "parse_handoff")]
+    handoff: Option<crate::execution::Handoff>,
+}
+
+fn parse_handoff<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<crate::execution::Handoff>, D::Error> {
+    crate::execution::Handoff::deserialize(d).map(Some)
 }
 
 impl Block {
     fn body(&self) -> Value {
-        json!({
+        let mut body = json!({
             "height": self.height, "prevHash": self.prev_hash,
             "timestamp": self.timestamp, "stateRoot": self.state_root, "txs": self.txs,
-        })
+        });
+        if let Some(h) = &self.handoff {
+            body["handoff"] = json!(h);
+        }
+        body
     }
 
     fn check_limits(&self, committee: u8) -> Result<()> {
@@ -1191,7 +1203,7 @@ impl Client {
     /// tip recorded at the start. With no independent genesis pin this checks
     /// consistency only, because the node supplies both keys and blocks.
     pub fn verify(&self, trusted_genesis: Option<&str>) -> Result<Verification> {
-        let (status, genesis, keys) = self.enrollment(trusted_genesis)?;
+        let (status, genesis, mut keys) = self.enrollment(trusted_genesis)?;
         let network = status.network;
         let mut result = Verification {
             genesis: genesis.clone(),
@@ -1242,6 +1254,17 @@ impl Client {
                     .check(tx, &signer, &network)
                     .map_err(|e| format!("Savings proof in block {height}: {e}"))?;
             }
+            if let Some(h) = &block.handoff {
+                if !block.txs.is_empty()
+                    || h.keys.len() != keys.len()
+                    || keys[0].suite() != 4
+                    || !valid_hash(&h.commitment)
+                {
+                    return Err("Invalid operator handoff".into());
+                }
+                validate_committee(&h.keys)?;
+                keys = validator_keys(&h.keys)?;
+            }
             previous_timestamp = block.timestamp;
             result.votes += block.votes.len() as u64;
             result.transactions += block.txs.len() as u64;
@@ -1282,6 +1305,7 @@ mod tests {
     fn atomic_block_limits_reject_multiple_settlements_or_invalid_timing() {
         let settle = json!({"action":{"type":"atomicTransfer","part":1,"parts":2,"until":3600009,"prevHeight":1}});
         let mut block = Block {
+            handoff: None,
             height: 2,
             hash: "a".repeat(64),
             prev_hash: "b".repeat(64),
@@ -1766,6 +1790,7 @@ mod tests {
             .sign(format!("{PREFIX}VOTE\0{}\0{}", 1, hash).as_bytes())
             .encode();
         let block = Block {
+            handoff: None,
             height: 1,
             hash,
             prev_hash: "b".repeat(64),
@@ -1804,6 +1829,7 @@ mod tests {
     fn three_distinct_votes_are_required_and_bound_to_the_block() {
         use ml_dsa::{Generate, Keypair, Signer, SigningKey};
         let mut block = Block {
+            handoff: None,
             height: 1,
             hash: "a".repeat(64),
             prev_hash: "b".repeat(64),

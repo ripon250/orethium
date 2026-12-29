@@ -25,7 +25,35 @@ public final class BindingCheck {
         return json.substring(start, json.indexOf('"', start));
     }
 
-    public static void main(String[] args) {
+    private static void handoff() throws java.io.IOException {
+        java.io.DataInputStream input = new java.io.DataInputStream(System.in);
+        byte[] pass = new byte[32];
+        try {
+            input.readFully(pass);
+            byte[] data = new byte[input.readUnsignedShort()];
+            if (data.length > 4096) throw new AssertionError("Oversized request");
+            input.readFully(data);
+            byte[] review = OthWallet.handoff(new byte[0], data);
+            if (!new String(review, 64, review.length - 64, StandardCharsets.UTF_8).startsWith("1.100001 OTH"))
+                throw new AssertionError("Invalid review");
+            byte[] payload = Arrays.copyOf(review, 64 + data.length);
+            System.arraycopy(data, 0, payload, 64, data.length);
+            payload[2] ^= 1;
+            try {
+                OthWallet.handoff(pass.clone(), payload);
+                throw new AssertionError("Mismatched review allowed");
+            } catch (IllegalArgumentException expected) {
+                payload[2] ^= 1;
+            }
+            byte[] result = OthWallet.handoff(pass, payload);
+            for (byte b : pass) if (b != 0) throw new AssertionError("Password retained");
+            System.out.write(result);
+            System.out.flush();
+        } finally { Arrays.fill(pass, (byte) 0); }
+    }
+
+    public static void main(String[] args) throws java.io.IOException {
+        if (args.length == 1 && args[0].equals("--handoff")) { handoff(); return; }
         SecureRandom random = new SecureRandom();
         byte[] seed = new byte[104];
         random.nextBytes(seed);

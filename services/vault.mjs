@@ -14,7 +14,8 @@ $raw=[Convert]::FromBase64String([Console]::ReadLine())
 $bytes=[Security.Cryptography.ProtectedData]::${mode==='wrap'?'Protect':'Unprotect'}($raw,[Text.Encoding]::UTF8.GetBytes('Orethium key vault v4'),[Security.Cryptography.DataProtectionScope]::CurrentUser)
 [Console]::Out.Write([Convert]::ToBase64String($bytes))
 `
-   const proc=spawnSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NonInteractive','-NoProfile','-Command',cmd],{input:input.toString('base64')+'\n',encoding:'utf8',windowsHide:true,timeout:15000})
+   const proc=spawnSync(join(process.env.SystemRoot,'System32','WindowsPowerShell','v1.0','powershell.exe'),['-NonInteractive','-NoProfile','-Command',cmd],{input:input.toString('base64')+'\n',encoding:'utf8',windowsHide:true,timeout:45000})
+   requireVault(!proc.error || !('code' in proc.error) || proc.error.code!=='ETIMEDOUT','Windows key protection timed out. Retry without replacing the original vault.')
    requireVault(proc.status===0 && proc.stdout.trim().length>0,'Windows could not protect or open the node vault. Use the original Windows profile.')
    return Buffer.from(proc.stdout.trim(),'base64')
  }

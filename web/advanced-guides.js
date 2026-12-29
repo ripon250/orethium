@@ -60,7 +60,7 @@ export const advancedGuides=[
   {slug:'run-explorer',group:'Integration',title:'Run your own Explorer',
    intro:'Start a separate read-only replica with its own Explorer, HTTP API, JSON-RPC service and live updates.',
    sections:[
-    {title:'Start the full node',text:'Use Node.js 24.21 or later from the extracted orethium directory. Keep this terminal open. The full node hosts the wallet and RPC on port 19748. Both servers bind only to this computer.',
+    {title:'Start the full node',text:'Install the verified Rust executable as described in Quick start. Use Node.js 24.21 or later from the extracted orethium directory. Keep this terminal open. The full node hosts the wallet and RPC on port 19748. Both servers bind only to this computer.',
      code:"node server.mjs",lang:'Shell'},
     {title:'Verify the installation',text:'In a second terminal, get the genesis hash directly from your trusted committee file. The packaged installation uses data-local-v12 for ledger continuity. Compare the network and genesis shown in the descriptor. Keep all signing material on the operator machine.',
      code:"$env:OTH_GENESIS = (Get-Content ./data-local-v12/network/committee.json -Raw | ConvertFrom-Json).genesis\nnode services/reader.mjs",lang:'PowerShell',
@@ -96,7 +96,7 @@ export const advancedGuides=[
   {slug:'preview-services',group:'Integration',title:'Start all local services',
    intro:'Launch four validators, the full node and a read-only Explorer. Include the optional pool viewer without running a miner.',
    sections:[
-    {title:'Use the preview launcher',text:'From the extracted orethium directory, run the command below or open Start-Preview.cmd on Windows. Close any older server using these ports first. The launcher keeps the original ledger directory and displays your local links. Press Ctrl+C once to stop the group.',
+    {title:'Use the preview launcher',text:'Install the verified Build 18 Rust executable first. From the extracted orethium directory, run the command below or open Start-Preview.cmd on Windows. Close any older server using these ports first. The launcher keeps the original ledger directory and displays your local links. Press Ctrl+C once to stop the group.',
      code:"node tools/preview.mjs --pool",lang:'Shell',
      note:'The first pool launch creates an encrypted test operator account in a separate directory. Outside Windows, set OTH_KEY_PASSWORD and OTH_POOL_PASSWORD privately before first use. Keep a separate backup of each vault. Leave off --pool and unset OTH_POOL_DIR to skip the pool.'},
     {title:'Check the three services',text:'Go to Operations for a live comparison of validator height and the verified Explorer tip. The Explorer replays each signed block in another process. An offline reader keeps its last verified view. Its tip may lag while syncing. To add the seven-validator testnet, open another terminal, run npm run preview:testnet and choose Testnet in Network.',

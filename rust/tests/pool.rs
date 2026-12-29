@@ -131,7 +131,24 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
         ],
         None,
     )?;
-    let port = ready(&mut pool)?["port"].as_u64().unwrap();
+    let port = std::cell::Cell::new(ready(&mut pool)?["port"].as_u64().unwrap());
+    let restart = |old: Server| -> Result<Server> {
+        drop(old);
+        let mut fresh = launch(
+            &dir,
+            &[
+                "pool",
+                "serve",
+                pin,
+                &(base + 10).to_string(),
+                "0",
+                "pool.json",
+            ],
+            None,
+        )?;
+        port.set(ready(&mut fresh)?["port"].as_u64().unwrap());
+        Ok(fresh)
+    };
     let agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -141,7 +158,7 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
         .new_agent();
     let call = |key: &str, req: Value, status: u16| -> Result<Value> {
         let mut response = agent
-            .post(format!("http://127.0.0.1:{port}/rpc"))
+            .post(format!("http://127.0.0.1:{}/rpc", port.get()))
             .header("Authorization", format!("Bearer {key}"))
             .header("Content-Type", "application/json")
             .send(serde_json::to_vec(&req)?)
@@ -163,6 +180,9 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     call(random()?.as_str(), json!({"method":"status"}), 403)?;
     call(&worker, json!({"method":"orders"}), 400)?;
     call(&operator, json!({"method":"job"}), 400)?;
+    let first = call(&worker, json!({"method":"job"}), 200)?;
+    pool = restart(pool)?;
+    assert_eq!(first, call(&worker, json!({"method":"job"}), 200)?);
     let mut solved = false;
     for _ in 0..128 {
         let job = call(&worker, json!({"method":"job"}), 200)?;
@@ -178,6 +198,7 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
         }
     }
     assert!(solved);
+    pool = restart(pool)?;
     let review = call(&operator, json!({"method":"orders"}), 200)?;
     let mut transactions = Vec::new();
     for order in review["orders"].as_array().unwrap() {
@@ -194,6 +215,11 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     assert_eq!(receipt["confirmed"], true);
     assert_eq!(receipt["claim"], transactions[0]["id"]);
     assert_eq!(receipt["payout"], transactions[1]["id"]);
+    pool = restart(pool)?;
+    assert_eq!(
+        receipt,
+        call(&operator, json!({"method":"status"}), 200)?["lastSettlement"]
+    );
     call(&operator, submit, 400)?;
     for seat in 0..4 {
         let client = Client::new(base + 10 + seat);

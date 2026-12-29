@@ -10,8 +10,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.23")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.23")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.25")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.25")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
 internal sealed class OrethiumApp : Form {

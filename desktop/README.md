@@ -1,11 +1,11 @@
-# Orethium desktop · Windows x64 · 0.11.0 · Build 23
+# Orethium desktop · Windows x64 · 0.11.0 · Build 25
 
 These are separate local test applications. Extract the entire archive for each application to its own installation directory. Use a current WebView2 Runtime and .NET Framework 4.8. Start the application preview from the separate Orethium source archive with Start-Preview.cmd. Both desktop programs expect the trusted local node on port 19748. Close the app before changing servers. Use [Downloads](http://127.0.0.1:19748/downloads) in either app or a regular browser for other builds. Check the file digest before use.
 
 - Open **Orethium-Wallet.exe** to create or import a test account, check holdings and send transactions.
 - Open **Orethium-Miner.exe**, unlock a disposable wallet in its own profile and check the full mixed-case reward address. Choose CPU or WebGPU, review power settings and press **Start**. The worker repeats eligible searches and the wallet signs claims automatically. It waits when no reward is available. Check the receipt and credited amount in Explorer. If a receipt cannot be confirmed, the session stops. Reconcile the original transaction before starting again.
 - Keep the window visible and supervise your hardware. Mining uses power and can heat the device. **Stop**, hiding the view, leaving Mining or explicitly locking the wallet ends the session. Ten minutes of inactivity locks spending while the authorized foreground worker can continue. Always stop work before stepping away.
-- For [phone pairing](https://github.com/ripon250/orethium/blob/v0.11.0-dev.23/LOCAL-NETWORK.md#pair-a-test-device), keep the signing view open. For a shared pool use the separate [foreground worker and operator](https://github.com/ripon250/orethium/blob/v0.11.0-dev.23/pool/README.md#automatic-settlement) from the source package.
+- For [phone pairing](https://github.com/ripon250/orethium/blob/rust-devnet-25/LOCAL-NETWORK.md#pair-a-test-device), keep the signing view open. For a shared pool use the separate [foreground worker and operator](https://github.com/ripon250/orethium/blob/rust-devnet-25/pool/README.md#automatic-settlement) from the source package.
 - Each app keeps a separate WebView2 profile under LocalAppData/Orethium/Devnet. A wallet in another profile requires its encrypted backup and password. Keep copies before clearing storage. No recovery service exists.
 - The apps use packaged web assets and block navigation outside their local origin. They rely on the local node, system account and WebView2. Never run an untrusted node, import a production key or use real assets. These prototypes have no publisher signature or independent audit.
 - Clicking Network JSON, OpenAPI JSON, a signed block or transaction JSON link, or Export snapshot opens that exact loopback URL in your default browser. The embedded view stays on its current page. Local build and offline miner downloads accept binary attachments only.
@@ -45,7 +45,7 @@ The build signs the DLL before computing the package hashes, then signs each exe
 
 ## Verify a Windows download before launch
 
-Verify the complete ZIP against the digest from the signed download catalog. Keep the published filename. After verifying the catalog, extract into a fresh private folder. From a trusted Build 23 source tree set `$zipPath` to the archive path, `$appFolder` to the extracted directory containing the EXE and `$catalogDigest` to the independent digest. A digest computed from the same download cannot establish provenance. For a publisher-signed release also obtain its certificate pin independently.
+Verify the complete ZIP against the digest from the signed download catalog. Keep the published filename. After verifying the catalog, extract into a fresh private folder. From a trusted Build 25 source tree set `$zipPath` to the archive path, `$appFolder` to the extracted directory containing the EXE and `$catalogDigest` to the independent digest. A digest computed from the same download cannot establish provenance. For a publisher-signed release also obtain its certificate pin independently.
 
 ~~~powershell
 ./desktop/build.ps1 -VerifyPackage $zipPath -ExtractedDirectory $appFolder -PackageSha256 $catalogDigest -PublisherCertificateSha256 $publisherPin

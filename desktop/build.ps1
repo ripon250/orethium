@@ -24,7 +24,7 @@ function Confirm-MicrosoftSignature([string]$Path){
 # Read-only verification. No file from the package is executed or loaded.
 function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
     if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.23'){
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.25'){
         throw 'Unexpected desktop build'
     }
     if($Vendor){
@@ -94,7 +94,7 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
                 if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
             }
             foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
-            [pscustomobject]@{Build=23;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+            [pscustomobject]@{Build=25;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
                 PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
         }finally{$zip.Dispose()}
     }finally{$zipFile.Dispose()}

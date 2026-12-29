@@ -712,19 +712,29 @@ mod tests {
 
     #[test]
     fn node_vector_matches_and_binds_the_complete_challenge() {
-        let n = "1".repeat(64);
-        assert!(valid_proof(&n, ADDRESS, 1, 0, 173415, 18).unwrap());
+        // The wire nonce is a public account sequence. Parse the Node ticket
+        // once and change one field at a time around its known solution.
+        let job = Work::parse(work().to_string().as_bytes()).unwrap();
+        let sequence = job.nonce;
+        let epoch = job.epoch;
+        let target = job.network_bits;
+        let verify = |seq, period, proof, bits| {
+            valid_proof(&job.network, &job.from, seq, period, proof, bits)
+        };
+        assert!(verify(sequence, epoch, 173415, target).unwrap());
         for proof in [0, 173414, 173416, u32::MAX] {
-            assert!(!valid_proof(&n, ADDRESS, 1, 0, proof, 18).unwrap());
+            assert!(!verify(sequence, epoch, proof, target).unwrap());
         }
-        assert!(!valid_proof(&n, ADDRESS, 2, 0, 173415, 18).unwrap());
-        assert!(!valid_proof(&n, ADDRESS, 1, 1, 173415, 18).unwrap());
-        assert!(!valid_proof(&n, ADDRESS, 1, 0, 173415, 22).unwrap());
+        assert!(!verify(sequence + 1, epoch, 173415, target).unwrap());
+        assert!(!verify(sequence, epoch + 1, 173415, target).unwrap());
+        assert!(!verify(sequence, epoch, 173415, 22).unwrap());
         for b in [0, 13, 17, 23, 255] {
-            assert!(valid_proof(&n, ADDRESS, 1, 0, 173415, b).is_err());
+            assert!(verify(sequence, epoch, 173415, b).is_err());
         }
-        assert!(valid_proof(&n, ADDRESS, 1, SAFE + 1, 1, 18).is_err());
-        assert!(valid_proof(&n, ADDRESS, 0, 0, 1, 18).is_err());
+        assert!(verify(sequence, SAFE + 1, 173415, target).is_err());
+        assert_eq!(sequence, 1);
+        assert!(verify(sequence - 1, epoch, 173415, target).is_err());
+        assert!(verify(SAFE + sequence, epoch, 173415, target).is_err());
     }
 
     #[test]
@@ -829,8 +839,16 @@ mod tests {
     #[test]
     fn pool_range_returns_ordered_shares_and_stops_at_solution() {
         let stop = AtomicBool::new(false);
-        let seed = challenge(&"1".repeat(64), ADDRESS, 1, 0, 18).unwrap();
         let mut t = work();
+        let job = Work::parse(t.to_string().as_bytes()).unwrap();
+        let seed = challenge(
+            &job.network,
+            &job.from,
+            job.nonce,
+            job.epoch,
+            job.network_bits,
+        )
+        .unwrap();
         for (key, value) in [
             ("format", json!("OTH-POOL-1")),
             ("count", json!(TICKET)),

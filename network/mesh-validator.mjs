@@ -135,11 +135,13 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
   checkpointHeight=replay.checkpointHeight??0;
   replayedBlocks=replay.replayedBlocks??tip().height;
   check(blocks.length<=settings.hotBlocks+1,'Journal exceeded the hot block limit');
+  let verifierLost = false;
   if (process.env.OTH_RUST_VALIDATOR !== undefined) {
     check(process.env.OTH_RUST_VALIDATOR==='1' && !checkpointHeight && !settings.pruneEvery,
       'Rust validators require OTH_RUST_VALIDATOR=1 and an unpruned archive');
     native=await nativeValidator(genesis,blocks[0],readBlock,tip(),()=>{
       // A validator without its required verifier must leave the live roster.
+      verifierLost = true;
       if (transport && !shuttingDown) void shutdown();
     });
   }
@@ -155,6 +157,12 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
     onRequest: handlePeer,
     onChange: notify,
   });
+  // A worker can exit while the listener is still binding. Never announce
+  // readiness or join peers with a dead mandatory verifier.
+  if (verifierLost) {
+    await shutdown();
+    throw new Error('Rust verifier stopped during validator startup');
+  }
   return status();
 }
 

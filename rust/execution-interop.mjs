@@ -251,7 +251,9 @@ for (const count of [4, 7]) {
   assert.equal(state.accounts[alice.address].controller, bob.address)
 
   // Verify publication commitments, sealed-note quota and registry revisions.
-  const post = await buildPublication({ kind: 'text', title: 'Status', caption: 'Update ✨' })
+  const post = await buildPublication({
+    kind: 'text', title: 'Status', caption: 'Update ✨', file: undefined, recipient: undefined,
+  })
   const note = { type: 'sealedNote', to: shop.address, iv: Buffer.alloc(12).toString('base64'),
     ciphertext: Buffer.alloc(18).toString('base64') }
   const cert = send(recovered, { type: 'certifyFile', title: 'Release', digest: 'b'.repeat(64), size: 123, kind: 'software' }, 3)

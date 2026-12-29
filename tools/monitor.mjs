@@ -69,7 +69,7 @@ function describe(status) {
       !Number.isSafeInteger(supply) || status.decimals !== 6 || quorum !== 3 ||
       !Number.isSafeInteger(issued) || !Number.isSafeInteger(emission?.mined) ||
       !Number.isSafeInteger(emission.startedAt) || !Number.isSafeInteger(emission.asOf) ||
-      !Number.isSafeInteger(height) || height < 0 || !Number.isSafeInteger(epoch) || epoch < 0 ||
+      !Number.isSafeInteger(height) || height < 0 || typeof epoch!=='number' || !Number.isSafeInteger(epoch) || epoch < 0 ||
       !Array.isArray(validators) || validators.length !== 4 ||
       !peers.every(id => validators.some(v => v.id === id && Array.isArray(v.links) &&
         Number.isSafeInteger(v.height) && typeof v.online === 'boolean'))) throw Error('Invalid local status');
@@ -99,7 +99,11 @@ function describe(status) {
     leader:leaders.length===1 ? leaders[0] : null, hybrid,
     validatorSuite:status.validatorSuite, hybridVotesRequired:[3,4].includes(status.validatorSuite),
     recentPerformance:status.recentPerformance,
-    peerHeights:peers.map(id=>validators.find(v=>v.id===id).height),
+    peerHeights:peers.map(id=>{
+      const peer=validators.find(v=>v.id===id);
+      if(!peer)throw Error('Missing validator status');
+      return peer.height;
+    }),
     offline:validators.filter(v=>!v.online).map(v=>v.id),
   };
 }
@@ -153,5 +157,5 @@ while (!stopping.signal.aborted) {
     break;
   }
   try { await delay(interval*1000,undefined,{signal:stopping.signal}); }
-  catch (err) { if (err.name !== 'AbortError') throw err; }
+  catch (err) { if (!(err instanceof Error) || err.name !== 'AbortError') throw err; }
 }

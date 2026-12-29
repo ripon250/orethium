@@ -12,7 +12,7 @@ const address=generateFastWallet().address;
 process.env.OTH_SEATS='4';
 process.env.OTH_PEER_PORT=String(base);
 assert.throws(()=>verifyRuntime('0'.repeat(64)),/mismatch/);
-const call=async (seat: number,method: string,params=[],denied=false)=>{
+const call=async (seat: number,method: string,params:unknown[]=[],denied=false)=>{
   const response=await fetch('http://127.0.0.1:'+(base+10+seat)+'/rpc',{
     method:'POST',body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),
     headers:{'content-type':'application/json'},signal:AbortSignal.timeout(8000)});

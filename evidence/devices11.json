@@ -2,26 +2,26 @@
   "androidColdLaunches": [
     {
       "package": "dev.orethium.portfolio",
-      "build": 21,
-      "sha256": "2c66876e1695700e71dbec70bad5f1307222b53e24c6ed095b3a6f31abcc1182",
+      "build": 22,
+      "sha256": "fc8a7c50db0cf39007c6e440fa0b971dc6b549538e2ceff30c527616a95a81b3",
       "coldLaunch": true
     },
     {
       "package": "dev.orethium.phoneminer",
-      "build": 21,
-      "sha256": "4f5866dc056a015f8f93e1139bf6c12576a17bac8b4f365cb45682308a510fd0",
+      "build": 22,
+      "sha256": "d25babfad85b63120d84037d97b9da15b2fce282968f67cd6e21a923767db806",
       "coldLaunch": true
     },
     {
       "package": "dev.orethium.localwallet",
-      "build": 21,
-      "sha256": "4bb3bf5f96faa6115c55603170dabf4b88b63db789ebaf764b74fccec7a796c1",
+      "build": 22,
+      "sha256": "e279d703e37548d5172d0653cec8aa4bd444ac1add8b7dc220c4b5cf8ef3824c",
       "coldLaunch": true
     }
   ],
   "androidWalletInstrumentation": {
     "device": "Android emulator API 35 x86_64",
-    "versionCode": 21,
+    "versionCode": 22,
     "package": "dev.orethium.localwallet",
     "installedAPK": true,
     "coldLaunch": true,
@@ -38,6 +38,8 @@
       "noMixedContent",
       "noCache"
     ],
+    "noBiometricEnrollmentRejected": true,
+    "isolatedCheckScreen": true,
     "nativeApproval": true,
     "tokenMutationRefused": true,
     "passwordWiped": true,
@@ -89,21 +91,25 @@
     "iosDeviceLibrary": "aarch64-apple-ios"
   },
   "release": "0.11.0",
-  "build": 21,
-  "checkedUTC": "2026-12-29T12:24:18.248039+00:00",
+  "build": 22,
+  "checkedUTC": "2026-12-29T13:23:05.483845+00:00",
   "scope": "Developer packages. Android API 35 emulator, Windows archive parity and extracted self-tests, iOS ARM64 library and source ZIP checks. No physical devices or Xcode app compilation.",
   "windows": {
     "Wallet": {
       "file": "Orethium-Wallet-0.11.0-Windows-x64.zip",
       "archiveHashesVerified": 102,
       "selfTestPassed": true,
-      "publisherSigned": false
+      "publisherSigned": false,
+      "offlineIntegrityPassed": true,
+      "windowsArchivePolicyPassed": true
     },
     "Miner": {
       "file": "Orethium-Miner-0.11.0-Windows-x64.zip",
       "archiveHashesVerified": 101,
       "selfTestPassed": true,
-      "publisherSigned": false
+      "publisherSigned": false,
+      "offlineIntegrityPassed": true,
+      "windowsArchivePolicyPassed": true
     }
   },
   "windowsIntegrityRejections": {
@@ -114,6 +120,68 @@
     "Wallet-omitted-oth_wallet.dll": true,
     "bad-wallet-sha256": true,
     "missing-publisher-inputs": true
+  },
+  "windowsArchivePolicyRejections": {
+    "Wallet Choose a pinned publisher": true,
+    "Wallet Package digest mismatch": true,
+    "Wallet Invalid publisher signature": true,
+    "Wallet Choose a pinned publisher or explicitly authorize unsigned": true,
+    "Wallet Unexpected package entry count": true,
+    "Miner Choose a pinned publisher": true,
+    "Miner Package digest mismatch": true,
+    "Miner Invalid publisher signature": true,
+    "Miner Choose a pinned publisher or explicitly authorize unsigned": true,
+    "Miner Unexpected package entry count": true
+  },
+  "androidInstalledAppQualification": [
+    {
+      "Build": 22,
+      "Package": "dev.orethium.portfolio",
+      "Mode": "Emulator",
+      "Api": 35,
+      "Abi": "x86_64",
+      "InstalledApkSha256": "FC8A7C50DB0CF39007C6E440FA0B971DC6B549538E2CEFF30C527616A95A81B3",
+      "CertificateSha256": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb",
+      "DevelopmentCertificate": true,
+      "HardwareCheck": "not-run",
+      "RemoteAttestation": false,
+      "CheckedUtc": "2026-12-29T13:23:04.8427972Z"
+    },
+    {
+      "Build": 22,
+      "Package": "dev.orethium.phoneminer",
+      "Mode": "Emulator",
+      "Api": 35,
+      "Abi": "x86_64",
+      "InstalledApkSha256": "D25BABFAD85B63120D84037D97B9DA15B2FCE282968F67CD6E21A923767DB806",
+      "CertificateSha256": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb",
+      "DevelopmentCertificate": true,
+      "HardwareCheck": "not-run",
+      "RemoteAttestation": false,
+      "CheckedUtc": "2026-12-29T13:19:07.6585218Z"
+    },
+    {
+      "Build": 22,
+      "Package": "dev.orethium.localwallet",
+      "Mode": "Emulator",
+      "Api": 35,
+      "Abi": "x86_64",
+      "InstalledApkSha256": "E279D703E37548D5172D0653CEC8AA4BD444AC1ADD8B7DC220C4B5CF8EF3824C",
+      "CertificateSha256": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb",
+      "DevelopmentCertificate": true,
+      "HardwareCheck": "not-run",
+      "RemoteAttestation": false,
+      "CheckedUtc": "2026-12-29T13:19:30.4614544Z"
+    }
+  ],
+  "androidQualificationChecks": {
+    "perAppRejected": [
+      "unapproved developer certificate",
+      "emulator as physical",
+      "wrong digest",
+      "wrong signer"
+    ],
+    "totalRejected": 12
   },
   "androidPublisherPreflight": {
     "portfolio": {
@@ -152,37 +220,37 @@
   },
   "publisherScope": "Temporary Android test signer only. Windows negative input checks only. No production publisher credentials or physical biometric hardware used.",
   "nativeLibrarySha256": {
-    "android/arm64-v8a/liboth_wallet.so": "dc6770def7ac97dd6e343ced03cebb7884e30f2e0535e04e637e648f34556ce1",
-    "android/x86_64/liboth_wallet.so": "5d55da058c6b29ab1c0a1fa918cca01af99b277113dd6f2b547671475f0bce4e",
-    "target/release/oth_wallet.dll": "1fabff97acbf5e2f68578943d7f1e612a764e76e6b9954f8b0c7eead1fa4450d"
+    "android/arm64-v8a/liboth_wallet.so": "08b9dfd03338703765660eb829305acb74b120a4f902e0d082d196d2bbcc0449",
+    "android/x86_64/liboth_wallet.so": "857a68e3a7de4f6120d238302636bf86db47375061c8eadcafd317f5c70950ae",
+    "target/release/oth_wallet.dll": "01d1e7ed68fa6676bd23a1129733b30d6d9b2e3128d96445a90e8bc701834bb7"
   },
   "android": [
     {
       "package": "dev.orethium.portfolio",
-      "versionCode": 21,
+      "versionCode": 22,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     },
     {
       "package": "dev.orethium.phoneminer",
-      "versionCode": 21,
+      "versionCode": 22,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     },
     {
       "package": "dev.orethium.localwallet",
-      "versionCode": 21,
+      "versionCode": 22,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     }
   ],
   "archives": {
-    "Orethium-Miner-0.11.0-Windows-x64.zip": "e84f4104c545d7ccb22b2507b1df52971f8fbd44d50632cb9834dda1f4e0d126",
-    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "4f5866dc056a015f8f93e1139bf6c12576a17bac8b4f365cb45682308a510fd0",
-    "Orethium-Portfolio-0.11.0-android-debug.apk": "2c66876e1695700e71dbec70bad5f1307222b53e24c6ed095b3a6f31abcc1182",
-    "Orethium-Wallet-0.11.0-Windows-x64.zip": "ad6aaa68197164c4e51ad678818377ddd5764e73dc9904662ac25e0d4a93a8b8",
-    "Orethium-Wallet-0.11.0-android-debug.apk": "4bb3bf5f96faa6115c55603170dabf4b88b63db789ebaf764b74fccec7a796c1",
-    "Orethium-Miner-0.11.0-ios-source.zip": "4ba60242d80a833cbee457ffa48bbce45206dfbb9cfe8929e45459b5802a878b",
-    "Orethium-Miner-0.11.0-Offline.html": "8823cca2466080913ceac6c0c4cff96e4df0248aa49c1d9aa073279effa0262a",
-    "Orethium-Wallet-0.11.0-extension.zip": "2545a558e7702f932bd2798966a2f19e84e90ebbf3e733c2e7e8e87e95427087",
-    "Orethium-Wallet-0.11.0-ios-source.zip": "b26417120f9ddd3cb5f692b40f51a5f53b17512311d2bd36bd41440904ce1101",
-    "Orethium-Wallet-0.11.0-offline.zip": "c2bff5a584ca69b29e09712fa77c1ca08fae5d276fbe738cdfa83fb6e0951e19"
+    "Orethium-Miner-0.11.0-Windows-x64.zip": "56d3679a6502cc9f29a3d430b14eeab3206ac1f0c3e3f7910812c7690d24ddce",
+    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "d25babfad85b63120d84037d97b9da15b2fce282968f67cd6e21a923767db806",
+    "Orethium-Portfolio-0.11.0-android-debug.apk": "fc8a7c50db0cf39007c6e440fa0b971dc6b549538e2ceff30c527616a95a81b3",
+    "Orethium-Wallet-0.11.0-Windows-x64.zip": "5ca45d31c600fc0eeddf7e6a358e83799186e1edcc6a9403d8a4e6478e1b4cf1",
+    "Orethium-Wallet-0.11.0-android-debug.apk": "e279d703e37548d5172d0653cec8aa4bd444ac1add8b7dc220c4b5cf8ef3824c",
+    "Orethium-Miner-0.11.0-ios-source.zip": "780f7a141ef95bc8c77dbe86e3c7db54ddb04204f099ca2e6f22fb8c50466394",
+    "Orethium-Miner-0.11.0-Offline.html": "1d2c3cec56613fdc814b53084db8df240eba04efb8626d767a848e4efaaeaf72",
+    "Orethium-Wallet-0.11.0-extension.zip": "cbded1e96a9fdf6a3c1418cff5a696ad5140d9aba380a3c7026630a5eee68393",
+    "Orethium-Wallet-0.11.0-ios-source.zip": "a76792e98117f03eaaa3e5addced53b961f0edca18b257fc720dc3501dffbd19",
+    "Orethium-Wallet-0.11.0-offline.zip": "cbf964d9b48278b1a0d66542e6ba0c6b4550382ce2e0e7e573d31dfb141f3558"
   }
 }

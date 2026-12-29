@@ -30,7 +30,7 @@ import { committee, verifyCertificate } from '../network/protocol.mjs';
 import { verifySnapshot } from '../services/snapshot.mjs';
 
 const decode = (x: string) => Buffer.from(x, 'base64');
-const encode = (x) => Buffer.from(x).toString('base64');
+const encode = (x:Uint8Array) => Buffer.from(x).toString('base64');
 function mutate(b64: string, at: number) {
   const bytes = decode(b64);
   bytes[at] ^= 1;
@@ -61,7 +61,7 @@ test('0x01/02/03 exact widths, SHA3 commitments, no raw or legacy aliases', () =
     const digest = createHash('sha3-256').update('OTH/v1/address\0').update(raw).digest();
     const bits = [...digest].map((n) => n.toString(2).padStart(8, '0')).join('') + '0000';
     const expected = bits
-      .match(/.{5}/g)
+      .match(/.{5}/g)!
       .map((x) => 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567'[parseInt(x, 2)])
       .join('');
     assert.equal(w.address.slice(3, -6).toUpperCase(), expected);
@@ -110,7 +110,8 @@ test('hybrid requires both components on the same signed intent in serial and pa
   ])
     assert.equal(verifyTx({ ...tx, signature }), false);
   const altered = structuredClone(tx);
-  altered.action.amount++;
+  assert(typeof altered.action.amount==='number');
+    altered.action.amount++;
   assert.equal(verifyTx(altered), false);
   assert.throws(() => signTx({ ...owner, privateKey: other.privateKey }, 1, intent));
   const batch = await signBatch(
@@ -135,7 +136,7 @@ test('browser keys interoperate with OpenSSL and encrypted backup cannot switch 
   }
 });
 
-const step = (s: LedgerState, ...txs) => applyBlock(s, txs, s.height + 1, s.timestamp + 1);
+const step = (s: LedgerState, ...txs:import('../backend/records.mjs').Transaction[]) => applyBlock(s, txs, s.height + 1, s.timestamp + 1);
 const signAt = (s: {accounts:Record<string,{nonce:number}|undefined>,network?:string}, w: FixtureWallet, a: Action) =>
   signTx(w, (s.accounts[w.address]?.nonce ?? 0) + 1, { ...a, network: s.network });
 const send = (s: LedgerState, w: FixtureWallet, a: Action) => step(s, signAt(s, w, a));
@@ -255,7 +256,7 @@ test('hybrid committee, faucet and payment survive restart. Modified vote halves
     assert.equal(keyVersion(snap.blocks[1].txs[0].publicKey), 3);
     assert.equal(snap.blocks[2].votes.length, 4);
     verifySnapshot(snap, pin);
-    const checkTip=b=>verifyTip(snap,b,pin,snap.tip);
+    const checkTip=(b:object)=>verifyTip(snap,b,pin,snap.tip);
     assert.deepEqual(checkTip(snap.blocks[2]),{hybrid:true,votes:4,signatures:8});
     assert.throws(()=>checkTip({...snap.blocks[2],height:1}));
     assert.throws(()=>checkTip({...snap.blocks[2],votes:snap.blocks[2].votes.slice(0,2)}));

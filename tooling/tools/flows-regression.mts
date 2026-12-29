@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Browser-only regressions on an isolated four-validator development network.
 // Test data, signing wallets and the Chrome profile are all disposable.
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ import {Orethium,generateFastWallet,UNIT,validAddress} from '../sdk/index.mjs';
 const temp=mkdtempDisposableSync(join(tmpdir(),'oth-flows-'));
 const password=randomBytes(24).toString('hex');
 const errors: string[]=[],checks=[];
-let browser,app,page: import('playwright-core').Page;
+let browser,app:Awaited<ReturnType<typeof start>>|undefined,page: import('playwright-core').Page|undefined;
 try{
   app=await start({dir:temp.path,port:0,password:randomBytes(24).toString('hex'),hybridValidators:4});
   const rpc=new Orethium(app.url);
@@ -20,9 +21,9 @@ try{
   page=await (await browser.newContext({viewport:{width:390,height:844},reducedMotion:'reduce'})).newPage();
   page.on('pageerror',e=>errors.push(e.message));
   page.setDefaultTimeout(9000);
-  const el=(q: string)=>page.locator(q);
+  const el=(q: string)=>fixtureValue(page).locator(q);
   const visit=async (path: string)=>{
-    await page.evaluate((path: string)=>{history.pushState(null,'',path);window.dispatchEvent(new PopStateEvent('popstate'))},path);
+    await fixtureValue(page).evaluate((path: string)=>{history.pushState(null,'',path);window.dispatchEvent(new PopStateEvent('popstate'))},path);
     await el('h1').waitFor();
   };
   const submit=async(q: string,values:Record<string,string>={})=>{
@@ -44,7 +45,7 @@ try{
   await act('create');
   await submit('[data-op=create]',{password,repeat:password});
   await el('[data-do=send]').waitFor();
-  const me=await el('.balancecard [title]').getAttribute('title');
+  const me=fixtureValue(await el('.balancecard [title]').getAttribute('title'));
   assert(validAddress(me));
   const maker=generateFastWallet();
   await rpc.faucet(maker.address);
@@ -57,9 +58,9 @@ try{
   await visit('/payments');
   await submit('[data-op=invoice]',{amount:'3',memo:'Original'});
   await el('dialog .qr').waitFor();
-  const paymentUrl=await el('dialog .pair [title]').getAttribute('title');
+  const paymentUrl=fixtureValue(await el('dialog .pair [title]').getAttribute('title'));
   const url=new URL(paymentUrl);
-  assert.match(url.searchParams.get('memo'),/^Original-INV-[0-9a-f-]{36}$/);
+  assert.match(fixtureValue(url.searchParams.get('memo')),/^Original-INV-[0-9a-f-]{36}$/);
   await act('close');
   // A second tab saves an invoice above the first one.
   const other=await page.context().newPage();
@@ -92,14 +93,14 @@ try{
   await el('#toast').filter({hasText:'supply cap'}).waitFor();
   assert.equal(await el('dialog[open]').count(),0);
   assert.equal(await el('.record').filter({hasText:'Over cap'}).count(),0);
-  await visit('/payments?'+new URLSearchParams({to:maker.address,network:url.searchParams.get('network'),amount:'1'})+'&amount=2');
+  await visit('/payments?'+new URLSearchParams({to:maker.address,network:fixtureValue(url.searchParams.get('network')),amount:'1'})+'&amount=2');
   await act('payrequest');
   await el('#toast').filter({hasText:'duplicate fields'}).waitFor();
   assert.equal(await el('dialog[open]').count(),0);
   checks.push('over-cap invoices and ambiguous payment links rejected before review');
   await visit('/payments/batch');
   const csv=el('[data-op=batchPay] [name=csv]');
-  const upload=buffer=>csv.setInputFiles({name:'batch.csv',mimeType:'text/csv',buffer});
+  const upload=(buffer:Buffer)=>csv.setInputFiles({name:'batch.csv',mimeType:'text/csv',buffer});
   await upload(Buffer.from(maker.address+',1'));
   await el('[data-payout-preview]').filter({hasText:'1 recipient ·'}).waitFor();
   await upload(Buffer.from([0xff,0xff]));
@@ -108,10 +109,10 @@ try{
   assert.equal(await el('[data-op=batchPay]').evaluate(f=>{if(!(f instanceof HTMLFormElement))throw Error('Expected a payment form');return f.checkValidity()}),false);
   checks.push('failed CSV replacement clears previous payable rows');
   const advance=async()=>{
-    const updated=page.waitForResponse(r=>r.url()===app.url+'/api/state');
+    const updated=fixtureValue(page).waitForResponse(r=>r.url()===fixtureValue(app).url+'/api/state');
     await rpc.request('checkpoint',{});
     await (await updated).finished();
-    await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
+    await fixtureValue(page).evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
   };
   await visit('/security/sign-in');
   await el('[data-identity=begin]').click();
@@ -139,7 +140,7 @@ try{
   assert.equal(await el('[data-desk=order] [name=side]').inputValue(),'Sell');
   await el('[data-task=fillOrder]').click();
   await confirm();
-  assert.equal((await rpc.state()).tokens.NEBULA.balances[me],102*UNIT);
+  assert.equal(fixtureValue((await rpc.state()).tokens.NEBULA).balances[me],102*UNIT);
   checks.push('live order book with in-progress draft');
   await visit('/explorer/token/NEBULA?tab=swaps');
   const trade=el('.ex-table tbody tr').first();
@@ -165,11 +166,11 @@ try{
   await el('[data-desk=position] [name=shares]').fill('1500');
   const before=await el('#position-cost').textContent();
   await rpc.send(maker,{type:'swap',symbol:'NEBULA',side:'buy',amount:UNIT,minOut:1,expiresAt:Date.now()+60000});
-  await page.waitForFunction(before=>document.querySelector('#position-cost').textContent!==before,before);
+  await page.waitForFunction(before=>document.querySelector('#position-cost')!.textContent!==before,before);
   assert.equal(await el('[data-desk=position] [name=shares]').inputValue(),'1500');
   await submit('[data-desk=position]');
   await confirm();
-  assert.equal((await rpc.state()).pools.NEBULA.positions.balances[me],1500);
+  assert.equal(fixtureValue(fixtureValue((await rpc.state()).pools.NEBULA).positions).balances[me],1500);
   checks.push('liquidity refresh and execution');
   await visit('/tokens/controls?asset=NEBULA');
   await el('#ac-approveToken [name=amount]').fill('2');
@@ -198,7 +199,7 @@ try{
   const [inv]=await rpc.request(`gateway?recipient=${me}`);
   await act('checkoutQR');
   await el('dialog .qr').waitFor();
-  assert.equal(new URL(await el('dialog .pair [title]').getAttribute('title')).searchParams.get('memo'),inv.memo);
+  assert.equal(new URL(fixtureValue(await el('dialog .pair [title]').getAttribute('title'))).searchParams.get('memo'),inv.memo);
   await act('close');
   await rpc.send(maker,{type:'requestPay',amount:UNIT,to:me,reference:inv.memo,expiresAt:Date.now()+60000});
   await el('#orders').getByText('paid',{exact:true}).waitFor();
@@ -209,8 +210,8 @@ try{
   await visit('/checkout');
   await Promise.all([page.waitForEvent('download'),submit('[data-desk=statement]')]);
   const sameKey=await el('#export-key').textContent();
-  assert.ok(sameKey.length>44);
-  const refreshed=page.waitForResponse(r=>r.url()===app.url+'/api/state');
+  assert.ok(fixtureValue(sameKey).length>44);
+  const refreshed=page.waitForResponse(r=>r.url()===fixtureValue(app).url+'/api/state');
   await rpc.request('checkpoint',{});
   await (await refreshed).finished();
   await page.evaluate(()=>new Promise<void>(resolve=>requestAnimationFrame(()=>requestAnimationFrame(()=>resolve()))));
@@ -234,7 +235,7 @@ try{
   await visit('/wallet');
   await act('send');
   await submit('[data-op=transfer]',{to:maker.address,amount:'1'});
-  const submitted=[];
+  const submitted:{txs:{id:string}[]}[]=[];
   await page.route('**/api/submit',async route=>{
     const response=await route.fetch();
     submitted.push(await response.json());
@@ -272,7 +273,7 @@ try{
   await submit('[data-op=transfer]',{to:maker.address,amount:'1'});
   const resume=Promise.withResolvers<void>();
   let sent=0;
-  const track=r=>{if(r.url()===app.url+'/api/submit')sent++};
+  const track=(r:import('playwright-core').Request)=>{if(r.url()===fixtureValue(app).url+'/api/submit')sent++};
   page.on('request',track);
   await page.route('**/api/simulate',async r=>{await resume.promise;await r.continue()},{times:1});
   const sim=page.waitForRequest('**/api/simulate');
@@ -312,12 +313,12 @@ try{
     batchSize:1,onBlock:async receipt=>{
       if(receipt.paymentStatus!=='staged')return;
       assert.equal((await rpc.account(me)).balance,original);
-      await page.goto(app.url+'/explorer/tx/'+receipt.txs[0].id);
-      await page.getByText('Staged · no funds moved',{exact:true}).waitFor();
+      await fixtureValue(page).goto(fixtureValue(app).url+'/explorer/tx/'+receipt.txs[0].id);
+      await fixtureValue(page).getByText('Staged · no funds moved',{exact:true}).waitFor();
     }
   });
   await page.getByText('Payment settled in',{exact:true}).waitFor();
-  assert.equal(batch.at(-1).paymentStatus,'settled');
+  assert.equal(fixtureValue(batch.at(-1)).paymentStatus,'settled');
   assert.equal((await rpc.account(me)).balance,original+9);
   checks.push('staged transaction changes to a linked settlement receipt');
   const damaged=await browser.newPage();

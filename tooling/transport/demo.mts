@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import {fork} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {once} from 'node:events';
@@ -26,7 +27,7 @@ export async function demonstrateTransport() {
       ...TLS_OPTIONS,host:HOST,port,rejectUnauthorized:true,
       pskCallback(){return {identity:PROTOCOL,psk};}
     });
-    socket.on('error',()=>socket.destroy());
+    socket.on('error',()=>fixtureValue(socket).destroy());
     await once(socket,'secureConnect',{signal:AbortSignal.timeout(6000)});
     const session=context(socket,sender.publicKey,receiver,true);
     const keyInfo=socket.getEphemeralKeyInfo();

@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -44,8 +45,8 @@ test('all offline actions have exact fields and an independent immutable review 
     assert.deepEqual(review,input);
     assert.notEqual(review.action,input.action);
     if(action.type==='multiTransfer'){
-      input.action.payments[0].amount++;
-      assert.equal(review.action.payments[0].amount,4);
+      fixtureValue(input.action.payments)[0].amount++;
+      assert.equal(fixtureValue(review.action.payments)[0].amount,4);
     }
     assert.throws(()=>read({...action,unreviewed:true}));
     for(const name of Object.keys(action)){
@@ -85,7 +86,7 @@ test('all 28 extended form choices produce the exact action reviewed on the devi
   assert.equal(examples.length,30);
   const extended=examples.slice(2);
   assert.deepEqual(Object.keys(handoffFields).sort(),extended.map(action=>action.type).sort());
-  const toUnits=value=>Math.round(Number(value)*1e6);
+  const toUnits=(value)=>Math.round(Number(value)*1e6);
   for(const action of extended){
     const {type,...values}=action;
     assert(isHandoffOption(type));

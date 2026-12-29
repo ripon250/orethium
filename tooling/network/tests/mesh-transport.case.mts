@@ -10,7 +10,7 @@ async function pair(t: import('node:test').TestContext,{mismatched=false}={}) {
     keys:[alice.publicKey,bob.publicKey],
     genesisHash:randomBytes(32).toString('hex'),
     onChange(){},
-    async onRequest(peer,op: string,data) {
+    async onRequest(peer:number,op: string,data:unknown) {
       assert.equal(op,'read');
       return {peer,data};
     }

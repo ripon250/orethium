@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // One minute or more of independent HTTP transfers. Replay each block separately
 // after the timed interval to bound the memory needed by the verifier.
 import {start} from '../server.mjs';
@@ -25,7 +26,7 @@ if (process.argv[2]==='--temporary-server' && process.send) {
 } else await measure();
 
 async function spawnServer(){
-  const env={UV_THREADPOOL_SIZE:'3'};
+  const env:NodeJS.ProcessEnv={UV_THREADPOOL_SIZE:'3'};
   for(const name of ['PATH','SystemRoot','TEMP','TMP','TMPDIR','HOME','USERPROFILE','LOCALAPPDATA']){
     if(process.env[name])env[name]=process.env[name];
   }
@@ -58,11 +59,11 @@ try {
   const trusted=committee(keys);
   assert.deepEqual(genesis,createDevGenesis(genesis.treasury,keys));
   assert.ok(keys.every(k=>Buffer.from(k,'base64')[0]===4));
-  let parent=genesisBlock(genesis,keys);
+  let parent:import('../../backend/network/protocol.mjs').Block=genesisBlock(genesis,keys);
   assert.deepEqual(parent,await rpc.block(0));
   await rpc.faucet(sender.address);
   const wide=dedicated||process.argv.includes('--wide');
-  const batchSize=wide?48:process.argv.includes('--large')?40:24,amount=1000,hashes=[],intervals=[];
+  const batchSize=wide?48:process.argv.includes('--large')?40:24,amount=1000,hashes:string[]=[],intervals:number[]=[];
   const blocksPerStream=wide?32:8;
   let previous=performance.now(),n=0;
   const begin=previous;
@@ -113,8 +114,8 @@ try {
   checkSupply(state);
   assert.equal(payments,n);
   assert.equal(ids.size,n);
-  assert.equal(state.accounts[sender.address].balance,1e9-n*amount);
-  for(const [i,a] of targets.entries())assert.equal(state.accounts[a].balance,Math.ceil((n-i)/targets.length)*amount);
+  assert.equal(fixtureValue(state.accounts[sender.address]).balance,1e9-n*amount);
+  for(const [i,a] of targets.entries())assert.equal(fixtureValue(state.accounts[a]).balance,Math.ceil((n-i)/targets.length)*amount);
   intervals.sort((a,b)=>a-b);
   assert(compactBytes>0&&compactBytes<jsonDraftBytes);
   const json=JSON.stringify({version:'0.11.0',capturedAt:new Date().toISOString(),cpu:cpus()[0].model.trim(),

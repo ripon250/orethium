@@ -14,7 +14,7 @@ function next(s: LedgerState,w: FixtureWallet) {return (s.accounts[w.address]?.n
 function tx(s: LedgerState,w: FixtureWallet,action: Action,alias=w.address,nonce=(s.accounts[alias]?.nonce??0)+1) {
   return signTx({...w,address:alias},nonce,{...action,network:s.network});
 }
-function apply(s: LedgerState,...txs) {return applyBlock(s,txs,s.height+1,s.timestamp+1)}
+function apply(s: LedgerState,...txs:import('../backend/records.mjs').Transaction[]) {return applyBlock(s,txs,s.height+1,s.timestamp+1)}
 function send(s: LedgerState,w: FixtureWallet,action: Action) {return apply(s,tx(s,w,action))}
 function fund() {
   const s=createDevGenesis(treasury.address);

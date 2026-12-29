@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {applyBlock,applyBlockAsync,checkSupply,createDevGenesis,generateWallet,generateFastWallet,
@@ -92,19 +93,20 @@ test('funded token vesting is beneficiary locked, reconciles after burns and pro
   c.submit(payer,issue('RED'));
   const id = c.submit(payer,{...stream,symbol:'RED'});
   assert.equal(c.state.tokens.RED.balances[payer.address],1000*UNIT-101);
-  assert.equal(checkCommerce(c.state).tokens.RED,101);
+  const commerce=checkCommerce(c.state);
+  assert.equal(commerce.tokens.RED,101);
   assert.equal(checkCommerce(c.state).oth,0);
   c.submit(worker,claim(id),150);
   const held = tokenHolders(c.state,'RED').find(r=>r.address===worker.address);
-  assert.equal(held.locked,51);
-  assert.equal(held.liquid,50);
-  assert.equal(held.balance,101);
+  assert.equal(fixtureValue(held).locked,51);
+  assert.equal(fixtureValue(held).liquid,50);
+  assert.equal(fixtureValue(held).balance,101);
   c.submit(worker,{type:'burnToken',symbol:'RED',amount:50},151);
   c.submit(worker,claim(id),200);
   assert.equal(c.state.tokens.RED.balances[worker.address],51);
   assert.equal(c.state.tokens.RED.supply,1000*UNIT-50);
-  const claims = tokenActivity(c.state,'RED',c.blocks).filter(e=>e.type==='claimStream');
-  assert.deepEqual(claims.map(e=>e.amount),[51,50]);
+  const claims = tokenActivity(c.state,'RED',c.blocks).filter((e)=>e.type==='claimStream');
+  assert.deepEqual(claims.map((e)=>e.amount),[51,50]);
   assert.equal(tokenMarkets(c.state,c.blocks)[0].locked,0);
   assert.ok(checkSupply(c.state));
 });
@@ -152,7 +154,7 @@ test('stage approval fixes the amount and recipient, restricts ordering, refunds
   assert.throws(()=>send(returned,payer,refund(id)),/settled/);
   const complete = send(send(partial,payer,release(id,2)),payer,release(id,3));
   assert.equal(complete.accounts[worker.address].balance,101);
-  assert.deepEqual(complete.milestones[id].releases.map(x=>x.amount),[33,34,34]);
+  assert.deepEqual(complete.milestones[id].releases.map((x)=>x.amount),[33,34,34]);
   assert.throws(()=>send(complete,payer,refund(id),200),/settled/);
   const corrupt = structuredClone(complete);
   corrupt.milestones[id].releases[0].amount++;

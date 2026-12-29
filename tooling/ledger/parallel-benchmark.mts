@@ -10,7 +10,7 @@ const workers = Math.min(4, availableParallelism());
 const pairs = Math.min(32, Math.floor(count / 2));
 const treasury = generateWallet();
 const wallets = Array.from({length: pairs}, () => [generateWallet(), generateWallet()]);
-const send = (src, n: number, dest, amount = 1) => signTx(src, n, {type: 'transfer', to: dest.address, amount});
+const send = (src:{address:string,publicKey:string,privateKey:string}, n: number, dest:{address:string}, amount = 1) => signTx(src, n, {type: 'transfer', to: dest.address, amount});
 const prior = applyBlock(createGenesis(treasury.address), wallets.map(([a],i) => send(treasury,i+1,a,count)),1,1);
 const txs = Array.from({length: count}, (_,i) => {
   const [src, dest] = wallets[i % pairs];
@@ -20,7 +20,7 @@ const pool = openTransferExecutor({workers});
 const serial = () => applyBlock(prior, txs, 2, 2);
 const parallel = () => pool.run(prior, txs, 2, 2);
 const rounds = 5;
-const timings = {serial: [], experiment: []};
+const timings:Record<string,number[]> = {serial: [], experiment: []};
 try {
   const expected = serial();
   const warm = await parallel();
@@ -36,7 +36,7 @@ try {
       assert.deepEqual(res.state ?? res, expected);
     }
   }
-  const summary = values => {
+  const summary = (values:number[]) => {
     const median = values.toSorted((a: number,b: number) => a - b)[Math.floor(rounds/2)];
     return {medianMilliseconds: +median.toFixed(2), transfersPerSecond: Math.round(count * 1000 / median)};
   };

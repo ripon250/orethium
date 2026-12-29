@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -22,13 +23,13 @@ const reserve = {type:'shieldSend',to:recipient.address,amount:200,delayMs:30_00
 const first = (map) => Object.values(map)[0];
 const contact = {type:'shieldAdd',to:recipient.address};
 const trust = {type:'shieldTrusted',mode:'enable'};
-const getRole = s => acc(s).shield.standby;
+const getRole = (s) => fixtureValue(acc(s).shield).standby;
 const roleAction = (s,type) => ({type,owner:owner.address,id:
-  type==='shieldRecover'?acc(s).shield.incident.id:getRole(s).id});
+  type==='shieldRecover'?fixtureValue(fixtureValue(acc(s).shield).incident).id:fixtureValue(getRole(s)).id});
 const nominate = {type:'shieldNominate',backup:backup.address};
 const setup = send(funded,owner,nominate);
 const enroll = send(setup,backup,roleAction(setup,'shieldEnroll'));
-const freeze = (s) => send(s,backup,roleAction(s,'shieldFreeze'),getRole(s).readyAt);
+const freeze = (s) => send(s,backup,roleAction(s,'shieldFreeze'),fixtureValue(fixtureValue(getRole(s)).readyAt));
 const guardSet = (...keys) => ({type:'guardians',guardians:keys.map(k=>k.address),threshold:2});
 const vote = (target, key) => ({type:'recover',owner:target.address,newKey:key.address});
 const handoff = (s, from, key, accepting=key) => send(send(s,from,{type:'rotate',newKey:key.address}),accepting,
@@ -57,25 +58,25 @@ test('guardian rotation revokes only the changed seat and vote, resets a lost qu
   const claim={type:'claim',owner:owner.address};
   let s=send(funded,owner,guardSet(recipient,agent,bank));
   s=send(send(s,recipient,cast),agent,cast);
-  const before=acc(s).recovery.readyAt;
+  const before=fixtureValue(fixtureValue(acc(s).recovery).readyAt);
   const list=[tx(s,recipient,{type:'rotate',newKey:agent.address}),
     tx(s,agent,{type:'acceptRotation',owner:recipient.address})];
   const changed=await applyBlockAsync(s,list,s.height+1,s.timestamp+1);
   assert.deepEqual(changed,applyBlock(s,list,s.height+1,s.timestamp+1));
   assert.deepEqual(acc(changed).guardians,[agent.address,bank.address]);
   assert.equal(acc(changed).threshold,2);
-  assert.deepEqual(acc(changed).recovery.ballots,{[agent.address]:stranger.address});
-  assert.equal(acc(changed).recovery.readyAt,null);
+  assert.deepEqual(fixtureValue(acc(changed).recovery).ballots,{[agent.address]:stranger.address});
+  assert.equal(fixtureValue(acc(changed).recovery).readyAt,null);
   assert.throws(()=>send(changed,{...agent,address:recipient.address},cast),/authorized guardian/);
   assert.throws(()=>send(changed,stranger,claim,before),/waiting/);
   const rebuilt=send(changed,bank,cast);
   assert.throws(()=>send(rebuilt,stranger,claim,before),/waiting/);
-  const recovered=send(rebuilt,stranger,claim,acc(rebuilt).recovery.readyAt);
+  const recovered=send(rebuilt,stranger,claim,fixtureValue(fixtureValue(acc(rebuilt).recovery).readyAt));
   assert.equal(acc(recovered).controller,stranger.address);
   assert.equal(acc(recovered).requireFast,true);
   assert.equal(acc(recovered).requireHybrid,true);
   const unaffected=handoff(s,bank,backup);
-  assert.equal(acc(unaffected).recovery.readyAt,before);
+  assert.equal(fixtureValue(acc(unaffected).recovery).readyAt,before);
   assert.equal(acc(send(unaffected,stranger,claim,before)).controller,stranger.address);
 });
 
@@ -88,7 +89,7 @@ test('a handed-off seat never revives after rotation back, and losing a seat nev
   const restored=handoff(changed,{...backup,address:recipient.address},recipient,{...recipient,address:bank.address});
   assert.throws(()=>send(restored,recipient,vote(owner,stranger)),/authorized guardian/);
   const reenrolled=send(restored,owner,guardSet(recipient,agent));
-  assert.equal(acc(send(reenrolled,recipient,vote(owner,stranger))).recovery.readyAt,null);
+  assert.equal(fixtureValue(acc(send(reenrolled,recipient,vote(owner,stranger))).recovery).readyAt,null);
 });
 
 test('guardian and standby claims retire affected guardian seats and pending ballots in other accounts',()=>{
@@ -97,9 +98,9 @@ test('guardian and standby claims retire affected guardian seats and pending bal
   const approve=vote(owner,backup);
   const guarded=send(protectBank(funded),owner,guardSet(stranger,agent));
   const ready=send(send(guarded,stranger,approve),agent,approve);
-  const claimed=send(ready,backup,{type:'claim',owner:owner.address},acc(ready).recovery.readyAt);
+  const claimed=send(ready,backup,{type:'claim',owner:owner.address},fixtureValue(fixtureValue(acc(ready).recovery).readyAt));
   const locked=freeze(protectBank(enroll));
-  const emergency=send(locked,backup,roleAction(locked,'shieldRecover'),acc(locked).shield.incident.claimAt);
+  const emergency=send(locked,backup,roleAction(locked,'shieldRecover'),fixtureValue(fixtureValue(acc(locked).shield).incident).claimAt);
   for(const s of [claimed,emergency]){
     assert.equal(acc(s).controller,backup.address);
     assert.deepEqual(acc(s,bank).guardians,[recipient.address]);
@@ -111,7 +112,7 @@ test('guardian and standby claims retire affected guardian seats and pending bal
 test('standby key handoff cancels nomination and vetoes an active claim without ending its freeze',()=>{
   assert.equal(getRole(handoff(enroll,backup,agent)),null);
   const suspended=freeze(handoff(enroll,bank,backup));
-  const {claimAt,endsAt}=acc(suspended).shield.incident;
+  const {claimAt,endsAt}=fixtureValue(fixtureValue(acc(suspended).shield).incident);
   const changed=handoff(suspended,backup,agent);
   const restored=handoff(changed,{...agent,address:backup.address},backup,{...backup,address:bank.address});
   assert.throws(()=>send(restored,backup,roleAction(restored,'shieldRecover'),claimAt),/unopposed/);
@@ -149,7 +150,7 @@ test('reservation debits once, cancellation returns principal only before maturi
   const cancel={type:'shieldCancel',id};
   assert.throws(()=>send(s,recipient,cancel),/sender/);
   assert.throws(()=>send(s,owner,cancel,releaseAt),/before/);
-  const c=send(s,owner,cancel,releaseAt-1);
+  const c=send(s,owner,cancel,fixtureValue(releaseAt)-1);
   assert.equal(acc(c).balance,10_000);
   assert.equal(acc(c).spentToday,200);
   assert.equal(first(c.shieldSends).status,'cancelled');
@@ -162,7 +163,7 @@ test('release at maturity is bound to the original target, reconciles supply and
   const s=send(funded,owner,reserve);
   const {id,releaseAt}=first(s.shieldSends);
   const action={type:'shieldRelease',id};
-  assert.throws(()=>send(s,recipient,action,releaseAt-1),/Waiting/);
+  assert.throws(()=>send(s,recipient,action,fixtureValue(releaseAt)-1),/Waiting/);
   assert.throws(()=>send(s,stranger,action,releaseAt),/recipient/);
   assert.throws(()=>send(s,recipient,{...action,to:stranger.address},releaseAt),/fields/);
   for (const w of [owner,recipient]) {
@@ -175,7 +176,9 @@ test('release at maturity is bound to the original target, reconciles supply and
     assert.throws(()=>checkSupply(final),/settlement/);
   }
   const corrupt=structuredClone(s);
-  first(corrupt.shieldSends).amount++;
+  const sendRecord=first(corrupt.shieldSends);
+  assert(typeof sendRecord.amount==='number');
+  sendRecord.amount++;
   assert.throws(()=>checkSupply(corrupt),/supply/);
 });
 
@@ -200,7 +203,7 @@ test('trusted mode honors exact activation and exit boundaries and forbids indir
     await assert.rejects(pool.run(s,batch,s.height+1,s.timestamp+1),/trusted recipient/);
   } finally {await pool.close();}
   s=send(s,owner,{type:'shieldTrusted',mode:'schedule'});
-  const {readyAt,id}=acc(s).shield.exit;
+  const {readyAt,id}=fixtureValue(fixtureValue(acc(s).shield).exit);
   const disable={type:'shieldTrusted',mode:'disable',id};
   assert.throws(()=>send(s,owner,disable,readyAt-1),/24 hours/);
   const cancelled=send(s,owner,{...disable,mode:'cancel'});
@@ -228,12 +231,12 @@ test('standby enrollment and freeze require independent approval, active nominat
   assert.throws(()=>send(setup,agent,accept),/nominated/);
   assert.throws(()=>send(setup,backup,accept,setup.timestamp+DAY),/within/);
   assert.throws(()=>send(setup,backup,roleAction(setup,'shieldFreeze')),/24 hours/);
-  assert.throws(()=>send(enroll,backup,roleAction(enroll,'shieldFreeze'),getRole(enroll).readyAt-1),/24 hours/);
+  assert.throws(()=>send(enroll,backup,roleAction(enroll,'shieldFreeze'),fixtureValue(fixtureValue(getRole(enroll)).readyAt)-1),/24 hours/);
   const confirmed=freeze(enroll);
   assert.throws(()=>send(confirmed,owner,pay(recipient)),/suspension/);
   assert.throws(()=>send(confirmed,owner,{type:'shieldRetire',id:accept.id}),/suspension/);
   assert.throws(()=>send(confirmed,backup,roleAction(confirmed,'shieldFreeze')),/once/);
-  const {endsAt,id}=acc(confirmed).shield.incident;
+  const {endsAt,id}=fixtureValue(fixtureValue(acc(confirmed).shield).incident);
   const veto=send(confirmed,owner,{type:'shieldVeto',id});
   assert.throws(()=>send(veto,backup,roleAction(veto,'shieldRecover'),endsAt-1),/unopposed/);
   assert.throws(()=>send(veto,owner,pay(recipient),endsAt-1),/suspension/);
@@ -249,7 +252,7 @@ test('emergency freeze blocks third-party debits, takeover requires the second d
   s=send(s,owner,{type:'createToken',name:'Test',symbol:'XW',supply:40});
   s=send(s,owner,{type:'approveToken',symbol:'XW',spender:agent.address,amount:20,expiresAt:40*DAY,expected:0});
   s=freeze(s);
-  const {claimAt,endsAt}=acc(s).shield.incident;
+  const {claimAt,endsAt}=fixtureValue(fixtureValue(acc(s).shield).incident);
   assert.throws(()=>send(s,agent,{type:'spend',id:first(s.grants).id,amount:10}),/suspended/);
   assert.throws(()=>send(s,agent,{type:'relay',id:first(s.sponsorships).id,to:recipient.address,amount:10}),/suspended/);
   assert.throws(()=>send(s,agent,{type:'transferFromToken',owner:owner.address,to:recipient.address,symbol:'XW',amount:10,expected:1}),/suspended/);
@@ -273,8 +276,8 @@ test('rotating controllers preserves contact-only restrictions and invalidates a
   s=send(s,owner,{type:'rotate',newKey:stranger.address});
   s=send(s,stranger,{type:'acceptRotation',owner:owner.address});
   assert.equal(getRole(s),null);
-  assert.deepEqual(acc(s).shield.contacts,{});
-  assert.equal(acc(s).shield.restricted,true);
+  assert.deepEqual(fixtureValue(acc(s).shield).contacts,{});
+  assert.equal(fixtureValue(acc(s).shield).restricted,true);
   assert.throws(()=>send(s,{...stranger,address:owner.address},pay(recipient)),/trusted recipient/);
 });
 
@@ -284,11 +287,11 @@ test('completed guardian and standby recovery retire old multisig proposals befo
   s=send(s,owner,{type:'proposePayment',vault,to:recipient.address,amount:100});
   const id=first(s.payments).id;
   const frozen=freeze(s);
-  const standby=send(frozen,backup,roleAction(frozen,'shieldRecover'),acc(frozen).shield.incident.claimAt);
+  const standby=send(frozen,backup,roleAction(frozen,'shieldRecover'),fixtureValue(fixtureValue(acc(frozen).shield).incident).claimAt);
   let guarded=send(s,owner,guardSet(bank,recipient));
   guarded=send(guarded,bank,vote(owner,stranger));
   guarded=send(guarded,recipient,vote(owner,stranger));
-  const recovered=send(guarded,stranger,{type:'claim',owner:owner.address},acc(guarded).recovery.readyAt);
+  const recovered=send(guarded,stranger,{type:'claim',owner:owner.address},fixtureValue(fixtureValue(acc(guarded).recovery).readyAt));
   for(const state of [standby,recovered]){
     assert.equal(state.payments[id].status,'cancelled');
     assert.throws(()=>send(state,agent,{type:'approvePayment',id}),/closed/);
@@ -329,7 +332,7 @@ test('browser suite 03 reservations verify against an independently pinned nativ
     append(tx(state,recipient,{type:'shieldRelease',id:instruction.id}),30_002);
     assert.equal(acc(state,wallet).balance,300);
     assert.equal(acc(state,recipient).balance,200);
-    const tip=blocks.at(-1).hash;
+    const tip=fixtureValue(blocks.at(-1)).hash;
     const snapshot={format:'OTH-SNAPSHOT-3',keys,genesis,blocks,state,tip};
     assert.equal(verifySnapshot(snapshot,pin).transactions,3);
     assert.deepEqual(verifyTip(snapshot,blocks.at(-1),pin,tip),{votes:4,signatures:8,hybrid:true});
@@ -338,7 +341,7 @@ test('browser suite 03 reservations verify against an independently pinned nativ
     altered.state.shieldSends[instruction.id].amount++;
     assert.throws(()=>verifySnapshot(altered,pin),/state mismatch/);
     const stale=structuredClone(blocks.at(-1));
-    stale.votes.splice(2);
+    fixtureValue(stale).votes.splice(2);
     assert.throws(()=>verifyTip(snapshot,stale,pin,tip),/certificate/);
   } finally {wallet.secretKey.fill(0);}
 });

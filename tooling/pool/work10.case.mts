@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -24,7 +25,7 @@ test('pool work targets retain previous assignments across upgrade, policy chang
   }
   for(const value of [12,17,13.1,'13'])assert.throws(()=>weight(value));
   const temp=tmp();
-  let pool;
+  let pool:Awaited<ReturnType<typeof coordinator>>|undefined|null;
   try{
     const network=random();
     const mock={status:()=>({network,validatorSuite:4,height:1,epoch:0,emission:{canMine:true}}),account:(address: string)=>({address,nonce:0})};
@@ -43,7 +44,7 @@ test('pool work targets retain previous assignments across upgrade, policy chang
     const oversized=new Array(257);
     oversized.slice=()=>assert.fail('Length check must precede copying');
     await assert.rejects(pool.submit(worker.token,{round:old.round,start:old.start,shares:oversized}),/Invalid response/);
-    const callerShares=[];
+    const callerShares:number[]=[];
     const pending=pool.submit(worker.token,{round:old.round,start:old.start,shares:callerShares});
     callerShares.push(old.start+old.count);
     assert.equal((await pending).accepted,0);
@@ -62,29 +63,29 @@ test('pool work targets retain previous assignments across upgrade, policy chang
     assert.equal(pool.stats(worker.token).mode,'auto');
     while(n<next.start+65536&&(!easy(n)||hard(n)))n++;
     if(n<next.start+65536)await assert.rejects(pool.submit(worker.token,{round:next.round,start:next.start,shares:[n]}),/Invalid share/);
-    assert.throws(()=>pool.setTarget('slow',17));
-    assert.throws(()=>pool.setTarget('unregistered',13));
-    assert.throws(()=>pool.stats(random()));
+    assert.throws(()=>fixtureValue(pool).setTarget('slow',17));
+    assert.throws(()=>fixtureValue(pool).setTarget('unregistered',13));
+    assert.throws(()=>fixtureValue(pool).stats(random()));
     // A round must still commit to its original address, nonce and epoch
     // before a worker can retrieve it or the operator can approve a claim.
     const records=new DatabaseSync(join(temp.path,'pool.sqlite'));
     try{
       records.prepare('UPDATE rounds SET epoch=epoch+1 WHERE id=?').run(old.round);
-      assert.throws(()=>pool.report(old.round),/Invalid stored mining round/);
-      assert.throws(()=>pool.reviewAutomatic(),/Invalid stored mining round/);
+      assert.throws(()=>fixtureValue(pool).report(old.round),/Invalid stored mining round/);
+      assert.throws(()=>fixtureValue(pool).reviewAutomatic(),/Invalid stored mining round/);
       records.prepare('UPDATE rounds SET epoch=epoch-1 WHERE id=?').run(old.round);
       records.prepare('UPDATE rounds SET baseline=-1 WHERE id=?').run(old.round);
-      assert.throws(()=>pool.report(old.round),/Invalid pool counter/);
+      assert.throws(()=>fixtureValue(pool).report(old.round),/Invalid pool counter/);
       records.prepare('UPDATE rounds SET baseline=0 WHERE id=?').run(old.round);
-      assert.equal(pool.report(old.round).latest.round,old.round);
+      assert.equal(fixtureValue(pool.report(old.round).latest).round,old.round);
     }finally{records.close()}
     pool.revoke('slow');
-    assert.throws(()=>pool.stats(worker.token));
+    assert.throws(()=>fixtureValue(pool).stats(worker.token));
   }finally{pool?.close();temp.remove()}
 });
 test('mixed targets settle by work units and a dual-signed paid statement verifies offline and against certified blocks', {timeout:90000},async()=>{
   const temp=tmp(),password=random(),dir=join(temp.path,'pool');
-  let app,pool,service;
+  let app,pool:Awaited<ReturnType<typeof coordinator>>|undefined|null,service;
   try{
     app=await start({dir:join(temp.path,'chain'),password:random(),hybridValidators:4,port:0});
     const node=new Orethium(app.url);
@@ -98,7 +99,7 @@ test('mixed targets settle by work units and a dual-signed paid statement verifi
     assert.equal(ticket.format,'OTH-POOL-2');
     const {round}=ticket;
     const pin=(await node.block(0)).hash;
-    assert.throws(()=>pool.receipt(round,password),/confirmed/);
+    assert.throws(()=>fixtureValue(pool).receipt(round,password),/confirmed/);
     // Guarantee a visible 13-bit contribution alongside 15-bit work.
     for(let i=0;i<12;i++){
       const t=await low.job();
@@ -122,25 +123,25 @@ test('mixed targets settle by work units and a dual-signed paid statement verifi
     const stat=await high.stats();
     assert(stat.shares>0&&stat.units===4*stat.shares&&stat.assigned===stat.returned);
     const plan=(await pool.settle(round,password)).latest;
-    assert.equal((await high.status()).claimId,plan.claimId);
-    const actual=(await pool.settle(round,password,plan.approval)).latest;
-    assert.equal(actual.phase,'paid');
+    assert.equal((await high.status()).claimId,fixtureValue(plan).claimId);
+    const actual=(await pool.settle(round,password,fixtureValue(plan).approval)).latest;
+    assert.equal(fixtureValue(actual).phase,'paid');
     const workerStatus=await low.status();
-    assert.equal(workerStatus.paymentId,actual.paymentId);
-    assert.equal(workerStatus.forAddress,actual.payments.find(p=>p.to===b.payout).amount);
-    assert.equal(actual.counts.find(x=>x.to===a.payout).count,stat.units);
-    assert.equal(actual.counts.find(x=>x.to===b.payout).count,1);
+    assert.equal(workerStatus.paymentId,fixtureValue(actual).paymentId);
+    assert.equal(workerStatus.forAddress,fixtureValue(actual).payments.find((p:{to:string})=>p.to===b.payout).amount);
+    assert.equal(fixtureValue(fixtureValue(actual).counts.find(x=>x.to===a.payout)).count,stat.units);
+    assert.equal(fixtureValue(fixtureValue(actual).counts.find(x=>x.to===b.payout)).count,1);
     const receipt=pool.receipt(round,password);
     const expected={from,network,round};
     const offline=verifyReceipt(receipt,expected);
     assert.equal(offline.certifiedInclusion,false);
-    assert.deepEqual(offline.payments,actual.payments);
+    assert.deepEqual(offline.payments,fixtureValue(actual).payments);
     assert.equal(offline.units,stat.units+1);
     for(const privateValue of [a.token,b.token,password,'"high"','"low"'])assert(!JSON.stringify(receipt).includes(privateValue));
     const inputs={pin,origins:[app.url],claimHeight:1,paymentHeight:2};
     const confirmed=await confirmReceipt(receipt,expected,inputs);
     assert(confirmed.certifiedInclusion);
-    assert.equal(confirmed.paymentId,actual.paymentId);
+    assert.equal(confirmed.paymentId,fixtureValue(actual).paymentId);
     await assert.rejects(confirmReceipt(receipt,expected,{...inputs,pin:random()}));
     for(const position of [10,5000]){
       const bytes=Buffer.from(receipt.signature,'base64');bytes[position]^=1;

@@ -1,3 +1,6 @@
+type QkdStatus={id:number,hash:string,height:number,ready:boolean,links:number[],validatorSuite:number,group:string,qkd:{required:boolean,received:number,failures:number}};
+type QkdPeer={id:number,dir:string,port:number,password:string,url:string,job:{child:import('node:child_process').ChildProcess,error:string,done?:Promise<number|null>}|null};
+import {fixtureValue} from '../tools/fixture.mjs';
 // A software-only KME fixture. All sockets bind to IPv4 loopback. Every
 // certificate, wallet and simulated key exists only for this test.
 import assert from 'node:assert/strict';
@@ -24,7 +27,7 @@ import {committee,verifyCertificate} from '../network/protocol.mjs';
 const host='127.0.0.1';
 const serverFile=fileURLToPath(new URL('../network/server.mjs',import.meta.url));
 const certFile=fileURLToPath(new URL('./qkd-test-certs.ps1',import.meta.url));
-const listen=async server=>{server.listen(0,host);await once(server,'listening');return server.address().port;};
+const listen=async (server:import('node:net').Server)=>{server.listen(0,host);await once(server,'listening');const info=server.address();assert(info && typeof info!=='string');return info.port;};
 
 function certificates(dir: string) {
   execFileSync('pwsh',['-NoProfile','-NonInteractive','-File',certFile,dir],{windowsHide:true});
@@ -38,15 +41,15 @@ async function fixture(t: import('node:test').TestContext,count=4) {
   const registry=new Map();
   const log={enc:0,dec:0,status:0,ids:new Set(),mismatched:new Map(),matched:new Set()};
   let fault='';
-  const children=new Set<import("node:child_process").ChildProcess>(),ports=[];
-  let kme;
+  const children=new Set<import("node:child_process").ChildProcess>(),ports:import('node:net').Server[]=[];
+  let kme:ReturnType<typeof createServer>|undefined;
   t.after(async()=>{
     await Promise.all([...children].map(async child=>{
       if (child.exitCode===null && child.signalCode===null) {
         const done=once(child,'close');child.kill();await done;
       }
     }));
-    if (kme?.listening) await new Promise(resolve=>kme.close(resolve));
+    if (kme?.listening) await new Promise(resolve=>fixtureValue(kme).close(resolve));
     for (const port of ports) if(port.listening) port.close();
     temp.remove();
   });
@@ -62,14 +65,14 @@ async function fixture(t: import('node:test').TestContext,count=4) {
   }
   kme=createServer({key:files('0-key.pem'),cert,ca:files('ca.pem'),minVersion:'TLSv1.3',
     requestCert:true,rejectUnauthorized:true},async(req,res)=>{
-    const send=(data,status=200)=>{
+    const send=(data:unknown,status=200)=>{
       res.writeHead(status,{'content-type':'application/json'});
       res.end(JSON.stringify(data));
     };
     if(!(req.socket instanceof TLSSocket)||!req.socket.authorized)return send({},401);
     const self=req.socket.getPeerCertificate().subject.CN;
     if(typeof self!=='string'||!saes.includes(self))return send({},401);
-    const path=/^\/api\/v1\/keys\/(sae-[1-7])\/(status|enc_keys|dec_keys)$/.exec(req.url);
+    const path=/^\/api\/v1\/keys\/(sae-[1-7])\/(status|enc_keys|dec_keys)$/.exec(fixtureValue(req.url));
     if(!path || !saes.includes(path[1]) || self===path[1])return send({},400);
     const [,other,operation]=path;
     if(fault==='offline')return send({message:'private diagnostic'},503);
@@ -164,11 +167,11 @@ test('seven-seat SAE roster rejects a four-seat configuration and authenticates 
   } finally {from.close();to.close();}
 });
 
-async function enroll(f) {
+async function enroll(f:Awaited<ReturnType<typeof fixture>>) {
   const reserve=async()=>{
     const listener=tcp(socket=>socket.destroy());f.ports.push(listener);return listen(listener);
   };
-  const peers=[];
+  const peers:QkdPeer[]=[];
   for(let id=1;id<=4;id++) {
     const dir=join(f.root,'validator-'+id);
     const password=randomBytes(20).toString('hex');
@@ -184,7 +187,7 @@ async function enroll(f) {
   await Promise.all(f.ports.map(s=>new Promise(resolve=>s.close(resolve))));
   return {peers,treasury,network};
 }
-function start(f,p,qkd=true) {
+function start(f:Awaited<ReturnType<typeof fixture>>,p:QkdPeer,qkd=true) {
   const args=[serverFile,'serve',p.dir,...(qkd?['--qkd-endpoint',f.endpoint]:[])];
   const child=spawn(process.execPath,args,{stdio:['pipe','pipe','pipe'],windowsHide:true});
   f.children.add(child);
@@ -197,12 +200,12 @@ function start(f,p,qkd=true) {
   p.job=job;
   return job;
 }
-async function views(peers,accept,limit=15000) {
+async function views(peers:QkdPeer[],accept:(records:QkdStatus[])=>boolean,limit=15000) {
   const start=Date.now();
   let records;
   while(Date.now()-start<limit){
-    for(const p of peers) assert.equal(p.job.child.exitCode,null,p.job.error);
-    records=await Promise.all(peers.map(p=>fetch(p.url+'/status',{signal:AbortSignal.timeout(1500)})
+    for(const p of peers){assert(p.job);assert.equal(p.job.child.exitCode,null,p.job.error);}
+    records=await Promise.all(peers.map((p:QkdPeer)=>fetch(p.url+'/status',{signal:AbortSignal.timeout(1500)})
       .then(r=>r.json()).catch(()=>null)));
     if(records.every(Boolean) && accept(records)) return records;
     await wait(100);
@@ -233,20 +236,20 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   assert.equal(await noFlag.done,1);
   assert.match(noFlag.error,/QKD is required/);
   for(const p of peers)start(f,p);
-  const all=records=>records.every(v=>v.ready && v.links.length===3 && v.validatorSuite===FAST &&
+  const all=(records:QkdStatus[])=>records.every(v=>v.ready && v.links.length===3 && v.validatorSuite===FAST &&
     v.qkd.required && v.group==='X25519MLKEM768');
   const statuses=await views(peers,all);
   assert.equal(statuses.reduce((n,v)=>n+v.qkd.received,0),6);
   assert.equal(f.log.ids.size,6);
   async function restart() {
-    peers[3].job.child.kill();
-    await peers[3].job.done;
-    await views(peers.slice(0,3),records=>records.every(v=>!v.links.includes(4)));
+    fixtureValue(peers[3].job).child.kill();
+    await fixtureValue(peers[3].job).done;
+    await views(peers.slice(0,3),(records:QkdStatus[])=>records.every(v=>!v.links.includes(4)));
     start(f,peers[3]);
   }
   f.setFault('offline');
   await restart();
-  const blocked=await views(peers,records=>records.slice(0,3).every(v=>v.qkd.failures>0));
+  const blocked=await views(peers,(records:QkdStatus[])=>records.slice(0,3).every(v=>v.qkd.failures>0));
   assert.equal(blocked[3].ready,false);
   assert.deepEqual(blocked[3].links,[]);
   assert.equal(f.log.ids.size,6);
@@ -255,7 +258,7 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   const expected=new Set(['sae-1','sae-2','sae-3']);
   // Retries are asynchronous. Require a distinct failed exchange with each
   // peer, even if the first peer has already retried more than once.
-  await views(peers,records=>new Set(f.log.mismatched.values()).size===3 &&
+  await views(peers,(records:QkdStatus[])=>new Set(f.log.mismatched.values()).size===3 &&
     records[3].qkd.received>=f.log.mismatched.size,30000);
   assert.deepEqual(new Set(f.log.mismatched.values()),expected);
   await wait(300);
@@ -269,7 +272,7 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   const {keys,validatorSuite}=await (await fetch(peers[3].url+'/committee')).json();
   assert.equal(validatorSuite,FAST);
   const voters=committee(keys);
-  assert(voters.every(v=>v.tag===FAST));
+  assert(voters.every((v:{tag:number})=>v.tag===FAST));
   const recipient=generateEnvelopeWallet(HYBRID);
   for(const [height,sender,to] of /** @type {const} */ ([[1,treasury,recipient],[2,recipient,treasury]]) as const) {
     const tx=signTx(sender,1,{network,type:'transfer',amount:1_000_000,to:to.address});
@@ -280,9 +283,9 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
       if(committed.status!==503)break;
       await wait(100);
     }
-    assert.equal(committed.status,200);
-    const result=await committed.json();
-    await views(peers,records=>all(records) && records.every(v=>v.hash===result.hash && v.height===height));
+    assert.equal(fixtureValue(committed).status,200);
+    const result=await fixtureValue(committed).json();
+    await views(peers,(records:QkdStatus[])=>all(records) && records.every(v=>v.hash===result.hash && v.height===height));
     const block=await (await fetch(peers[3].url+'/block/'+height)).json();
     assert.equal(block.votes.length,4);
     verifyCertificate(voters,block);

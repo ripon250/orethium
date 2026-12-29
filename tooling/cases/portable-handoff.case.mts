@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -35,7 +36,7 @@ const examples=[
 const request=<A extends object>(action:A,sender:string=from)=>({
   format:'OTH-REQUEST-1',chainId:'orethium-local-1',from:sender,nonce:1,action:{...action,network}
 });
-const read=(action,allowExtended=true)=>readHandoff(request(action),from,validAddress,allowExtended);
+const read=(action:object,allowExtended=true)=>readHandoff(request(action),from,validAddress,allowExtended);
 
 test('all offline actions have exact fields and an independent immutable review snapshot',()=>{
   for(const action of examples){
@@ -44,13 +45,13 @@ test('all offline actions have exact fields and an independent immutable review 
     assert.deepEqual(review,input);
     assert.notEqual(review.action,input.action);
     if(action.type==='multiTransfer'){
-      input.action.payments[0].amount++;
-      assert.equal(review.action.payments[0].amount,4);
+      fixtureValue(input.action.payments)[0].amount++;
+      assert.equal(fixtureValue(review.action.payments)[0].amount,4);
     }
     assert.throws(()=>read({...action,unreviewed:true}));
     for(const name of Object.keys(action)){
       if(name==='memo')continue;
-      const incomplete={...action};
+      const incomplete:Record<string,unknown>={...action};
       delete incomplete[name];
       assert.throws(()=>read(incomplete));
     }
@@ -85,11 +86,11 @@ test('all 28 extended form choices produce the exact action reviewed on the devi
   assert.equal(examples.length,30);
   const extended=examples.slice(2);
   assert.deepEqual(Object.keys(handoffFields).sort(),extended.map(action=>action.type).sort());
-  const toUnits=value=>Math.round(Number(value)*1e6);
+  const toUnits=(value:string)=>Math.round(Number(value)*1e6);
   for(const action of extended){
     const {type,...values}=action;
     assert(isHandoffOption(type));
-    const data={offlineAction:type};
+    const data:Record<string,string>={offlineAction:type};
     for(const [key,value] of Object.entries(values))
       data[key]=key==='yes'?(value?'yes':'no'):key==='amount'?String(value/1e6):String(value);
     const draft=handoffInput(data,network,toUnits);

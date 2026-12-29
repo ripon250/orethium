@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 import { miningChallenge, validProof } from '../ledger/mining.mjs';
 import qrReader from 'jsqr';
 const jsQR = 'default' in qrReader ? qrReader.default : qrReader;
@@ -46,7 +47,7 @@ try {
     }, route);
     await visible('h1');
   };
-  const fill = async (op: string, values = {}) => {
+  const fill = async (op: string, values:Record<string,string> = {}) => {
     const f = p.locator(`form[data-op="${op}"]`).first();
     for (const [name, v] of Object.entries(values)) {
       const input = f.locator(`[name="${name}"]`);
@@ -63,7 +64,7 @@ try {
     await act('confirm');
     await done();
   };
-  const send = async (op: string, d) => {
+  const send = async (op: string, d:Record<string,string>) => {
     await fill(op, d);
     await confirm();
   };
@@ -74,7 +75,7 @@ try {
     await fill('create', { password, repeat: password });
     await p.locator('dialog[open]').waitFor({ state: 'hidden' });
     await visible('[data-do=send]');
-    const address = await p.locator('.balancecard [title]').getAttribute('title');
+    const address = fixtureValue(await p.locator('.balancecard [title]').getAttribute('title'));
 
     assert(validAddress(address),'Expected a valid mixed-case OTH address');
     return address;
@@ -115,21 +116,21 @@ try {
     await p.locator('#schedule-export').click();
     const exported = JSON.parse(readFileSync(await (await download).path(), 'utf8'));
     assert.equal(exported.eras.length, 25);
-    assert.equal(exported.eras.reduce((n: number, e) => n + e.budget, 0), emission.mineable);
+    assert.equal(exported.eras.reduce((n: number, e:{budget:number}) => n + e.budget, 0), emission.mineable);
     assert.equal(exported.premine, emission.premine);
     results.schedule = { eras: exported.eras.length, checkedEras: [1,2,24,25], export: true };
     const label = () => p.locator('#rig-label').innerText();
     await p.evaluate(() => {
-      document.getElementById('minestart').click();
-      document.getElementById('minestop').click();
+      document.getElementById('minestart')!.click();
+      document.getElementById('minestop')!.click();
     });
     assert.match(await label(), /stopped/i);
     for (const mode of ['cpu','gpu']) {
       await p.locator('[data-miner='+mode+']').click();
       const before=await rpc.account(a),net=await rpc.status();
       await p.locator('#minestart').click();
-      await p.waitForFunction(()=>+document.getElementById('mine-count').textContent>=2 ||
-        document.querySelector('.minewrap').getAttribute('data-active')==='false',null,{timeout:90000});
+      await p.waitForFunction(()=>+document.getElementById('mine-count')!.textContent>=2 ||
+        document.querySelector('.minewrap')!.getAttribute('data-active')==='false',null,{timeout:90000});
       assert.equal(await p.locator('#mine-count').innerText(),'2',await p.locator('#minehint').innerText());
       await p.locator('#minestop').click();
       assert.equal(await p.locator('dialog[open]').count(),0);
@@ -149,9 +150,9 @@ try {
     await p.locator('[data-miner=phone]').click();
     await p.locator('#workqr[src]').waitFor();
     const img = PNG.sync.read(
-      Buffer.from((await p.locator('#workqr').getAttribute('src')).split(',')[1], 'base64'),
+      Buffer.from(fixtureValue((await p.locator('#workqr').getAttribute('src'))).split(',')[1], 'base64'),
     );
-    const work = JSON.parse(jsQR(new Uint8ClampedArray(img.data), img.width, img.height).data);
+    const work = JSON.parse(fixtureValue(jsQR(new Uint8ClampedArray(img.data), img.width, img.height)).data);
     assert.deepEqual(work, {
       format: 'OTH-WORK-1',
       network: (await rpc.status()).network,
@@ -165,7 +166,7 @@ try {
     while (validProof(hash, bad)) bad++;
     await p.locator('#solution').fill(String(bad));
     await p.locator('#mineclaim').click();
-    await p.waitForFunction(() => /invalid proof/i.test(document.querySelector('#toast').textContent));
+    await p.waitForFunction(() => /invalid proof/i.test(document.querySelector('#toast')!.textContent));
     assert.equal((await rpc.account(a)).nonce, 4);
     results.badReturnRejected = true;
     const phone = await browser.newPage({
@@ -207,16 +208,16 @@ try {
     await p.locator('#workqr[src]').waitFor();
     const paired=await browser.newPage({viewport:{width:390,height:844}});
     await paired.goto(new URL('../miners/phone.html',import.meta.url).href);
-    const pairing=Buffer.from((await p.locator('#workqr').getAttribute('src')).split(',')[1],'base64');
+    const pairing=Buffer.from(fixtureValue((await p.locator('#workqr').getAttribute('src'))).split(',')[1],'base64');
     await paired.locator('#file').setInputFiles({name:'pair.png',mimeType:'image/png',buffer:pairing});
     await paired.locator('#review').waitFor({timeout:8000});
     assert.equal(await paired.locator('#recipient').textContent(),a);
     await paired.locator('#start').click();
     try{
-      await paired.waitForFunction(()=>document.getElementById('claims').textContent==='2'||
-        document.getElementById('start').matches(':enabled'),null,{timeout:110000});
+      await paired.waitForFunction(()=>document.getElementById('claims')!.textContent==='2'||
+        document.getElementById('start')!.matches(':enabled'),null,{timeout:110000});
       assert.equal(await paired.locator('#claims').innerText(),'2');
-      await p.waitForFunction(()=>/waiting/i.test(document.getElementById('rig-label').textContent));
+      await p.waitForFunction(()=>/waiting/i.test(document.getElementById('rig-label')!.textContent));
       assert.equal(await p.locator('.minewrap').getAttribute('data-active'),'true');
       assert.equal((await rpc.account(a)).mined,emission.unlocked);
       assert.equal((await rpc.status()).emission.canMine,false);
@@ -238,7 +239,7 @@ try {
     await signup.locator('[name="focus"]').selectOption('wallet');
     await signup.locator('[type=submit]').first().click();
     await p.waitForFunction(() =>
-      document.querySelector('#community-list').textContent.includes('Test reviewer'),
+      document.querySelector('#community-list')!.textContent.includes('Test reviewer'),
     );
     assert.equal((await rpc.request('community')).revision, 1);
     results.communityIntake = true;
@@ -251,7 +252,7 @@ try {
     await p.locator('#drill').click();
     await p.locator('#testnow').click();
     await p.waitForFunction(
-      () => /test passed/i.test(document.getElementById('drillnote').innerText),
+      () => /test passed/i.test(document.getElementById('drillnote')!.innerText),
       null,
       { timeout: 80000 },
     );

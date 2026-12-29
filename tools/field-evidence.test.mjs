@@ -20,20 +20,21 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const file = (name) => join(temp.path, name);
     const json = (name, data) => writeFileSync(file(name), JSON.stringify(data));
     const key = () => generateBundle(FAST);
-    const signer = pair => envelopeSigner(FAST, pair.publicKey, pair.privateKey);
+    const signer = (pair) => envelopeSigner(FAST, pair.publicKey, pair.privateKey);
     const network = randomBytes(32).toString('hex');
     const peers = Array.from({length:4}, key);
     const testers = Array.from({length:3}, key);
     const owner = generateFastWallet();
     const tx = signTx(owner, 1, {type:'transfer', network, to:generateFastWallet().address, amount:1, memo:'Trial'});
+    assert('id' in tx && typeof tx.id==='string');
     const parent = {height:4, hash:randomBytes(32).toString('hex'), timestamp:Date.now()-1000};
-    const {block:body} = buildBlock(parent, {}, [tx], Date.now(), state => state);
+    const {block:body} = buildBlock(parent, {}, [tx], Date.now(), (state) => state);
     const votes = peers.slice(0,3).map((pair,i) => ({id:i+1,
       signature:signer(pair).sign(voteBytes(i+1,body.hash))}));
     const block = {...body,votes};
     const artifact = randomBytes(140000);
     const artifactSHA256 = createHash('sha256').update(artifact).digest('hex');
-    const context = {format:'OTH-FIELD-1',build:21,manifestSHA256:manifest().sha256,
+    const context = {format:'OTH-FIELD-1',build:22,manifestSHA256:manifest().sha256,
       challenge:randomBytes(32).toString('hex'),expiresAt:Date.now()+600000,
       network, prevHash:parent.hash, height:5, transaction:tx.id, committee:peers.map(pair=>pair.publicKey),
       reviewers:testers.map(({publicKey},i)=>({id:'r0'+i,role:i===2?'android':'host',publicKey,artifactSHA256}))};
@@ -71,7 +72,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const reviewers = context.reviewers.map(row=>({...row}));
     reviewers[1].publicKey = reviewers[0].publicKey;
     for (const edit of [
-      {reviewers}, {build:20}, {expiresAt:Date.now()-1}, {challenge:randomBytes(32).toString('hex')},
+      {reviewers}, {build:21}, {expiresAt:Date.now()-1}, {challenge:randomBytes(32).toString('hex')},
       {manifestSHA256:network}, {prevHash:network}, {network:parent.hash},
       {committee:[...context.committee.slice(0,3),generateBundle(3).publicKey]},
     ]) {

@@ -1,3 +1,12 @@
+export interface DrillStatus {
+  id:number; height:number; hash:string; links:number[]; ready:boolean; quorum:number;
+  network:string; identity:string; pin:string; generation:number; nextLeader:number;
+  peerHost:string; apiHost:string; scope:string; scopedFiles:boolean; qkd:{required:boolean};
+  validatorCount:number; validatorSuite:number; protocol:string; group:string; cipher:string;
+  participation:{automatic:boolean; start:number; submitted:number;members:number[]};
+  traffic:{pulled:number; [metric:string]:number}; pending:unknown;
+}
+import {fixtureValue} from '../tools/fixture.mjs';
 // Disposable independent-server drill. The client sees the same public
 // committee, HTTP receipts and blocks as any other loopback client.
 import assert from 'node:assert/strict';
@@ -31,7 +40,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
   const base=directory.path;
   /** @type {{id:number,dir:string,password:string,port?:number,apiPort?:number,url?:string,pin?:string,job?:ReturnType<typeof launch> | null}[]} */
   const peers:{id:number,dir:string,password:string,port?:number,apiPort?:number,url?:string,pin?:string,job?:ReturnType<typeof launch> | null}[]=ids.map(id=>({id,dir:join(base,'server-'+id),password:randomBytes(32).toString('base64url')}));
-  const held=[],active=new Set<import("node:child_process").ChildProcess>();
+  const held:import('node:net').Server[]=[],active=new Set<import("node:child_process").ChildProcess>();
   const read=(path: string)=>JSON.parse(readFileSync(path,'utf8'));
   const host='127.0.0.1';
   function assertDual(encoded: string) {
@@ -53,7 +62,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
   async function releasePorts() {
     await Promise.all(held.splice(0).map(s=>new Promise(done=>s.close(done))));
   }
-  function launch(args:string[],password:string,home?:string) {
+  function launch(args:string[],password:string|null|undefined,home?:string) {
     const modules=['network','ledger','transport','runtime','services/vault.mjs','web/tiers.js','web/publication.js','web/safe-intent.js','web/envelope.js','package.json'];
     const flags=home ? ['--permission','--allow-worker',...modules.map(m=>'--allow-fs-read='+join(source,m)),
       '--allow-fs-read='+home,'--allow-fs-write='+home] : [];
@@ -69,7 +78,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
     child.stdin.end(password ? password+'\n' : '');
     return {child,done,output};
   }
-  async function command(args:string[],password?:string,expectedError?:RegExp) {
+  async function command(args:string[],password?:string|null,expectedError?:RegExp) {
     const {child,done,output}=launch(args,password);
     const timer=setTimeout(()=>child.kill(),30000);
     const code=await done;
@@ -82,8 +91,8 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
     assert.equal(code,0,output.error);
     return JSON.parse(output.text);
   }
-  async function start(p) {
-    const args=privateMode?['serve-private',p.dir,p.pin]:['serve',p.dir];
+  async function start(p:typeof peers[number]) {
+    const args=privateMode?['serve-private',p.dir,fixtureValue(p.pin)]:['serve',p.dir];
     if(participating.includes(p.id)) args.push('--participate');
     const job=launch(args,p.password,p.dir);
     p.job=job;
@@ -106,7 +115,8 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
     }
     throw Error('Timed out starting server '+p.id);
   }
-  async function stop(p) {
+  async function stop(p:typeof peers[number]) {
+    assert(p.job);
     assert(p.job.child.kill('SIGKILL'));
     await p.job.done;
     p.job=null;
@@ -127,9 +137,9 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
   }
   async function converge(height: number) {
     const live=peers.filter(p=>p.job);
-    let views;
+    let views:DrillStatus[]=[];
     for(let attempt=0;attempt<150;attempt++) {
-      for (const peer of live) assert(active.has(peer.job.child),peer.job.output.error);
+      for (const peer of live) assert(active.has(fixtureValue(peer.job).child),fixtureValue(peer.job).output.error);
       views=await Promise.all(live.map(p=>query(p,'/status')));
       if (views.every(v=>v.height===height && v.links.length===live.length-1 && v.ready===(live.length>=quorumFor(count)) &&
         v.validatorCount===count && v.quorum===quorumFor(count) &&

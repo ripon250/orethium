@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // Temporary devnet and browser profile. Every wallet and transaction is disposable.
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -29,11 +30,11 @@ try {
   page.on('request',r=>{
     if (/^https?:/.test(r.url()) && !r.url().startsWith(rpc.url+'/')) errors.push('External request');
   });
-  const el = (selector)=>page.locator(selector);
+  const el = (selector)=>fixtureValue(page).locator(selector);
   const click = (selector)=>el(selector).click();
   const act = (key)=>click('[data-do="'+key+'"]');
   const visit = async (path) => {
-    await page.evaluate((path)=>{
+    await fixtureValue(page).evaluate((path)=>{
       history.pushState({},'',path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     },path);
@@ -57,16 +58,16 @@ try {
   const capture = async (name) => {
     if(!process.env.OTH_QA_OUT)return;
     await el('#toast.show').waitFor({state:'detached'});
-    await page.evaluate(()=>{ window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready; });
-    await page.screenshot({path:join(process.env.OTH_QA_OUT,'Desk-'+name+'.png'),fullPage:true,
+    await fixtureValue(page).evaluate(()=>{ window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready; });
+    await fixtureValue(page).screenshot({path:join(process.env.OTH_QA_OUT,'Desk-'+name+'.png'),fullPage:true,
       mask:[el('#export-key'),el('[data-desk=read] [name=key]'),el('#read-result')]});
   };
   const widths=[320,390,768,1024,1080,1440];
   let layouts=0;
   async function checkLayout(tag) {
     for(const width of widths) {
-      await page.setViewportSize({width,height:940});
-      const overflow=await page.evaluate(()=>[...document.querySelectorAll(
+      await fixtureValue(page).setViewportSize({width,height:940});
+      const overflow=await fixtureValue(page).evaluate(()=>[...document.querySelectorAll(
         'body,.trade11,.pair11,.trade11 article,.trade11 input,.trade11 textarea,.trade11 select,.trade11 .btn,.trade11 .row11,.trade11 form'
       )].filter(e=>e.clientWidth>0 && e.scrollWidth>e.clientWidth+2).map(e=>[e.className,e.scrollWidth-e.clientWidth]));
       assert.deepEqual(overflow,[],tag+' at '+width+'px '+JSON.stringify(overflow));
@@ -82,7 +83,7 @@ try {
   await submit('form[data-op=create]',{algorithm:'4',password,repeat:password});
   await el('dialog[open]').waitFor({state:'hidden'});
   await el('[data-do=send]').waitFor();
-  const owner = await el('.balancecard [title]').getAttribute('title');
+  const owner = fixtureAddress(await el('.balancecard [title]').getAttribute('title'));
   const issuer = generateFastWallet();
   await rpc.faucet(issuer.address);
   await rpc.send(issuer,
@@ -106,7 +107,7 @@ try {
   const fill=await rpc.send(issuer,{type:'fillOrder',symbol:'NEBULA',id:order.id,token:2*UNIT,oth:UNIT,side:'buy',
     expiresAt:Date.now()+60000,maxCreatorFeeMilliPct:2000});
   await el('.wo-activity a[href="/explorer/tx/'+fill.txs[0].id+'"]').waitFor();
-  assert.doesNotMatch(await el('.wo-metrics').textContent(),/Order escrow/i);
+  assert.doesNotMatch(fixtureValue(await el('.wo-metrics').textContent()),/Order escrow/i);
   await visit('/orderbook');
   assert.equal((await rpc.request('orderbook/NEBULA')).total,0);
   await el('[data-task=cancelOrder]').waitFor({state:'hidden'});
@@ -120,13 +121,13 @@ try {
   await submit('[data-desk=counter]',{recipient:owner,reference:'Desk 22',amount:'2.5',count:'4'});
   await el('dialog .qr').waitFor();
   await page.keyboard.press('Escape');
-  const inv=(await rpc.request('gateway?recipient='+owner))[0];
+  const inv=(await rpc.request(`gateway?recipient=${owner}`))[0];
   assert.equal(inv.units,10*UNIT);
   await rpc.send(issuer,{type:'transfer',amount:10*UNIT,to:owner,memo:inv.memo});
-  const paid=(await rpc.request('gateway?recipient='+owner))[0];
+  const paid=(await rpc.request(`gateway?recipient=${owner}`))[0];
   assert.equal(paid.status,'paid');
   const [dl]=await Promise.all([page.waitForEvent('download'),submit('[data-desk=statement]',{scope:'Paid'})]);
-  const key=(await el('#export-key').textContent()).split(' ').at(-1);
+  const key=fixtureValue(fixtureValue(await el('#export-key').textContent()).split(' ').at(-1));
   await el('[data-desk=read] [type=file]').setInputFiles(await dl.path());
   await submit('[data-desk=read]',{key});
   await el('#read-result').getByText(/Desk 22/).waitFor();

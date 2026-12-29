@@ -1,5 +1,6 @@
 // Read-only responsive regression checks against an already running loopback node.
 // node tools/layout-check.mjs [--save]  |  OTH_PORT, OTH_READER_PORT, OTH_QA_OUT (optional screenshots)
+import type { Browser, Page } from 'playwright-core';
 import { chromium } from 'playwright-core';
 import assert from 'node:assert/strict';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -29,15 +30,15 @@ assert.ok(pages.includes('/wallet') && pages.includes('/network'), 'Missing rout
 const response = await fetch(origin + '/api/state', { redirect: 'error', signal: AbortSignal.timeout(8000) });
 assert.ok(response.ok, 'Cannot read local state');
 const state = await response.json();
-const txs = state.blocks.flatMap(block => block.txs || []).reverse();
-const pub = txs.find(tx => tx.action?.type === 'publish');
+const txs = state.blocks.flatMap((block:{txs:import("../backend/records.mjs").Transaction[]}) => block.txs || []).reverse();
+const pub = txs.find((tx:import("../backend/records.mjs").Transaction) => tx.action?.type === 'publish');
 const market = Object.keys(state.pools || {})[0];
 const unlisted = Object.keys(state.tokens || {}).find(symbol => !Object.hasOwn(state.pools || {}, symbol));
 const asset = market || Object.keys(state.tokens || {})[0];
 const encode = encodeURIComponent;
 const accountPath = '/explorer/account/' + encode(txs[0]?.from || state.treasury);
 const tokenPath = '/explorer/token/' + encode(asset);
-const tabs = (base: string, names) => [base, ...names.map((t: string) => base + '?tab=' + t)];
+const tabs = (base: string, names:string[]) => [base, ...names.map((t: string) => base + '?tab=' + t)];
 const explorer = [...new Set([
   '/explorer', '/explorer/tokens', '/explorer/popular', '/explorer/blocks', '/explorer/transactions',
   '/explorer/accounts', '/explorer/watchlist', '/explorer/block/0', '/explorer/block/' + encode(state.height),
@@ -58,16 +59,16 @@ const routes = [...new Set([
   ...phases.map((_, i) => '/roadmap/' + (i + 1)), ...articles.map(a => '/developers/' + a.slug), '/',
 ])];
 const redact = (route: string) => route.replace(/\/[A-Za-z0-9]{55,}/g, '/:id');
-const issues = [], summaries = [];
+const issues:{surface:string,width:number,path:string,message:string}[] = [], summaries:{surface:string,width:number}[] = [];
 
 // Executed in a disposable browser tab, returning dimensions and selectors only.
 function measure() {
-  const visible = el => el.offsetWidth && el.offsetHeight &&
+  const visible = (el:HTMLElement) => el.offsetWidth && el.offsetHeight &&
     getComputedStyle(el).visibility !== 'hidden' && !el.closest('details:not([open])>:not(summary)');
   const all = (selector: string) => [...document.querySelectorAll<HTMLElement & {labels?:NodeList;placeholder?:string}>(selector)].filter(visible);
-  const id = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+  const id = (el:Element|null):string => !el ? "root" : el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
     (el.className ? '.' + String(el.className).trim().replace(/\s+/g, '.') : '');
-  const describe = el => id(el.parentElement) + '>' + id(el);
+  const describe = (el:Element) => id(el.parentElement) + '>' + id(el);
   const result = [];
   const controls = all('button,a,input,textarea,select,summary')
     .filter(e => !e.matches('input[type=hidden],input[type=file],input[type=radio],input[type=checkbox]'));
@@ -106,16 +107,18 @@ function measure() {
   return { height: document.documentElement.scrollHeight, controls: controls.length, problems: [...new Set(result)] };
 }
 
-async function variants(page, path: string, test) {
+async function variants(page:Page, path: string, test:(variant?:string)=>Promise<ReturnType<typeof measure>>) {
   const one = (selector: string) => page.locator(selector).first();
   if (path.startsWith('/swap?market=')) {
     const ticker = new URL(path, origin).searchParams.get('market');
+    assert(ticker!==null);
     const pool = one('form[data-op=swap] select[name=symbol]');
     if (Object.hasOwn(state.pools, ticker)) assert.equal(await pool.inputValue(), ticker);
     else assert.equal(await pool.count(), 0, 'Unavailable pool must not select another market');
   }
   if (path.startsWith('/tokens?asset=')) {
     const ticker = new URL(path, origin).searchParams.get('asset');
+    assert(ticker!==null);
     const token = one('form[data-op=sendToken] select[name=symbol]');
     if (Object.hasOwn(state.tokens, ticker)) assert.equal(await token.inputValue(), ticker);
     else assert.equal(await token.count(), 0, 'Unknown token must not select another asset');
@@ -189,9 +192,10 @@ async function variants(page, path: string, test) {
   await filter.fill('~'.repeat(64));
   await one('[data-market-empty]').waitFor();
   await test('no match');
+  assert(ticker);
   await filter.fill(ticker.toLowerCase());
   assert.ok(await row.isVisible());
-  if (!await row.evaluate(e => e.open)) await row.locator('summary').click();
+  if (!await row.evaluate(e => e instanceof HTMLDetailsElement && e.open)) await row.locator('summary').click();
   await row.locator('.market-body').waitFor();
   await test('inspect');
   if (path === '/swap') {
@@ -209,7 +213,7 @@ async function variants(page, path: string, test) {
   assert.equal(await page.locator('.market-entry:not([hidden])').count(), count);
 }
 
-async function scan(browser, target: string, width: number, paths, surface: string) {
+async function scan(browser:Browser, target: string, width: number, paths:string[], surface: string) {
   const viewport = { width, height: width === 390 ? 844 : width === 320 ? 740 : 980 };
   const context = await browser.newContext({
     viewport, isMobile: width <= 768, hasTouch: width <= 768, deviceScaleFactor: 1,
@@ -278,11 +282,11 @@ async function scan(browser, target: string, width: number, paths, surface: stri
         }
         await variants(page, path, test);
       } catch (error) {
-        issue(error.message.split('\n')[0]);
+        issue((error instanceof Error?error.message:String(error)).split('\n')[0]);
       }
     }
   } catch (error) {
-    issue(error.message.split('\n')[0]);
+    issue((error instanceof Error?error.message:String(error)).split('\n')[0]);
   } finally {
     await context.close();
     if (capture) writeFileSync(join(output, stem + '.json'), JSON.stringify({ rows }));

@@ -1,3 +1,5 @@
+import {fixtureValue} from '../tools/fixture.mjs';
+type MutatedToken = Required<Omit<import('../backend/records.mjs').Token,'initialSupply'>> & {initialSupply?:number};
 import type {Action, LedgerState} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -15,7 +17,7 @@ const issue = {type:'createToken',symbol,name:'Tide',supply:1000 * UNIT};
 const base = () => createDevGenesis(bank.address,committee);
 const sign = (s: LedgerState,w: FixtureWallet,action: Action) => signTx(w,(s.accounts[w.address]?.nonce ?? 0)+1,{network:s.network,...action});
 const commit = (s: LedgerState,w: FixtureWallet,a: Action,at=s.timestamp+1) => applyBlock(s,[sign(s,w,a)],s.height+1,at);
-const token = s => s.tokens[symbol];
+const token = (s:LedgerState) => s.tokens[symbol];
 const launched = () => commit(base(),alice,issue);
 const balance = (s: LedgerState,w: FixtureWallet) => token(s).balances[w.address] ?? 0;
 const approve = (expected=0, amount=300*UNIT, spender=bob) =>
@@ -26,7 +28,7 @@ const spend = (expected=1,amount=50*UNIT,to=carol) =>
 const burn = (amount: number) => ({type:'burnToken',symbol,amount});
 const lock = (amount: number,unlockAt=300) => ({type:'lockToken',symbol,amount,unlockAt});
 const release = (id: string) => ({type:'unlockToken',symbol,id});
-const grant = (s: LedgerState,w=bob) => token(s).allowances[alice.address][w.address];
+const grant = (s: LedgerState,w=bob) => fixtureValue(token(s).allowances)[alice.address][w.address];
 const move = (w: FixtureWallet,amount: number) => ({type:'sendToken',symbol,to:w.address,amount});
 
 test('each token spender has a signed independent revision, cap and owner, with explicit revocation', () => {
@@ -68,6 +70,7 @@ test('allowance compares the signed revision on execution and never reserves own
   assert.deepEqual(s,original);
   const valid = [txs[0],sign(s,alice,approve(2))];
   assert.deepEqual(await applyBlockAsync(s,valid,3,3),applyBlock(s,valid,3,3));
+  assert(typeof txs[0].action.expected==='number');
   txs[0].action.expected++;
   assert.equal(verifyTx(txs[0]),false);
   const moved = commit(s,alice,move(carol,975*UNIT));
@@ -96,7 +99,7 @@ test('allowance and lock times use the block clock with a positive 365-day maxim
 test('an owner lock excludes all debits until a single full release to its original account', () => {
   const s = commit(launched(),alice,approve());
   const pending = commit(s,alice,lock(900*UNIT));
-  const [id] = Object.keys(token(pending).locks);
+  const [id] = Object.keys(fixtureValue(token(pending).locks));
   assert.equal(balance(pending,alice),100*UNIT);
   assert.equal(token(pending).supply,1000*UNIT);
   assert.throws(()=>commit(pending,bob,spend(1,101*UNIT)),/Insufficient token/);
@@ -129,7 +132,7 @@ test('delegated token transfers respect the signing policy of an owner without a
     const all=[signed,sign(s,bank,{type:'transfer',to:dave.address,amount:1})];
     assert.throws(()=>applyBlock(s,all,3,3),/owner signature policy/);
     await assert.rejects(applyBlockAsync(s,all,3,3),/owner signature policy/);
-    assert.equal(token(s).allowances[owner.address][spender.address].remaining,UNIT);
+    assert.equal(fixtureValue(token(s).allowances)[owner.address][spender.address].remaining,UNIT);
     assert.equal(balance(s,carol),0);
     const replacement=commit(s,owner,approve(0,UNIT,bob));
     const paid=commit(replacement,bob,action);
@@ -211,16 +214,18 @@ test('native coin, malformed fields, legacy signatures and cross-network transac
 
 test('invariant checks detect malformed allowance, lock, burn and balance records', () => {
   const s = commit(commit(commit(launched(),alice,approve()),alice,lock(20)),alice,burn(1));
-  const [id] = Object.keys(token(s).locks);
+  const [id] = Object.keys(fixtureValue(token(s).locks));
   for (const mutate of [
-    t=>t.burned++,t=>delete t.initialSupply,t=>t.balances[alice.address]++,
-    t=>{ t.locks[id].owner='OTH'; },t=>t.locks[id].amount++,t=>{ t.locks[id].unlockAt=1; },
-    t=>{ t.allowances[alice.address][bob.address].revision=-1; },
-    t=>t.allowances[alice.address][bob.address].remaining++,
-    t=>{ t.allowances[alice.address][bob.address].revoked=true; },
+    (t:MutatedToken)=>t.burned++,(t:MutatedToken)=>delete t.initialSupply,(t:MutatedToken)=>t.balances[alice.address]++,
+    (t:MutatedToken)=>{ t.locks[id].owner='OTH'; },(t:MutatedToken)=>t.locks[id].amount++,(t:MutatedToken)=>{ t.locks[id].unlockAt=1; },
+    (t:MutatedToken)=>{ t.allowances[alice.address][bob.address].revision=-1; },
+    (t:MutatedToken)=>t.allowances[alice.address][bob.address].remaining++,
+    (t:MutatedToken)=>{ t.allowances[alice.address][bob.address].revoked=true; },
   ]) {
     const broken = structuredClone(s);
-    mutate(token(broken));
+    const target=token(broken);
+    assert(target.locks && target.allowances && typeof target.burned==='number');
+    mutate(target as MutatedToken);
     assert.throws(()=>checkSupply(broken),/invariant/);
   }
 });

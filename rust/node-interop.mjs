@@ -26,7 +26,7 @@ async function choosePorts(count) {
       }
       return base
     } catch (error) {
-      if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error
+      if (!(error instanceof Error && 'code' in error) || error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error
     } finally {
       for (const server of servers) server.close()
     }

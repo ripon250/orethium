@@ -48,8 +48,8 @@ test('roster size and suite determine the network profile, enrollment and bonds'
 test('a two-thirds stake vote lifts the 512-recipient testnet limit in the block after execution',async()=>{
   let state=createDevGenesis(bank.address,keys);
   const voter=generateFastWallet();
-  const send=(wallet,nonce: number,action)=>signTx(wallet,nonce,{network:state.network,...action});
-  const step=(txs,time=state.timestamp+1)=>applyBlock(state,txs,state.height+1,time);
+  const send=(wallet:{address:string,publicKey:string,privateKey:string},nonce: number,action:import('../backend/records.mjs').Action)=>signTx(wallet,nonce,{network:state.network,...action});
+  const step=(txs:import('../backend/records.mjs').Transaction[],time=state.timestamp+1)=>applyBlock(state,txs,state.height+1,time);
   const proposal={type:'upgradePayouts',title:'Raise the payout limit',summary:'Allow 2048 recipients per instruction'};
   assert.throws(()=>step([send(bank,1,proposal)]),/active delegators/);
   const dev=createDevGenesis(bank.address,keys.slice(0,4));
@@ -68,7 +68,7 @@ test('a two-thirds stake vote lifts the 512-recipient testnet limit in the block
   ]);
   assert.equal(state.changes[passed.id].yes*3,state.changes[passed.id].total*2);
   const at=state.changes[passed.id].reviewAt;
-  const execute=(nonce: number,id)=>send(bank,nonce,{type:'executeChange',id});
+  const execute=(nonce: number,id:string)=>send(bank,nonce,{type:'executeChange',id});
   assert.throws(()=>step([execute(6,passed.id)],at-1),/in review/);
   state=step([execute(6,declined.id)],at);
   assert.equal(state.changes[declined.id].settled.outcome,'declined');

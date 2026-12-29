@@ -11,9 +11,18 @@ import {committee,verifyCertificate,stateRoot} from '../protocol.mjs';
 function scratch(t: import('node:test').TestContext) {
   const root = resolve(process.env.OTH_TEST_TMP || tmpdir());
   const dir = mkdtempSync(join(root, 'oth-vote-test-'));
-  const entries = [];
+  const entries:{id:number,mode:string,lanes:number}[] = [];
   const diagnostics = channel('orethium.validator.execution');
-  const onEvent = event => entries.push(event);
+  function validateEvent(event:unknown): asserts event is typeof entries[number] {
+    assert(event && typeof event==='object');
+    assert('id' in event && typeof event.id==='number');
+    assert('mode' in event && typeof event.mode==='string');
+    assert('lanes' in event && typeof event.lanes==='number');
+  }
+  const onEvent = (event:unknown) => {
+    validateEvent(event);
+    entries.push(event);
+  };
   diagnostics.subscribe(onEvent);
   t.after(() => {
     diagnostics.unsubscribe(onEvent);
@@ -32,8 +41,8 @@ test('live vote uses disjoint transfer workers, serial fallback, catch-up and se
   const genesis = createGenesis(treasury.address);
   let net = await openNetwork({dir,genesis});
   let reference = genesis;
-  const transfer = (from, nonce: number, to, amount=1) => signTx(from,nonce,{type:'transfer',to:to.address,amount});
-  async function propose(txs,mode: string,voters=[1,2,3,4]) {
+  const transfer = (from:{address:string,publicKey:string,privateKey:string}, nonce: number, to:{address:string}, amount=1) => signTx(from,nonce,{type:'transfer',to:to.address,amount});
+  async function propose(txs:object[],mode: string,voters=[1,2,3,4]) {
     entries.length = 0;
     const block = await net.propose(txs);
     verifyCertificate(committee(net.publicKeys()), block);
@@ -42,7 +51,7 @@ test('live vote uses disjoint transfer workers, serial fallback, catch-up and se
     reference = applyBlock(reference,txs,reference.height+1,block.timestamp);
     assert.equal(block.stateRoot,stateRoot(reference));
     assert.deepEqual(net.state(),reference);
-    assert.ok(block.votes.every(v=>Object.keys(v).sort().join(',')==='id,signature'));
+    assert.ok(block.votes.every((v:object)=>Object.keys(v).sort().join(',')==='id,signature'));
   }
   try {
     // Eight transfers, but all write the same source account.

@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // A software-only KME fixture. All sockets bind to IPv4 loopback. Every
 // certificate, wallet and simulated key exists only for this test.
 import assert from 'node:assert/strict';
@@ -24,7 +25,7 @@ import {committee,verifyCertificate} from '../network/protocol.mjs';
 const host='127.0.0.1';
 const serverFile=fileURLToPath(new URL('../network/server.mjs',import.meta.url));
 const certFile=fileURLToPath(new URL('./qkd-test-certs.ps1',import.meta.url));
-const listen=async server=>{server.listen(0,host);await once(server,'listening');return server.address().port;};
+const listen=async (server)=>{server.listen(0,host);await once(server,'listening');const info=server.address();assert(info && typeof info!=='string');return info.port;};
 
 function certificates(dir) {
   execFileSync('pwsh',['-NoProfile','-NonInteractive','-File',certFile,dir],{windowsHide:true});
@@ -46,7 +47,7 @@ async function fixture(t,count=4) {
         const done=once(child,'close');child.kill();await done;
       }
     }));
-    if (kme?.listening) await new Promise(resolve=>kme.close(resolve));
+    if (kme?.listening) await new Promise(resolve=>fixtureValue(kme).close(resolve));
     for (const port of ports) if(port.listening) port.close();
     temp.remove();
   });
@@ -69,7 +70,7 @@ async function fixture(t,count=4) {
     if(!(req.socket instanceof TLSSocket)||!req.socket.authorized)return send({},401);
     const self=req.socket.getPeerCertificate().subject.CN;
     if(typeof self!=='string'||!saes.includes(self))return send({},401);
-    const path=/^\/api\/v1\/keys\/(sae-[1-7])\/(status|enc_keys|dec_keys)$/.exec(req.url);
+    const path=/^\/api\/v1\/keys\/(sae-[1-7])\/(status|enc_keys|dec_keys)$/.exec(fixtureValue(req.url));
     if(!path || !saes.includes(path[1]) || self===path[1])return send({},400);
     const [,other,operation]=path;
     if(fault==='offline')return send({message:'private diagnostic'},503);
@@ -201,8 +202,8 @@ async function views(peers,accept,limit=15000) {
   const start=Date.now();
   let records;
   while(Date.now()-start<limit){
-    for(const p of peers) assert.equal(p.job.child.exitCode,null,p.job.error);
-    records=await Promise.all(peers.map(p=>fetch(p.url+'/status',{signal:AbortSignal.timeout(1500)})
+    for(const p of peers){assert(p.job);assert.equal(p.job.child.exitCode,null,p.job.error);}
+    records=await Promise.all(peers.map((p)=>fetch(p.url+'/status',{signal:AbortSignal.timeout(1500)})
       .then(r=>r.json()).catch(()=>null)));
     if(records.every(Boolean) && accept(records)) return records;
     await wait(100);
@@ -233,20 +234,20 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   assert.equal(await noFlag.done,1);
   assert.match(noFlag.error,/QKD is required/);
   for(const p of peers)start(f,p);
-  const all=records=>records.every(v=>v.ready && v.links.length===3 && v.validatorSuite===FAST &&
+  const all=(records)=>records.every(v=>v.ready && v.links.length===3 && v.validatorSuite===FAST &&
     v.qkd.required && v.group==='X25519MLKEM768');
   const statuses=await views(peers,all);
   assert.equal(statuses.reduce((n,v)=>n+v.qkd.received,0),6);
   assert.equal(f.log.ids.size,6);
   async function restart() {
-    peers[3].job.child.kill();
-    await peers[3].job.done;
-    await views(peers.slice(0,3),records=>records.every(v=>!v.links.includes(4)));
+    fixtureValue(peers[3].job).child.kill();
+    await fixtureValue(peers[3].job).done;
+    await views(peers.slice(0,3),(records)=>records.every(v=>!v.links.includes(4)));
     start(f,peers[3]);
   }
   f.setFault('offline');
   await restart();
-  const blocked=await views(peers,records=>records.slice(0,3).every(v=>v.qkd.failures>0));
+  const blocked=await views(peers,(records)=>records.slice(0,3).every(v=>v.qkd.failures>0));
   assert.equal(blocked[3].ready,false);
   assert.deepEqual(blocked[3].links,[]);
   assert.equal(f.log.ids.size,6);
@@ -255,7 +256,7 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   const expected=new Set(['sae-1','sae-2','sae-3']);
   // Retries are asynchronous. Require a distinct failed exchange with each
   // peer, even if the first peer has already retried more than once.
-  await views(peers,records=>new Set(f.log.mismatched.values()).size===3 &&
+  await views(peers,(records)=>new Set(f.log.mismatched.values()).size===3 &&
     records[3].qkd.received>=f.log.mismatched.size,30000);
   assert.deepEqual(new Set(f.log.mismatched.values()),expected);
   await wait(300);
@@ -269,7 +270,7 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
   const {keys,validatorSuite}=await (await fetch(peers[3].url+'/committee')).json();
   assert.equal(validatorSuite,FAST);
   const voters=committee(keys);
-  assert(voters.every(v=>v.tag===FAST));
+  assert(voters.every((v)=>v.tag===FAST));
   const recipient=generateEnvelopeWallet(HYBRID);
   for(const [height,sender,to] of /** @type {const} */ ([[1,treasury,recipient],[2,recipient,treasury]])) {
     const tx=signTx(sender,1,{network,type:'transfer',amount:1_000_000,to:to.address});
@@ -280,9 +281,9 @@ test('four suite 04 QKD servers rekey on restart, refuse fallback, and commit du
       if(committed.status!==503)break;
       await wait(100);
     }
-    assert.equal(committed.status,200);
-    const result=await committed.json();
-    await views(peers,records=>all(records) && records.every(v=>v.hash===result.hash && v.height===height));
+    assert.equal(fixtureValue(committed).status,200);
+    const result=await fixtureValue(committed).json();
+    await views(peers,(records)=>all(records) && records.every(v=>v.hash===result.hash && v.height===height));
     const block=await (await fetch(peers[3].url+'/block/'+height)).json();
     assert.equal(block.votes.length,4);
     verifyCertificate(voters,block);

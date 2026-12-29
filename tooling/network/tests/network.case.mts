@@ -113,7 +113,7 @@ test('changed genesis, altered commit and modified certificate are refused on re
   try {block = await network.propose([{value:50}]);}
   finally {await network.close();}
   await assert.rejects(openNetwork({...options,genesis:{...genesis,balance:1}}),/Genesis/);
-  const alter = (file: string,body) => {
+  const alter = (file: string,body:unknown) => {
     const db = new DatabaseSync(join(options.dir,file+'.sqlite'));
     try { db.prepare('UPDATE commits SET body=? WHERE height=1').run(JSON.stringify(body)); }
     finally {db.close();}
@@ -141,7 +141,7 @@ test('all four workers exit on coordinator death and the durable journal can reo
   }
   const alive = (pid: number) => {
     try {process.kill(pid,0); return true;}
-    catch(e) {if (e.code === 'ESRCH') return false; throw e;}
+    catch(e) {if (e instanceof Error && 'code' in e && e.code === 'ESRCH') return false; throw e;}
   };
   for (let i=0;i<100 && pids.some(alive);i++) await pause(50);
   assert.deepEqual(pids.filter(alive),[]);

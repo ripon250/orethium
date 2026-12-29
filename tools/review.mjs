@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Inventory and mechanical checks. This script cannot certify cryptography or economic safety.
 import {fileURLToPath} from 'node:url';
 import {readFileSync,readdirSync,writeFileSync} from 'node:fs';
@@ -14,7 +15,7 @@ const roots=new Set('.github backend tooling typescript client companion desktop
 const extensions=new Set('mjs cjs js mts ts rs java swift gradle wat html css json xml pbxproj plist cmd cs ps1 toml lock php py svg gitignore gitattributes yml'.split(' '));
 const sources=[],types={},areas={};
 let js=0,json=0,lines=0;
-const hash=data=>createHash('sha256').update(data).digest('hex');
+const hash=(data)=>createHash('sha256').update(data).digest('hex');
 const skip=new Set(['.git','node_modules','build','target','.gradle','DerivedData']);
 function visit(directory=''){
   for(const entry of readdirSync(join(root,directory),{withFileTypes:true})){
@@ -57,7 +58,10 @@ for(const [name,version] of Object.entries({...versions.dependencies,...versions
 }
 function checkRefs(schema){
   if(schema&&typeof schema==='object'){
-    if(schema.$ref)assert(Object.hasOwn(specification.components.schemas,schema.$ref.split('/').at(-1)));
+    if('$ref' in schema){
+      assert(typeof schema.$ref==='string');
+      assert(Object.hasOwn(specification.components.schemas,fixtureValue(schema.$ref.split('/').at(-1))));
+    }
     for(const v of Object.values(schema))checkRefs(v);
   }
 }
@@ -65,7 +69,7 @@ checkRefs(specification);
 // The paired miner must never receive the wallet's node session. OpenAPI
 // cannot express body credentials in securitySchemes, so check both forms.
 const workerPath='/api/mining/worker';
-const worker=specification.paths[workerPath].post;
+const worker=Reflect.get(specification.paths,workerPath).post;
 assert.deepEqual(worker.security,[]);
 assert.equal(worker.requestBody.required,true);
 const workForms=worker.requestBody.content['application/json'].schema.oneOf;
@@ -77,7 +81,7 @@ for(const form of workForms){
 for(const [path,verbs] of Object.entries(specification.paths)){
   if(verbs.post&&path!==workerPath)assert.deepEqual(verbs.post.security,[{NodeSession:[]}],path);
   for(const item of Object.values(verbs)){
-    for(const [,name] of path.matchAll(/\{([^}]+)\}/g))assert(item.parameters.some(p=>p.in==='path'&&p.name===name&&p.required));
+    for(const [,name] of path.matchAll(/\{([^}]+)\}/g))assert(fixtureValue(item.parameters).some(p=>p.in==='path'&&p.name===name&&p.required));
   }
 }
 let advisories=null;

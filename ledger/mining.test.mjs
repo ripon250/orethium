@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createPrivateKey, createPublicKey, createHash} from 'node:crypto';
@@ -126,7 +127,7 @@ test('the boundary block accepts its parent epoch and settles staking first', as
   const staked = apply(fresh(),tx(first),tx({type:'stake',network,validator:2,amount:MINING_REWARD},2));
   const accrued = until(staked,20);
   const due = accrued.accounts[miner.address].rewards;
-  assert.ok(due>0);
+  assert.ok(fixtureValue(due)>0);
   const paid = apply(accrued,tx({type:'claimRewards',network},3));
   assert.equal(paid.accounts[miner.address].balance,due);
   assert.equal(paid.economy.claimed,due);
@@ -279,13 +280,13 @@ test('the last atomic unit is claimable before the hard stop, with every account
   assert.equal(emissionStatus(capped).canMine,false);
   assert.throws(()=>apply(capped,tx(second,2)),/cap reached/);
   for (const corrupt of [
-    t=>t.economy.mined++,
-    t=>t.economy.reserve++,
-    t=>t.issued--,
-    t=>{ t.economy.startedAt = endsAt; },
-    t=>t.accounts[miner.address].mined++,
-    t=>delete t.accounts[miner.address].mined,
-    t=>{ t.accounts[treasury.address].mined=MINING_REWARD; },
+    (t)=>t.economy.mined++,
+    (t)=>t.economy.reserve++,
+    (t)=>t.issued--,
+    (t)=>{ t.economy.startedAt = endsAt; },
+    (t)=>{const a=t.accounts[miner.address];assert(typeof a.mined==='number');a.mined++;},
+    (t)=>delete t.accounts[miner.address].mined,
+    (t)=>{ t.accounts[treasury.address].mined=MINING_REWARD; },
   ]) {
     const copy = structuredClone(capped);
     corrupt(copy);

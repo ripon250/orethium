@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import type {Action} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -19,7 +20,7 @@ import { Orethium } from '../sdk/index.mjs';
 import { verifySnapshot } from '../services/snapshot.mjs';
 
 const decode = (encoded: string) => Buffer.from(encoded, 'base64');
-const encode = bytes => Buffer.from(bytes).toString('base64');
+const encode = (bytes:Uint8Array) => Buffer.from(bytes).toString('base64');
 function changed(encoded: string, index: number) {
   const bytes = decode(encoded);
   bytes[index] ^= 1;
@@ -34,11 +35,11 @@ const first = generateFastWallet().address;
 const second = generateFastWallet().address;
 const initial = createDevGenesis(bank.address, validators);
 const transfer = (to: `OTH${string}`, amount: number) => ({ type: /** @type {const} */ ('transfer') as const, to, amount });
-const list = payments => ({ type: 'multiTransfer', payments, memo: 'Test payouts' });
-const signAt = (state, wallet: FixtureWallet, action: Action, offset = 1) =>
+const list = (payments:{to:string,amount:number}[]) => ({ type: 'multiTransfer', payments, memo: 'Test payouts' });
+const signAt = (state:import('../backend/records.mjs').DevState, wallet: FixtureWallet, action: Action, offset = 1) =>
   signTx(wallet, (state.accounts[wallet.address]?.nonce ?? 0) + offset, { ...action, network: state.network });
-const step = (state, ...txs) => applyBlock(state, txs, state.height + 1, state.timestamp + 1);
-const send = (state, wallet: FixtureWallet, action: Action) => step(state, signAt(state, wallet, action));
+const step = (state:import('../backend/records.mjs').DevState, ...txs:import('../backend/records.mjs').Transaction[]) => applyBlock(state, txs, state.height + 1, state.timestamp + 1);
+const send = (state:import('../backend/records.mjs').DevState, wallet: FixtureWallet, action: Action) => step(state, signAt(state, wallet, action));
 const funded = send(initial, bank, transfer(owner.address, 10_000));
 
 test('suite 04 signs both components and strictly checks wire tags, widths and Base64', async () => {
@@ -79,7 +80,7 @@ test('suite 04 signs both components and strictly checks wire tags, widths and B
 });
 
 test('suite 04 committees require four homogeneous, independent validator identities', () => {
-  assert.deepEqual(committee(validators).map(v => v.tag), [4, 4, 4, 4]);
+  assert.deepEqual(committee(validators).map((v:{tag:number}) => v.tag), [4, 4, 4, 4]);
   for (const different of [alternate, generateWallet(), generateEnvelopeWallet(1)]) {
     assert.throws(() => committee([different.publicKey, ...validators.slice(1)]));
     assert.throws(() => committee([...validators.slice(0, 3), different.publicKey]));
@@ -224,7 +225,7 @@ test('suite 04 HTTP streams, payouts and recent performance count transactions s
     await assert.rejects(rpc.streamTransfers(owner, [...payments, transfer(owner.address, 1)],
       { batchSize: 2 }), /Invalid transfer/);
     assert.equal((await rpc.status()).height, 2);
-    const seen = [];
+    const seen:number[] = [];
     const streaming = rpc.streamTransfers(owner, payments, {
       batchSize: 2, onBlock: block => { seen.push(block.height); },
     });
@@ -255,7 +256,7 @@ test('suite 04 HTTP streams, payouts and recent performance count transactions s
     const trusted = committee(snapshot.keys);
     for (const index of [1, 3310]) {
       const bad = structuredClone(snapshot.blocks.at(-1));
-      const vote = bad.votes[0];
+      const vote = fixtureValue(bad).votes[0];
       vote.signature = changed(vote.signature, index);
       assert.throws(() => verifyCertificate(trusted, bad), /Invalid hybrid vote/);
     }

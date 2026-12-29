@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomBytes } from 'node:crypto';
@@ -17,7 +18,7 @@ import { Orethium } from '../sdk/index.mjs';
 import { verifySnapshot } from '../services/snapshot.mjs';
 
 const decode = (encoded) => Buffer.from(encoded, 'base64');
-const encode = bytes => Buffer.from(bytes).toString('base64');
+const encode = (bytes) => Buffer.from(bytes).toString('base64');
 function changed(encoded, index) {
   const bytes = decode(encoded);
   bytes[index] ^= 1;
@@ -32,7 +33,7 @@ const first = generateFastWallet().address;
 const second = generateFastWallet().address;
 const initial = createDevGenesis(bank.address, validators);
 const transfer = (to, amount) => ({ type: /** @type {const} */ ('transfer'), to, amount });
-const list = payments => ({ type: 'multiTransfer', payments, memo: 'Test payouts' });
+const list = (payments) => ({ type: 'multiTransfer', payments, memo: 'Test payouts' });
 const signAt = (state, wallet, action, offset = 1) =>
   signTx(wallet, (state.accounts[wallet.address]?.nonce ?? 0) + offset, { ...action, network: state.network });
 const step = (state, ...txs) => applyBlock(state, txs, state.height + 1, state.timestamp + 1);
@@ -77,7 +78,7 @@ test('suite 04 signs both components and strictly checks wire tags, widths and B
 });
 
 test('suite 04 committees require four homogeneous, independent validator identities', () => {
-  assert.deepEqual(committee(validators).map(v => v.tag), [4, 4, 4, 4]);
+  assert.deepEqual(committee(validators).map((v) => v.tag), [4, 4, 4, 4]);
   for (const different of [alternate, generateWallet(), generateEnvelopeWallet(1)]) {
     assert.throws(() => committee([different.publicKey, ...validators.slice(1)]));
     assert.throws(() => committee([...validators.slice(0, 3), different.publicKey]));
@@ -253,7 +254,7 @@ test('suite 04 HTTP streams, payouts and recent performance count transactions s
     const trusted = committee(snapshot.keys);
     for (const index of [1, 3310]) {
       const bad = structuredClone(snapshot.blocks.at(-1));
-      const vote = bad.votes[0];
+      const vote = fixtureValue(bad).votes[0];
       vote.signature = changed(vote.signature, index);
       assert.throws(() => verifyCertificate(trusted, bad), /Invalid hybrid vote/);
     }

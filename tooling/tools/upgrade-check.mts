@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 import { start } from '../server.mjs';
 import { validAddress, Orethium, generateWallet } from '../sdk/index.mjs';
 import { verifySnapshot } from '../services/snapshot.mjs';
@@ -26,7 +27,7 @@ try {
     }, route);
     await visible('h1');
   };
-  const fill = async (op: string, values = {}) => {
+  const fill = async (op: string, values:Record<string,string> = {}) => {
     const f = p.locator(`form[data-op="${op}"]`).first();
     for (const [name, v] of Object.entries(values)) {
       const input = f.locator(`[name="${name}"]`);
@@ -43,7 +44,7 @@ try {
     await act('confirm');
     await done();
   };
-  const send = async (op: string, d) => {
+  const send = async (op: string, d:Record<string,string>) => {
     await fill(op, d);
     await confirm();
   };
@@ -54,7 +55,7 @@ try {
     await fill('create', { password, repeat: password });
     await p.locator('dialog[open]').waitFor({ state: 'hidden' });
     await visible('[data-do=send]');
-    const address = await p.locator('.balancecard [title]').getAttribute('title');
+    const address = fixtureValue(await p.locator('.balancecard [title]').getAttribute('title'));
     await act('claimFaucet');
     await done();
     assert(validAddress(address),'Expected a valid mixed-case OTH address');
@@ -82,16 +83,16 @@ try {
       assert.equal((await rpc.status()).epoch, i);
     }
     const due = (await rpc.account(b)).rewards;
-    assert.ok(due > 0);
+    assert.ok(fixtureValue(due) > 0);
     await act('claimRewards');
     await confirm();
-    assert.equal((await rpc.account(b)).balance, 750e6 + due);
+    assert.equal((await rpc.account(b)).balance, 750e6 + fixtureValue(due));
     await visit('/launchpad');
     await send('launch', { name: 'Ocean', symbol: 'sea', supply: '1200', token: '300', oth: '15' });
     const s = await rpc.state();
-    assert.equal(s.tokens.SEA.balances[b], 900e6);
-    assert.equal(s.pools.SEA.oth, 15e6);
-    assert.equal(s.blocks.at(-1).txs.length, 2);
+    assert.equal(fixtureValue(s.tokens.SEA).balances[b], 900e6);
+    assert.equal(fixtureValue(s.pools.SEA).oth, 15e6);
+    assert.equal(fixtureValue(s.blocks.at(-1)).txs.length, 2);
     await visit('/multisig');
     await send('createMultisig', { members: a, threshold: '2', amount: '30' });
     await send('proposePayment', { to: c, amount: '12.5' });
@@ -101,7 +102,7 @@ try {
     await visit('/merchant');
     await fill('checkout', { recipient: b, reference: 'Store-7', amount: '8' });
     await visible('dialog .qr');
-    const link = await p.locator('dialog .pair [title]').getAttribute('title');
+    const link = fixtureValue(await p.locator('dialog .pair [title]').getAttribute('title'));
     await act('close');
     await pick(a);
     await visit('/multisig');
@@ -115,14 +116,14 @@ try {
     await visit(link);
     await act('payrequest');
     await confirm();
-    assert.equal((await rpc.request('gateway?recipient=' + b))[0].status, 'paid');
+    assert.equal((await rpc.request(`gateway?recipient=${b}`))[0].status, 'paid');
     await visit('/contracts');
     await send('deploy', { name: 'First counter' });
     await p.locator('.inspect summary').click();
     await fill('verifyWasm', { input: '37' });
     await visible('dialog[open]');
-    assert.match(await p.locator('dialog').textContent(), /program verified/i);
-    assert.match(await p.locator('dialog').textContent(), /37/);
+    assert.match(fixtureValue(await p.locator('dialog').textContent()), /program verified/i);
+    assert.match(fixtureValue(await p.locator('dialog').textContent()), /37/);
     await act('close');
     await visit('/keys');
     await send('rotate', { newKey: b });
@@ -141,6 +142,7 @@ try {
       .locator('.roadrows a')
       .evaluateAll((nodes) => [...new Set(nodes.map((x) => x instanceof HTMLAnchorElement ? x.pathname : null))]);
     for (const url of targets) {
+      assert(url);
       await visit(url);
       assert.doesNotMatch(await p.locator('main').innerText(), /article not found|page not found/i);
     }

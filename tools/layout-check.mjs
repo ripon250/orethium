@@ -29,8 +29,8 @@ assert.ok(pages.includes('/wallet') && pages.includes('/network'), 'Missing rout
 const response = await fetch(origin + '/api/state', { redirect: 'error', signal: AbortSignal.timeout(8000) });
 assert.ok(response.ok, 'Cannot read local state');
 const state = await response.json();
-const txs = state.blocks.flatMap(block => block.txs || []).reverse();
-const pub = txs.find(tx => tx.action?.type === 'publish');
+const txs = state.blocks.flatMap((block) => block.txs || []).reverse();
+const pub = txs.find((tx) => tx.action?.type === 'publish');
 const market = Object.keys(state.pools || {})[0];
 const unlisted = Object.keys(state.tokens || {}).find(symbol => !Object.hasOwn(state.pools || {}, symbol));
 const asset = market || Object.keys(state.tokens || {})[0];
@@ -62,12 +62,12 @@ const issues = [], summaries = [];
 
 // Executed in a disposable browser tab, returning dimensions and selectors only.
 function measure() {
-  const visible = el => el.offsetWidth && el.offsetHeight &&
+  const visible = (el) => el.offsetWidth && el.offsetHeight &&
     getComputedStyle(el).visibility !== 'hidden' && !el.closest('details:not([open])>:not(summary)');
   const all = (selector) => [...document.querySelectorAll(selector)].filter(visible);
-  const id = el => el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
+  const id = (el) => !el ? "root" : el.tagName.toLowerCase() + (el.id ? '#' + el.id : '') +
     (el.className ? '.' + String(el.className).trim().replace(/\s+/g, '.') : '');
-  const describe = el => id(el.parentElement) + '>' + id(el);
+  const describe = (el) => id(el.parentElement) + '>' + id(el);
   const result = [];
   const controls = all('button,a,input,textarea,select,summary')
     .filter(e => !e.matches('input[type=hidden],input[type=file],input[type=radio],input[type=checkbox]'));
@@ -110,12 +110,14 @@ async function variants(page, path, test) {
   const one = (selector) => page.locator(selector).first();
   if (path.startsWith('/swap?market=')) {
     const ticker = new URL(path, origin).searchParams.get('market');
+    assert(ticker!==null);
     const pool = one('form[data-op=swap] select[name=symbol]');
     if (Object.hasOwn(state.pools, ticker)) assert.equal(await pool.inputValue(), ticker);
     else assert.equal(await pool.count(), 0, 'Unavailable pool must not select another market');
   }
   if (path.startsWith('/tokens?asset=')) {
     const ticker = new URL(path, origin).searchParams.get('asset');
+    assert(ticker!==null);
     const token = one('form[data-op=sendToken] select[name=symbol]');
     if (Object.hasOwn(state.tokens, ticker)) assert.equal(await token.inputValue(), ticker);
     else assert.equal(await token.count(), 0, 'Unknown token must not select another asset');
@@ -189,9 +191,10 @@ async function variants(page, path, test) {
   await filter.fill('~'.repeat(64));
   await one('[data-market-empty]').waitFor();
   await test('no match');
+  assert(ticker);
   await filter.fill(ticker.toLowerCase());
   assert.ok(await row.isVisible());
-  if (!await row.evaluate(e => e.open)) await row.locator('summary').click();
+  if (!await row.evaluate(e => e instanceof HTMLDetailsElement && e.open)) await row.locator('summary').click();
   await row.locator('.market-body').waitFor();
   await test('inspect');
   if (path === '/swap') {
@@ -278,11 +281,11 @@ async function scan(browser, target, width, paths, surface) {
         }
         await variants(page, path, test);
       } catch (error) {
-        issue(error.message.split('\n')[0]);
+        issue((error instanceof Error?error.message:String(error)).split('\n')[0]);
       }
     }
   } catch (error) {
-    issue(error.message.split('\n')[0]);
+    issue((error instanceof Error?error.message:String(error)).split('\n')[0]);
   } finally {
     await context.close();
     if (capture) writeFileSync(join(output, stem + '.json'), JSON.stringify({ rows }));

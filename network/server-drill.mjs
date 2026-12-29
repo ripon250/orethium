@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Disposable independent-server drill. The client sees the same public
 // committee, HTTP receipts and blocks as any other loopback client.
 import assert from 'node:assert/strict';
@@ -83,7 +84,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
     return JSON.parse(output.text);
   }
   async function start(p) {
-    const args=privateMode?['serve-private',p.dir,p.pin]:['serve',p.dir];
+    const args=privateMode?['serve-private',p.dir,fixtureValue(p.pin)]:['serve',p.dir];
     if(participating.includes(p.id)) args.push('--participate');
     const job=launch(args,p.password,p.dir);
     p.job=job;
@@ -107,6 +108,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
     throw Error('Timed out starting server '+p.id);
   }
   async function stop(p) {
+    assert(p.job);
     assert(p.job.child.kill('SIGKILL'));
     await p.job.done;
     p.job=null;
@@ -127,9 +129,9 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
   }
   async function converge(height) {
     const live=peers.filter(p=>p.job);
-    let views;
+    let views=[];
     for(let attempt=0;attempt<150;attempt++) {
-      for (const peer of live) assert(active.has(peer.job.child),peer.job.output.error);
+      for (const peer of live) assert(active.has(fixtureValue(peer.job).child),fixtureValue(peer.job).output.error);
       views=await Promise.all(live.map(p=>query(p,'/status')));
       if (views.every(v=>v.height===height && v.links.length===live.length-1 && v.ready===(live.length>=quorumFor(count)) &&
         v.validatorCount===count && v.quorum===quorumFor(count) &&

@@ -26,7 +26,7 @@ async function choosePorts(count: number) {
       }
       return base
     } catch (error) {
-      if (error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error
+      if (!(error instanceof Error && 'code' in error) || error.code !== 'EADDRINUSE' && error.code !== 'EACCES') throw error
     } finally {
       for (const server of servers) server.close()
     }
@@ -40,14 +40,14 @@ async function test(count: number) {
   const seat=(id: number)=>join(dir,'seat-'+id)
   const base=await choosePorts(count)
   const port=(id: number)=>base+9+id
-  const command=(args,deny=false,input=pass,id=1)=>{
+  const command=(args:(string|number)[],deny=false,input=pass,id=1)=>{
     const proc=spawnSync(binary,args.map(String),{input,windowsHide:true,encoding:'utf8',timeout:45000,
       env:{...process.env,OTH_PORT:String(port(id))}})
     if (proc.error) throw proc.error
     assert.equal(proc.status,deny?1:0,args[0]+' '+args[1]+' '+proc.stderr)
     return proc.stdout
   }
-  const node=(...args)=>JSON.parse(command(['node',...args]))
+  const node=(...args:(string|number)[])=>JSON.parse(command(['node',...args]))
   const children=new Map()
   const stop=async (id: number)=>{
     const child=children.get(id)
@@ -59,7 +59,7 @@ async function test(count: number) {
     }
     children.delete(id)
   }
-  const request=async (id: number,method: string,params=[],deny=false)=>{
+  const request=async (id: number,method: string,params:unknown[]=[],deny=false)=>{
     const r=await fetch('http://127.0.0.1:'+port(id)+'/rpc',{
       method:'POST',headers:{'content-type':'application/json'},
       body:JSON.stringify({jsonrpc:'2.0',id:7,method,params}),signal:AbortSignal.timeout(45000)

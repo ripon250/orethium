@@ -69,7 +69,7 @@ try {
     /** @type {typeof import('../web/gpu.js')} */
     const {openGpu}:typeof import('../web/gpu.js')=await import(new URL('/gpu.js',location.origin).href);
     const gpu=await openGpu();
-    const failed=async fn=>{
+    const failed=async (fn:()=>Promise<unknown>)=>{
       try { await fn(); return false; } catch { return true; }
     };
     const actual=[];
@@ -93,7 +93,7 @@ try {
       return {name:gpu.name,software:gpu.software,actual,rejected,parallelRejected,suppressed,closedRejected};
     } finally { gpu.close(); }
   },vectors);
-  const answer=await Promise.race([check,new Promise((_,reject)=>{
+  const answer=await Promise.race([check,new Promise<never>((_,reject)=>{
     timeout=setTimeout(()=>reject(Error('Timed out running isolated WebGPU check')),30000);
   })]);
   assert.deepEqual(answer.actual,vectors.map(v=>v.expected));

@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createDevGenesis,generateFastWallet,applyBlock,applyBlockAsync,signTx,checkSupply,UNIT} from './index.mjs';
@@ -20,7 +21,7 @@ const send=(s,w,a)=>block(s,tx(s,w,a));
 test('self-bond alone and combined rewards are visible and claimable for the beneficiary',()=>{
   let s=until(genesis(4),10);
   const v=seats[0];
-  assert(!Object.hasOwn(s.economy,'participation'));
+  assert(!Object.hasOwn(fixtureValue(s.economy),'participation'));
   assert.deepEqual(stakingRewards(s,v.address),{self:6_250_000,delegated:0,total:6_250_000});
   assert.equal(stakingRewards(s,null).total,0);
   s=send(s,v,{type:'claimRewards'});
@@ -109,7 +110,7 @@ test('full seven-vote blocks with four signed transactions retain the body and c
     verifyCertificate(committee(s.validatorKeys),certified);
     return certified;
   }
-  const file=b=>new Blob([JSON.stringify(b)]);
+  const file=(b)=>new Blob([JSON.stringify(b)]);
   const a=signed(1),b=signed(2);
   assert(file(a).size>EVIDENCE_BYTES);
   const report=await evidenceReport(7,file(a),file(b));

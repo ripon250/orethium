@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // Isolated two-wallet browser check. The running preview and personal profiles
 // never participate. Only public fixture data is captured, when requested.
 import assert from 'node:assert/strict';
@@ -24,22 +25,22 @@ try {
   assert.equal(initial.blocks.length,1);
   browser=await chromium.launch({channel:'chrome',headless:true});
   const create=async()=>{
-    const p=await browser.newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
+    const p=await fixtureValue(browser).newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
     const pwd=randomBytes(24).toString('hex');
     p.setDefaultTimeout(14_000);
     p.on('pageerror',e=>errorLog.push(e.message));
     p.on('request',r=>{
-      if (/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/')) errorLog.push('Unexpected external request');
+      if (/^https?:/.test(r.url())&&!r.url().startsWith(fixtureValue(app).url+'/')) errorLog.push('Unexpected external request');
       if((r.url()+(r.postData()??'')).includes(pwd)) errorLog.push('Password was sent');
     });
-    await p.goto(app.url+'/wallet');
+    await p.goto(fixtureValue(app).url+'/wallet');
     await p.locator('[data-do=create]:visible').first().click();
     const form=p.locator('form[data-op=create]');
     await form.locator('[name=algorithm]').selectOption('4');
     for (const name of ['password','repeat']) await form.locator('[name='+ name +']').fill(pwd);
     await form.locator('button:not([type=button])').first().click();
     await p.locator('[data-do=send]').first().waitFor();
-    const address=await p.locator('.balancecard [title]').first().getAttribute('title');
+    const address=fixtureAddress(await p.locator('.balancecard [title]').first().getAttribute('title'));
     await rpc.faucet(address);
     await p.locator('.balancecard h2').filter({hasText:'1,000'}).waitFor();
     await p.evaluate(()=>{
@@ -95,7 +96,7 @@ try {
   assert.equal(await p.locator('dialog[open]').count(),0);
   await fill(p,'shieldSend',{to:recipient,amount:'12.5',delayMs:'custom',seconds:'600'});
   await confirm(p,/reserves OTH/i);
-  assert.equal((await state()).accounts[owner].balance,987.5*UNIT);
+  assert.equal(fixtureValue((await state()).accounts[owner]).balance,987.5*UNIT);
   await fill(p,'shieldAdd',{to:recipient});
   await confirm(p,/24 hours/i);
   await fill(p,'shieldNominate',{backup});
@@ -113,11 +114,11 @@ try {
   await p.locator('button[data-shield-action]').filter({hasText:'Retire key'}).click();
   await confirm(p,/remove this standby/i);
   const final=await state();
-  assert.equal(final.accounts[owner].balance,1000*UNIT);
-  assert.equal(final.accounts[owner].spentToday,12.5*UNIT);
-  assert.deepEqual(final.accounts[owner].shield.contacts,{});
-  assert.equal(final.accounts[owner].shield.standby,null);
-  assert.equal(Object.values(final.shieldSends)[0].status,'cancelled');
+  assert.equal(fixtureValue(final.accounts[owner]).balance,1000*UNIT);
+  assert.equal(fixtureValue(final.accounts[owner]).spentToday,12.5*UNIT);
+  assert.deepEqual(fixtureValue(fixtureValue(final.accounts[owner]).shield).contacts,{});
+  assert.equal(fixtureValue(fixtureValue(final.accounts[owner]).shield).standby,null);
+  assert.equal(fixtureValue(Object.values(fixtureValue(final.shieldSends))[0]).status,'cancelled');
   const proof=verifySnapshot(await rpc.request('snapshot'),pin);
   assert.ok(proof.verified);
   await layoutsFor(p,'cancelled');

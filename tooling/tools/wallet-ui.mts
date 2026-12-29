@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Isolated recovery and stream test. No screen capture on key material.
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -15,7 +16,7 @@ const password=randomBytes(20).toString('hex');
 const errors: string[]=[];
 const sizes=[1440,1024,768,390,320];
 const shots=process.env.OTH_WALLET_SHOTS;
-let browser,app,account;
+let browser:import('playwright-core').Browser|undefined,app:Awaited<ReturnType<typeof start>>|undefined,account;
 const secrets=[password];
 try {
   app=await start({dir:temp.path,port:0,hybridValidators:4,password:randomBytes(24).toString('hex')});
@@ -23,12 +24,12 @@ try {
   const {network}=await api.status();
   browser=await chromium.launch({channel:'chrome',headless:true});
   async function client(url: URL){
-    const p=await browser.newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
+    const p=await fixtureValue(browser).newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
     p.setDefaultTimeout(11000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('request',r=>{
       if(!/^https?:/.test(r.url()))return;
-      if(!r.url().startsWith(app.url+'/')||url.protocol==='file:')errors.push('External request');
+      if(!r.url().startsWith(fixtureValue(app).url+'/')||url.protocol==='file:')errors.push('External request');
       const body=r.url()+(r.postData()||'');
       if(secrets.some(s=>body.includes(s)||body.includes(encodeURIComponent(s))))errors.push('Secret transmitted');
     });
@@ -37,12 +38,12 @@ try {
   }
   const web=await client(new URL('/wallet',app.url));
   const click=(k: string)=>web.locator('[data-do="'+k+'"]:visible').first().click();
-  const fill=async(op: string,data)=>{
+  const fill=async(op: string,data:Record<string,string>)=>{
     const form=web.locator('form[data-op="'+op+'"]');
     for(const [name,value] of Object.entries(data))await form.locator('[name="'+name+'"]').fill(value);
     await form.locator('button:not([type="button"])').first().click();
   };
-  const widths=async(p,id: string,safe=false)=>{
+  const widths=async(p:import('playwright-core').Page,id: string,safe=false)=>{
     for(const width of sizes){
       await p.setViewportSize({width,height:width<500?850:960});
       await p.evaluate(()=>document.fonts.ready);
@@ -61,7 +62,7 @@ try {
   const address=async()=>{
     await web.locator('[data-do=send]').waitFor();
     const value=await web.locator('.balancecard [title]').getAttribute('title');
-    assert(validAddress(value));
+    assert(value && validAddress(value));
     return value;
   };
   await web.locator('[data-do=words]').waitFor();
@@ -79,7 +80,7 @@ try {
   assert.equal(from,account.address);
   // A stale wallet picker must not bind an address absent from this vault.
   const other=generateFastWallet().address;
-  await web.locator('.vault select[name=wallet]').evaluate((select,address: string|undefined)=>{
+  await web.locator('.vault select[name=wallet]').evaluate((select,address:string)=>{
     if(!(select instanceof HTMLSelectElement))throw Error('Missing wallet picker');
     select.add(new Option('Unavailable wallet',address));
     select.value=address;
@@ -100,7 +101,7 @@ try {
   await click('confirm');
   await web.locator('dialog .done').waitFor();
   await click('close');
-  assert.equal((await api.request('state')).tokens.AURA.balances[recipient],23456789);
+  assert.equal(fixtureValue((await api.request('state')).tokens.AURA).balances[recipient],23456789);
   await click('walletSnapshot');
   await fill('walletSnapshot',{address:from});
   const report=await web.locator('textarea.wo-address').inputValue();
@@ -127,7 +128,7 @@ try {
   await click('recoverWords');
   await fill('recoverWords',{phrase,password,repeat:password});
   assert.equal(await address(),from);
-  const clean=async p=>assert(await p.evaluate(values=>{
+  const clean=async (p:import('playwright-core').Page)=>assert(await p.evaluate(values=>{
     const store=JSON.stringify([localStorage,sessionStorage]);
     return values.every((v: string)=>!store.includes(v));
   },secrets));

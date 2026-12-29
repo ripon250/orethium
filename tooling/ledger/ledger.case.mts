@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import type {Action, LedgerState, Transaction} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -33,7 +34,7 @@ test('checksummed OTH addresses and native signing over a canonical payload', ()
   assert.equal(signature.length, 3309);
   const envelope = makeTx(bank.address, 1, a, bank.publicKey, signature.toString('base64'));
   assert.ok(verifyTx(envelope));
-  const reorder = Object.fromEntries(Object.entries(a).reverse());
+  const reorder = Object.fromEntries(Object.entries(a).reverse()) as typeof a;
   assert.equal(signTx(bank, 1, reorder).id, envelope.id);
   assert.ok(verifyTx({...envelope, action: reorder}));
   for (const change of [{action: {...a, amount: 99}}, {from: agent.address}, {nonce: 2}, {signature: ''},
@@ -134,7 +135,7 @@ test('fixed token supply and identifier restrictions, including grant and pool a
   const buy = {type: 'swap', symbol: 'TST', side: 'buy', amount: 10 * UNIT, minOut: getOut, expiresAt: DAY};
   assert.throws(() => send(s, user, {...buy, minOut: getOut + 1}), /minimum/);
   assert.throws(() => send(s, user, buy, DAY), /expired/);
-  const invariant = state => BigInt(state.pools.TST.oth) * BigInt(state.pools.TST.token);
+  const invariant = (state:LedgerState) => BigInt(state.pools.TST.oth) * BigInt(state.pools.TST.token);
   const bought = send(s, user, buy);
   assert.ok(invariant(bought) >= invariant(s));
   assert.equal(bought.tokens.TST.balances[user.address], 2 * UNIT + getOut);
@@ -214,8 +215,8 @@ test('one dissenting guardian cannot prevent two others from starting recovery',
   s = send(s, agent, {...approval, newKey: generateWallet().address});
   s = send(s, shop, approval);
   s = send(s, user, approval);
-  assert.equal(wallet(s, bank).recovery.newKey, replacement.address);
-  assert.deepEqual(wallet(s, bank).recovery.approvals, [shop.address, user.address]);
-  assert.equal(wallet(s, bank).recovery.readyAt, 4 + DAY);
+  assert.equal(fixtureValue(wallet(s, bank).recovery).newKey, replacement.address);
+  assert.deepEqual(fixtureValue(wallet(s, bank).recovery).approvals, [shop.address, user.address]);
+  assert.equal(fixtureValue(wallet(s, bank).recovery).readyAt, 4 + DAY);
   assert.throws(() => send(s, agent, approval), /threshold/);
 });

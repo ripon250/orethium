@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import { start } from '../server.mjs';
 import { Orethium, amount, signTx, generateWallet, generateFastWallet } from '../sdk/index.mjs';
 import { startReader } from '../services/reader.mjs';
@@ -86,7 +87,7 @@ test('CLI replay checks the advertised height and network against the supplied g
   try {
     for(const path of ['committee','block/0','status']) data['/api/'+path]=await client.request(path);
   } finally {await app.close()}
-  const server=createServer((req,res)=>res.end(JSON.stringify(data[req.url])));
+  const server=createServer((req,res)=>res.end(JSON.stringify(data[fixtureValue(req.url)])));
   server.listen(0,'127.0.0.1');
   await once(server,'listening');
   try {
@@ -117,8 +118,8 @@ test('RPC batch, session policy, encrypted peers, WebSocket finality and install
     ]);
     assert(Array.isArray(batch));
     assert.equal(batch.length, 2);
-    assert.equal(batch[0].result.reserve, 50_000_000e6);
-    assert.equal(batch[1].error.code, -32601);
+    assert.equal(fixtureValue(batch[0].result).reserve, 50_000_000e6);
+    assert.equal(fixtureValue(batch[1].error).code, -32601);
     const noToken = await fetch(app.url + '/api/rpc', {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -141,12 +142,12 @@ test('RPC batch, session policy, encrypted peers, WebSocket finality and install
     const block = await rpc.rpc('oth_submit', { txs });
     await blockEvent;
     const tx = await rpc.rpc('oth_transaction', { id: txs[0].id });
-    assert.equal(tx.hash, block.hash);
-    assert.equal((await rpc.rpc('oth_block', { height: 2 })).votes.length, 4);
+    assert.equal(fixtureValue(tx).hash, block.hash);
+    assert.equal(fixtureValue((await rpc.rpc('oth_block', { height: 2 }))).votes.length, 4);
     assert.equal((await rpc.rpc('oth_account', { address: b.address })).balance, 1);
     assert.equal(events[0].type, 'ready');
     assert.ok(
-      events.some((e) => e.type === 'block' && e.tip === block.hash && e.transactions[0] === txs[0].id),
+      events.some((e) => e.type === 'block' && e.tip === block.hash && e.transactions?.[0] === txs[0].id),
     );
     assert.ok(!JSON.stringify(events).includes('token'));
     await assert.rejects(rpc.rpc('oth_submit', { txs }));
@@ -192,9 +193,9 @@ test('Pinned snapshot replay rejects changed history and state, contract identit
       user = generateWallet();
     const examples = (await rpc.state()).examples;
     await rpc.faucet(user.address);
-    await rpc.send(user, { type: 'deploy', name: 'Program', code: examples[0].code });
+    await rpc.send(user, { type: 'deploy', name: 'Program', code: fixtureValue(examples)[0].code });
     const id = Object.keys((await rpc.state()).contracts)[0];
-    const test = await rpc.rpc('oth_verifyContract', { id, code: examples[0].code, input: 14 });
+    const test = await rpc.rpc('oth_verifyContract', { id, code: fixtureValue(examples)[0].code, input: 14 });
     assert.equal(test.before, 0);
     assert.equal(test.after, 14);
     assert.equal(test.matches, true);
@@ -207,20 +208,20 @@ test('Pinned snapshot replay rejects changed history and state, contract identit
     }
     await assert.rejects(rpc.rpc('oth_verifyContract',{id:[id]}),/Unknown program/);
     const schema=(await rpc.request('openapi.json')).paths['/api/contracts/verify'].post;
-    assert.deepEqual(schema.requestBody.content['application/json'].schema.properties.input,
+    assert.deepEqual(fixtureValue(fixtureValue(fixtureValue(schema).requestBody).content['application/json'].schema.properties).input,
       {type:'integer',minimum:-2147483648,maximum:2147483647});
     assert.equal((await rpc.state()).contracts[id].value, 0);
     assert.equal(
-      (await rpc.request('contracts/verify', { id, code: examples[1].code, input: 15 })).matches,
+      (await rpc.request('contracts/verify', { id, code: fixtureValue(examples)[1].code, input: 15 })).matches,
       false,
     );
     const pin = (await rpc.block(0)).hash,
       snap = await rpc.request('snapshot');
     assert.equal(verifySnapshot(snap, pin).transactions, 2);
     assert.throws(() => verifySnapshot(snap, 'a'.repeat(64)));
-    snap.state.accounts[user.address].balance++;
+    fixtureValue(snap.state.accounts[user.address]).balance++;
     assert.throws(() => verifySnapshot(snap, pin));
-    snap.state.accounts[user.address].balance--;
+    fixtureValue(snap.state.accounts[user.address]).balance--;
     snap.blocks[1].txs[0].nonce = 3;
     assert.throws(() => verifySnapshot(snap, pin));
   } finally {
@@ -249,7 +250,7 @@ test('standalone miner downloads check installed bytes even without a sibling ca
   assert.equal(get.status,200);
   assert.equal(head.status,200);
   assert.equal(head.body,undefined);
-  assert.equal(head.headers['Content-Length'],bytes.length);
+  assert.equal(fixtureValue(head.headers)['Content-Length'],bytes.length);
   assert.deepEqual(get.body,bytes);
   bytes[0]^=1;
   writeFileSync(file,bytes);

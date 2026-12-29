@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Local-only compatibility check with independent, disposable seven-seat peers.
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
@@ -82,10 +83,10 @@ try {
   await query(peers[6], '/submit', [payment(2)])
   await converge(2)
   const second = await query(peers[6], '/block/2')
-  assert.deepEqual(second.votes.map(v => v.id).sort(), [3, 4, 5, 6, 7])
+  assert.deepEqual(second.votes.map((v) => v.id).sort(), [3, 4, 5, 6, 7])
   gateway = await startGateway({
     port: 0, profile: 'testnet', pin: genesis, planPin: pin,
-    dir: join(base, 'gateway'), origins: peers.map(p => p.url),
+    dir: join(base, 'gateway'), origins: peers.map(p => fixtureValue(p.url)),
   })
   const cmd = command(new URL(gateway.url).port)
   const status = await cmd('status', genesis)
@@ -99,7 +100,7 @@ try {
   assert.equal((await cmd('account', unused)).trim(), hidden)
   await assert.rejects(cmd('account', '--show', to, genesis), /interactive terminal/)
   const read = async (address) => {
-    const response = await fetch(gateway.url + '/api/account/' + address)
+    const response = await fetch(fixtureValue(gateway).url + '/api/account/' + address)
     assert.equal(response.status, 200)
     return response.json()
   }

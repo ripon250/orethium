@@ -6,6 +6,7 @@ import { lstatSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { FAST, HybridVerifier, parseEnvelope } from '../ledger/envelope.mjs';
 import { canonical, verifyValidator } from '../network/protocol.mjs';
+import { manifestName,readCatalog,verifiedFile,MINER_SHA256 } from '../services/downloads.mjs';
 import { manifest } from '../release-tools/checks.mjs';
 import { document, read } from './field-evidence.mts';
 
@@ -40,7 +41,7 @@ function round(file: string, pin: string, genesis: string, catalog: string) {
   fields(context, 'format build manifestSHA256 challenge issuedAt expiresAt proposedGenesisSHA256 artifactCatalogSHA256 reviewers');
   const {issuedAt, expiresAt, reviewers} = context;
   const now = Date.now();
-  check(context.format === 'OTH-REVIEW-1' && context.build === 21 && digest(context.challenge)
+  check(context.format === 'OTH-REVIEW-1' && context.build === 22 && digest(context.challenge)
     && time(issuedAt) && time(expiresAt) && issuedAt <= now && now < expiresAt
     && expiresAt - issuedAt <= maxWindow, 'Invalid review context or expiry');
   check(context.manifestSHA256 === manifest().sha256, 'Source manifest mismatch');
@@ -120,8 +121,44 @@ export function reviewEvidence(args: string[]) {
   return {...limits, suite:FAST, verifiedReports:reports.length, reports};
 }
 
+/** Check every named file, including the exact catalog bytes. A successful
+ * package check says nothing about reviewer independence or app signing. */
+export async function inventory(directory:string){
+  check(lstatSync(directory).isDirectory(),'Expected a release directory');
+  const files:Awaited<ReturnType<typeof import('../backend/services/downloads.mjs').readCatalog>>=await readCatalog(directory);
+  const catalog=files.find(item=>item.id==='manifest');
+  check(catalog?.name===manifestName&&files.some(item=>item.id==='miner'&&item.sha256===MINER_SHA256),
+    'Catalog does not match the local phone build');
+  for(const item of files)await verifiedFile(directory,item);
+  return {artifactCatalogSHA256:catalog.sha256,verifiedFiles:files.length,suite:FAST,
+    publicLaunch:false,authorized:false,releaseGateChanged:false};
+}
+
+export async function verifyRelease(args:string[]){
+  check(args.length===5,'Expected CONTEXT PIN GENESIS DOWNLOADS REPORTS');
+  const [file,pin,genesis,directory,reports]=args;
+  const files=await inventory(directory);
+  const catalog=join(directory,manifestName);
+  const reviews=reviewEvidence(['verify',file,pin,genesis,catalog,reports]);
+  check('reports' in reviews && reviews.reports,'Missing report panel');
+  const context=document(file,maxContext);
+  check(createHash('sha256').update(JSON.stringify(context)).digest('hex')===pin,
+    'Review context changed');
+  check(context && typeof context==='object' && 'artifactCatalogSHA256' in context
+    && context.artifactCatalogSHA256===files.artifactCatalogSHA256
+    && 'expiresAt' in context && time(context.expiresAt) && context.expiresAt>Date.now(),
+    'Reviewed artifacts or expiry do not match');
+  const unresolvedRoles=reviews.reports.filter(r=>r.disposition!=='no-open-findings').map(r=>r.role);
+  return {...reviews, ...files, unresolvedRoles};
+}
+
 if (import.meta.main) {
-  try { console.log(JSON.stringify(reviewEvidence(process.argv.slice(2)))); }
+  try {
+    const args=process.argv.slice(2);
+    const result=args[0]==='verify-release'?await verifyRelease(args.slice(1)):
+      args[0]==='inventory'&&args.length===2?await inventory(args[1]):reviewEvidence(args);
+    console.log(JSON.stringify(result));
+  }
   catch {
     console.error('Review evidence rejected. Check the trusted pin, dates, files and detached signatures.');
     process.exitCode = 1;

@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Uses an isolated seven-seat fixture. Nothing on the preview is signed.
 import {chromium} from 'playwright-core';
 import assert from 'node:assert/strict';
@@ -13,7 +14,7 @@ import {Orethium,signTx,generateFastWallet,UNIT,validAddress} from '../sdk/index
 const result=await runCommitteePilot({async onFounderOffline({origins,planPin,genesisHash:pin,network,wallet,submit,converge}){
   using temp=mkdtempDisposableSync(join(tmpdir(),'oth-browser-'));
   const app=await startGateway({profile:'testnet',dir:temp.path,origins,pin,planPin,port:0});
-  let browser,site,disposable;
+  let browser,site:Awaited<ReturnType<typeof start>>|undefined,disposable;
   try{
     const errors: string[]=[],node=new Orethium(app.url);
     browser=await chromium.launch({channel:process.env.OTH_CHROME||'chrome',headless:true});
@@ -63,7 +64,7 @@ const result=await runCommitteePilot({async onFounderOffline({origins,planPin,ge
     disposable=await startGateway({profile:'testnet',dir:join(temp.path,'pilot'),origins,pin,planPin,demoWallet,port:0});
     site=await start({dir:join(temp.path,'site'),port:0,password:randomBytes(24).toString('hex'),hybridValidators:4,
       testnetPort:Number(new URL(disposable.url).port),testnetGenesis:pin});
-    const tip=async()=>(await (await fetch(site.url+'/api/status')).json()).tip;
+    const tip=async()=>(await (await fetch(fixtureValue(site).url+'/api/status')).json()).tip;
     const before=await tip();
     await p.goto(site.url);
     await p.locator('#validator-mesh[data-committee="7"] .meshPeer.captain').waitFor();

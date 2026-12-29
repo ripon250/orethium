@@ -1,3 +1,7 @@
+type PayoutSnapshot = {
+  feePaid:Record<string,number>,feeVault:number,lastPayout:{total:number},
+  feePolicy:{shares:{address:string}[]},lastFee:{feeMilliPct:number}
+};
 import type {Action, LedgerState} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -19,10 +23,10 @@ const pool = {type:'createPool',symbol,oth:200*UNIT,token:500*UNIT};
 const swap = (amount: number,side = 'buy') => ({type:'swap',symbol,amount,side,minOut:1,expiresAt:4_500_000_000_000});
 const move = (to: FixtureWallet,amount: number) => ({type:'sendToken',symbol,to:to.address,amount});
 const transfer = (to: FixtureWallet,amount: number) => ({type:'transfer',to:to.address,amount});
-const split = (...shares) => ({mode:'split',shares});
-const recipient = (who,bps: number) => ({address:who.address,bps});
+const split = (...shares:({address:string,bps:number}&Record<string,unknown>)[]) => ({mode:'split',shares});
+const recipient = (who:{address:string},bps: number) => ({address:who.address,bps});
 const signed = (s: LedgerState,w: FixtureWallet,action: Action) => signTx(w,(s.accounts[w.address]?.nonce ?? 0)+1,{network:s.network,...action});
-const apply = (s: LedgerState,...txs) => applyBlock(s,txs,s.height+1,s.timestamp+1);
+const apply = (s: LedgerState,...txs:import('../backend/records.mjs').Transaction[]) => applyBlock(s,txs,s.height+1,s.timestamp+1);
 const send = (s: LedgerState,w: FixtureWallet,action: Action) => apply(s,signed(s,w,action));
 const balance = (s: LedgerState,w: FixtureWallet) => s.accounts[w.address]?.balance ?? 0;
 const advance = (s: LedgerState,h: number) => {
@@ -30,7 +34,7 @@ const advance = (s: LedgerState,h: number) => {
   return s;
 };
 /** @param {{tiered?:boolean,creatorFeeBps?:number}} [options] */
-function open(policy,options:{tiered?:boolean,creatorFeeBps?:number}={creatorFeeBps:100}) {
+function open(policy:object,options:{tiered?:boolean,creatorFeeBps?:number}={creatorFeeBps:100}) {
   let state = send(base(),bank,transfer(creator,500*UNIT));
   state = send(state,bank,transfer(buyer,500*UNIT));
   state = send(state,creator,{...issue,...options,feePolicy:policy});
@@ -54,7 +58,9 @@ test('fee destinations, exact split total and custom or tiered choices are check
   const shares=Array.from({length:8},()=>recipient(generateWallet(),1250));
   const tx=signed(s,creator,{...issue,tiered:true,feePolicy:split(...shares)});
   const after=apply(s,tx);
-  tx.action.feePolicy.shares[0].address=buyer.address;
+  const splitPolicy=tx.action.feePolicy;
+  assert(splitPolicy && typeof splitPolicy==='object' && 'shares' in splitPolicy && Array.isArray(splitPolicy.shares));
+  splitPolicy.shares[0].address=buyer.address;
   assert.equal(verifyTx(tx),false);
   assert.deepEqual(after.tokens.LOTUS.feePolicy.shares,shares);
   assert.equal(after.issued,PREMINE);
@@ -98,8 +104,8 @@ test('all split fees route deterministically including single micro-OTH ties and
   const uneven = send(open(split(recipient(alice,3000),recipient(bob,7000))),buyer,swap(100));
   assert.equal(balance(uneven,bob),1);
   for (const corrupt of [
-    t=>t.feePaid[alice.address]++, t=>t.feeVault++, t=>t.lastPayout.total++,
-    t=>{ t.feePolicy.shares[0].address=buyer.address; }, t=>t.lastFee.feeMilliPct++,
+    (t:PayoutSnapshot)=>t.feePaid[alice.address]++, (t:PayoutSnapshot)=>t.feeVault++, (t:PayoutSnapshot)=>t.lastPayout.total++,
+    (t:PayoutSnapshot)=>{ t.feePolicy.shares[0].address=buyer.address; }, (t:PayoutSnapshot)=>t.lastFee.feeMilliPct++,
   ]) {
     const copy=structuredClone(batch);
     corrupt(copy.tokens.LOTUS);
@@ -198,14 +204,14 @@ test('a signed tier cap protects both directions, including rate changes within 
 
 test('four validators replay tiered split receipts and reject a missing price guard before commitment',async t=>{
   const tmp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-routes-'));
-  const opts={dir:tmp.path,genesis:keys=>createDevGenesis(bank.address,keys)};
-  let net;
+  const opts={dir:tmp.path,genesis:(keys:string[])=>createDevGenesis(bank.address,keys)};
+  let net:Awaited<ReturnType<typeof openMesh>>|undefined;
   t.after(async()=>{await net?.close();tmp.remove();});
   net=await openMesh(opts);
   const launch={...issue,feePolicy:split(recipient(alice,7500),recipient(bob,2500)),tiered:true};
   const actions=[transfer(creator,500*UNIT),transfer(buyer,500*UNIT)];
   const {network}=net.state();
-  const signedBy=(w: FixtureWallet,actions)=>actions.map((a,i: number)=>signTx(w,i+1,{network,...a}));
+  const signedBy=(w: FixtureWallet,actions:import('../backend/records.mjs').Action[])=>actions.map((a,i: number)=>signTx(w,i+1,{network,...a}));
   const first=await net.propose([...signedBy(bank,actions),...signedBy(creator,[launch,pool])]);
   assert.equal(first.votes.length,4);
   const tx=swap(10*UNIT);

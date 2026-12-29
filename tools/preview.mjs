@@ -9,7 +9,7 @@ import {Orethium} from '../sdk/index.mjs';
 import {initialize} from '../pool/coordinator.mjs';
 
 function requireValue(ok,reason){if(!ok)throw Error(reason)}
-const digest=value=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const digest=(value)=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 const portNumber=(n)=>Number.isSafeInteger(n)&&n>=0&&n<=65535;
 const childEnv=()=>Object.fromEntries(Object.entries(process.env).filter(([k])=>
   /^(systemroot|windir|temp|tmp|lang|tz)$/i.test(k)));
@@ -115,6 +115,10 @@ if(process.argv[1]&&pathToFileURL(process.argv[1]).href===import.meta.url){
   requireRustVotes();
   const service=await startPreview({poolDir});
   const {reader,pool}=service.companions();
+  if(!('port' in reader) || (pool && !('port' in pool))) {
+    await service.close();
+    throw Error('Preview companion closed during startup');
+  }
   console.log('Orethium local preview · test assets only');
   console.log('Website      '+service.url+'/');
   console.log('Operations   '+service.url+'/operations');

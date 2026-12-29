@@ -63,19 +63,19 @@ function read(path:string, expected:string) {
 
 const peers = [1,2,3,4];
 const isHash = (x: string) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
-function describe(status) {
+function describe(status:Awaited<ReturnType<import('../sdk/index.mjs').Orethium['status']>>) {
   const {chainId,network,tip,supply,issued,emission,epoch,height,quorum,validators} = status;
   if (chainId !== 'orethium-local-1' || !isHash(network) || !isHash(tip) ||
       !Number.isSafeInteger(supply) || status.decimals !== 6 || quorum !== 3 ||
       !Number.isSafeInteger(issued) || !Number.isSafeInteger(emission?.mined) ||
       !Number.isSafeInteger(emission.startedAt) || !Number.isSafeInteger(emission.asOf) ||
-      !Number.isSafeInteger(height) || height < 0 || !Number.isSafeInteger(epoch) || epoch < 0 ||
+      !Number.isSafeInteger(height) || height < 0 || typeof epoch!=='number' || !Number.isSafeInteger(epoch) || epoch < 0 ||
       !Array.isArray(validators) || validators.length !== 4 ||
       !peers.every(id => validators.some(v => v.id === id && Array.isArray(v.links) &&
         Number.isSafeInteger(v.height) && typeof v.online === 'boolean'))) throw Error('Invalid local status');
   const online = validators.filter(v => v.online);
   const current = online.filter(v => v.height === height);
-  const linked = (a,b) => a.links.includes(b.id) && b.links.includes(a.id);
+  const linked = (a:typeof online[number],b:typeof online[number]) => a.links.includes(b.id) && b.links.includes(a.id);
   let links = 0;
   for (const a of online) for (const b of online) {
     if (a.id < b.id && linked(a,b)) links++;
@@ -99,7 +99,11 @@ function describe(status) {
     leader:leaders.length===1 ? leaders[0] : null, hybrid,
     validatorSuite:status.validatorSuite, hybridVotesRequired:[3,4].includes(status.validatorSuite),
     recentPerformance:status.recentPerformance,
-    peerHeights:peers.map(id=>validators.find(v=>v.id===id).height),
+    peerHeights:peers.map(id=>{
+      const peer=validators.find(v=>v.id===id);
+      if(!peer)throw Error('Missing validator status');
+      return peer.height;
+    }),
     offline:validators.filter(v=>!v.online).map(v=>v.id),
   };
 }
@@ -110,17 +114,18 @@ async function sample() {
   ]);
   const web = page.status === 'fulfilled' && /orethium/i.test(page.value);
   if (api.status !== 'fulfilled') {
-    return {health:'unavailable', web, api:false, reason:api.reason?.code ?? 'Invalid response'};
+    return {health:'unavailable', web, api:false as const, reason:api.reason?.code ?? 'Invalid response'};
   }
   const stats = api.value;
   let health = 'healthy';
   if (!stats.connectedQuorum || !stats.supplyMatches || !stats.issuanceMatches ||
       !stats.leader || !stats.hybrid || !stats.hybridVotesRequired) health = 'critical';
   else if (!web || stats.atTip !== 4 || stats.links !== stats.expectedLinks) health = 'degraded';
-  return {health,web,api:true,...stats};
+  return {health,web,api:true as const,...stats};
 }
 
-function events(previous,current) {
+type HealthSample=Awaited<ReturnType<typeof sample>>;
+function events(previous:HealthSample|undefined,current:HealthSample) {
   if (!previous) return ['initial'];
   const changes = [];
   if (previous.health !== current.health) changes.push('health');
@@ -153,5 +158,5 @@ while (!stopping.signal.aborted) {
     break;
   }
   try { await delay(interval*1000,undefined,{signal:stopping.signal}); }
-  catch (err) { if (err.name !== 'AbortError') throw err; }
+  catch (err) { if (!(err instanceof Error) || err.name !== 'AbortError') throw err; }
 }

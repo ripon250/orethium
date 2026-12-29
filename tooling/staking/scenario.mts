@@ -1,3 +1,4 @@
+type Observation={epoch:number;committee:{id:string,weight:number}[];totals:Record<string,number>};
 import { createHash } from 'node:crypto'
 import { createLab, makeLabIdentity, signLabVote } from './index.mjs'
 
@@ -12,8 +13,8 @@ export function runScenario() {
   const balances = { Alice: 1000, Bob: 1000, Cara: 1000, Dara: 1000, Guest: 1000 }
   const rules = { seats: 3, minimumSelfBond: 100, unbondEpochs: 2, penaltyBps: 1000 }
   const model = createLab({ laboratory, validators, balances, ...rules })
-  const levels = []
-  const record = state => levels.push({
+  const levels:Observation[] = []
+  const record = (state:Observation) => levels.push({
     epoch: state.epoch,
     committee: state.committee.map(({ id, weight }) => ({ id, weight })),
     totals: state.totals,
@@ -23,7 +24,7 @@ export function runScenario() {
     target: createHash('sha3-256').update(proposal).digest('hex'),
   })
 
-  const openingBonds = [
+  const openingBonds:[string,string,number][] = [
     ['Alice', 'A', 300], ['Bob', 'B', 200], ['Cara', 'C', 200], ['Dara', 'D', 100],
     ['Guest', 'B', 100], ['Guest', 'C', 100],
   ]

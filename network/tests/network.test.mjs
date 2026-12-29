@@ -141,7 +141,7 @@ test('all four workers exit on coordinator death and the durable journal can reo
   }
   const alive = (pid) => {
     try {process.kill(pid,0); return true;}
-    catch(e) {if (e.code === 'ESRCH') return false; throw e;}
+    catch(e) {if (e instanceof Error && 'code' in e && e.code === 'ESRCH') return false; throw e;}
   };
   for (let i=0;i<100 && pids.some(alive);i++) await pause(50);
   assert.deepEqual(pids.filter(alive),[]);

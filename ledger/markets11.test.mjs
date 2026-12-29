@@ -65,7 +65,7 @@ test('explorer identifies delegated recipients and orders payments by actual set
   const render=()=>explorerView({state,transactions:()=>txs.slice().reverse(),esc:String,money:displayAmount,
     kv:(label,value)=>label+' '+value,copied:String,cut:String,pretty:String,num:String});
   const location=Object.getOwnPropertyDescriptor(globalThis,'location');
-  t.after(()=>{if(location)Object.defineProperty(globalThis,'location',location);else delete globalThis.location});
+  t.after(()=>{if(location)Object.defineProperty(globalThis,'location',location);else Reflect.deleteProperty(globalThis,'location')});
   Object.defineProperty(globalThis,'location',{configurable:true,value:new URL('http://localhost/explorer/account/'+to)});
   assert.ok(render().includes('First incoming payment <a class="ex-link" href="/explorer/tx/'+txs[1].id+'"'));
   assert.ok(render().includes('+2 OTH'));

@@ -37,7 +37,7 @@ test('two pinned suite 04 reviewer statements bind distinct reports to the exact
 for(const yes of [true,false])test('service grant '+(yes?'pays after review':'refunds the sponsor')+' with fixed supply',()=>{
   const sponsor=generateFastWallet(),provider=generateFastWallet();
   let s=createDevGenesis(sponsor.address,Array.from({length:4},()=>generateFastWallet().publicKey));
-  function send(a:object,at=s.timestamp+1){
+  function send(a:import('../backend/records.mjs').Action,at=s.timestamp+1){
     const tx=signTx(sponsor,s.accounts[sponsor.address].nonce+1,{network:s.network,...a});
     s=applyBlock(s,[tx],s.height+1,at);
     assert(checkSupply(s));return tx.id;

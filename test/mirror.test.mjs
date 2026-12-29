@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs';
@@ -78,7 +79,7 @@ test('grouped stream receipts verify the certificate and only expose the correct
         await assert.rejects(sent,e=>e instanceof Error&&'code' in e&&e.code==='OTH_SUBMISSION_UNCONFIRMED'&&
           'transactionIds' in e&&Array.isArray(e.transactionIds)&&e.transactionIds[0]===id);
       }
-      assert.equal((await client.receipt(id)).verified,true);
+      assert.equal((await client.receipt(fixtureValue(id))).verified,true);
     }
     assert.equal(callbacks.length,1);
     assert.equal((await client.account(pay.to)).balance,12);
@@ -123,15 +124,15 @@ test('community import authenticates genesis, votes, both signature components, 
     app.importSnapshot(snapshot(1));
     await assert.rejects(openMirror({dir:tempDir.path,pin}),/locked|busy/i);
     for(const edit of [
-      s=>s.blocks[4].votes.pop(),
-      s=>{s.blocks[4].votes[0].signature=damage(s.blocks[4].votes[0].signature)},
-      s=>{s.blocks[4].txs[0].signature=damage(s.blocks[4].txs[0].signature,1)},
-      s=>{s.blocks[4].txs[0].signature=damage(s.blocks[4].txs[0].signature,3310)},
-      s=>{s.blocks[4].stateRoot=wrong},
-      s=>s.state.accounts[to].balance++,
-      s=>{s.tip=wrong},
-      s=>{s.blocks[3].prevHash=wrong},
-      s=>s.genesis.issued++,
+      (s)=>s.blocks[4].votes.pop(),
+      (s)=>{s.blocks[4].votes[0].signature=damage(s.blocks[4].votes[0].signature)},
+      (s)=>{s.blocks[4].txs[0].signature=damage(s.blocks[4].txs[0].signature,1)},
+      (s)=>{s.blocks[4].txs[0].signature=damage(s.blocks[4].txs[0].signature,3310)},
+      (s)=>{s.blocks[4].stateRoot=wrong},
+      (s)=>s.state.accounts[to].balance++,
+      (s)=>{s.tip=wrong},
+      (s)=>{s.blocks[3].prevHash=wrong},
+      (s)=>s.genesis.issued++,
     ]){
       const corrupt=snapshot();edit(corrupt);
       assert.throws(()=>app.importSnapshot(corrupt));
@@ -160,7 +161,7 @@ test('pruning evicts old blocks and address rows, verifies a certified restart a
   try{
     app.importSnapshot(snapshot());
     assert.equal(app.firstHeight(),3);
-    assert.equal(app.block(0).hash,pin);
+    assert.equal(fixtureValue(app.block(0)).hash,pin);
     assert.equal(app.block(2),undefined);
     assert.equal(app.block(snapshot().blocks[2].hash),undefined);
     assert.deepEqual(app.activity(to).items.map((i)=>i.height),[4,3]);
@@ -239,8 +240,8 @@ test('seven-seat operator sync pins generation zero, fails over after forged dat
     if(req.url==='/committee')data={...plan,genesis,keys};
     else if(req.url==='/status')data={...plan,apiHost:'127.0.0.1',apiPort:req.socket.localPort,
       ready:true,quorum:5,id:7,identity:identity(keys[6]),links:[1,2,3,4],lastSync:Date.now(),network:genesis.network,height:h,hash:blocks[h].hash};
-    else if(req.url.startsWith('/block/')){
-      const n=Number(req.url.slice(7));calls.push(n);
+    else if(fixtureValue(req.url).startsWith('/block/')){
+      const n=Number(fixtureValue(req.url).slice(7));calls.push(n);
       data=blocks[n];
       if(bad&&n===h)data.votes.pop();
     }
@@ -257,7 +258,9 @@ test('seven-seat operator sync pins generation zero, fails over after forged dat
     await assert.rejects(app.sync(),/No provider/);
     assert.equal(app.initialized(),false);
     bad=false;
-    assert.equal((await app.sync()).quorum,5);
+    const synchronized=await app.sync();
+    assert('quorum' in synchronized);
+    assert.equal(synchronized.quorum,5);
     assert.equal(app.state().profile,'testnet');
     calls.length=0;h=4;
     await app.sync();await app.sync();

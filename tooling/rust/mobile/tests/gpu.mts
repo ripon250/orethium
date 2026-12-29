@@ -24,6 +24,7 @@ try {
   });
   const rpc = new Orethium(server.url);
   const {network, genesis, validatorSuite} = await rpc.status();
+  assert(genesis);
   assert.equal(validatorSuite, 4);
   const owner = generateEnvelopeWallet(4);
   await rpc.faucet(owner.address);
@@ -32,7 +33,7 @@ try {
   writeFileSync(path, JSON.stringify({
     format:'OTH-PAIR-1', from:owner.address, network, port:Number(new URL(server.url).port), token,
   }), {mode:0o600, flag:'wx'});
-  const scan = (pin: string|undefined, start: number) => run(cli, ['paired', path, pin, String(start), '65536'],
+  const scan = (pin: string, start: number) => run(cli, ['paired', path, pin, String(start), '65536'],
     {windowsHide:true, timeout:30_000});
   await assert.rejects(scan('0'.repeat(64), 0), /pin mismatch/);
   let hit;
@@ -50,6 +51,7 @@ try {
   assert.equal((await rpc.account(owner.address)).nonce, 0);
   const {job, solution} = await rpc.request('mining/session', {op:'poll',id,claims:0,earned:0});
   assert.equal(solution, hit.solution);
+  assert(job);
   assert.equal(job.from, owner.address);
   assert.equal(job.network, network);
   assert(validProof(miningChallenge(network, owner.address, job.nonce, job.epoch), solution, job.networkBits ?? 18));

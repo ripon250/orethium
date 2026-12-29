@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import type {LedgerState} from '../backend/records.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +13,7 @@ import {EPOCH_REWARD, REWARD_RESERVE} from './economy.mjs';
 
 // Public test identities only. The fixed ML-DSA-65 seeds and proof vectors
 // let this suite exercise authentic signatures without running a miner.
-function fixture(byte) {
+function fixture(byte:number) {
   const der = Buffer.concat([
     Buffer.from('3034020100300b060960864801650304031204228020','hex'), Buffer.alloc(32,byte),
   ]);
@@ -29,8 +30,8 @@ const {network} = fresh();
 const first = {type:'mine', network, epoch:0, solution:99248};
 const second = {...first, solution:71470};
 const later = {...first, epoch:1, solution:232280};
-const tx = (a,n=1) => signTx(miner,n,a);
-const apply = (s: LedgerState, ...txs) => applyBlock(s,txs,s.height+1,s.timestamp+1);
+const tx = (a:import('../backend/records.mjs').Action,n=1) => signTx(miner,n,a);
+const apply = (s: LedgerState, ...txs:import('../backend/records.mjs').Transaction[]) => applyBlock(s,txs,s.height+1,s.timestamp+1);
 function until(s: LedgerState,height: number) {
   while (s.height < height) s = apply(s);
   return s;
@@ -127,7 +128,7 @@ test('the boundary block accepts its parent epoch and settles staking first', as
   const staked = apply(fresh(),tx(first),tx({type:'stake',network,validator:2,amount:MINING_REWARD},2));
   const accrued = until(staked,20);
   const due = accrued.accounts[miner.address].rewards;
-  assert.ok(due>0);
+  assert.ok(fixtureValue(due)>0);
   const paid = apply(accrued,tx({type:'claimRewards',network},3));
   assert.equal(paid.accounts[miner.address].balance,due);
   assert.equal(paid.economy.claimed,due);
@@ -280,13 +281,13 @@ test('the last atomic unit is claimable before the hard stop, with every account
   assert.equal(emissionStatus(capped).canMine,false);
   assert.throws(()=>apply(capped,tx(second,2)),/cap reached/);
   for (const corrupt of [
-    t=>t.economy.mined++,
-    t=>t.economy.reserve++,
-    t=>t.issued--,
-    t=>{ t.economy.startedAt = endsAt; },
-    t=>t.accounts[miner.address].mined++,
-    t=>delete t.accounts[miner.address].mined,
-    t=>{ t.accounts[treasury.address].mined=MINING_REWARD; },
+    (t:import('../backend/records.mjs').DevState)=>t.economy.mined++,
+    (t:import('../backend/records.mjs').DevState)=>t.economy.reserve++,
+    (t:import('../backend/records.mjs').DevState)=>t.issued--,
+    (t:import('../backend/records.mjs').DevState)=>{ t.economy.startedAt = endsAt; },
+    (t:import('../backend/records.mjs').DevState)=>{const a=t.accounts[miner.address];assert(typeof a.mined==='number');a.mined++;},
+    (t:import('../backend/records.mjs').DevState)=>delete t.accounts[miner.address].mined,
+    (t:import('../backend/records.mjs').DevState)=>{ t.accounts[treasury.address].mined=MINING_REWARD; },
   ]) {
     const copy = structuredClone(capped);
     corrupt(copy);

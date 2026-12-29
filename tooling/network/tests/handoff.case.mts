@@ -26,7 +26,7 @@ test('committee change retains stake, checks historical votes and rejects rollba
     for (const p of homes) initialize(p.dir,p.id,35000+p.id,36000+p.id,p.pass);
     const cards=homes.map(p=>join(p.dir,'enrollment.json'));
     const approvals=homes.map(p=>join(p.dir,'approval.json'));
-    const accept=(plan,pin: string)=>homes.forEach(p=>approve(p.dir,plan,pin,p.pass));
+    const accept=(plan:string,pin: string)=>homes.forEach(p=>approve(p.dir,plan,pin,p.pass));
     return {homes,cards,approvals,accept};
   };
   const old=cohort('old'),fresh=cohort('fresh');
@@ -39,9 +39,9 @@ test('committee change retains stake, checks historical votes and rejects rollba
   });
   const origin=members[0].genesis;
   const first=genesisBlock(origin,members[0].publicKeys);
-  const sign=(m,block)=>({id:m.id,signature:validatorSignature(m.privateKey,voteBytes(m.id,block.hash))});
-  let tip=first,state=origin;
-  function advance(txs=[],timestamp=tip.timestamp+1) {
+  const sign=(m:typeof members[number],block:{hash:string})=>({id:m.id,signature:validatorSignature(m.privateKey,voteBytes(m.id,block.hash))});
+  let tip:import('../../backend/network/protocol.mjs').Block=first,state=origin;
+  function advance(txs:object[]=[],timestamp=tip.timestamp+1) {
     const next=buildBlock(tip,state,txs,timestamp,applyBlock);
     tip={...next.block,votes:members.slice(0,3).map(m=>sign(m,next.block))};
     state=next.state;
@@ -50,7 +50,7 @@ test('committee change retains stake, checks historical votes and rejects rollba
       try {journal.commit(tip);} finally {journal.close();}
     }
   }
-  const tx=(nonce: number,action)=>signTx(bank,nonce,{network:origin.network,...action});
+  const tx=(nonce: number,action:import('../../backend/records.mjs').Action)=>signTx(bank,nonce,{network:origin.network,...action});
   advance([tx(1,{type:'stake',amount:10*UNIT})],101);
   while(tip.height<10) advance();
   const election=file('election');
@@ -116,7 +116,7 @@ test('committee change retains stake, checks historical votes and rejects rollba
   const tampered=read(history);
   tampered.blocks[3].timestamp+=1;
   assert.throws(()=>replayArchive(tampered,newPin),/commitment/);
-  const evidence=(signer,timestamp: number)=>{
+  const evidence=(signer:typeof members[number],timestamp: number)=>{
     const {block}=buildBlock(first,origin,[],timestamp,applyBlock);
     return JSON.stringify({...block,votes:[sign(signer,block)]});
   };

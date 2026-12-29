@@ -1,3 +1,4 @@
+import {fixtureValue} from '../../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -57,12 +58,12 @@ test('large payloads survive restart in a single durable list, reject damaged da
   let j=new Journal(file);
   try {
     const replay=()=>j.replay(genesis,keys,applyBlock);
-    assert.equal(j.db.prepare('PRAGMA synchronous').get().synchronous,2);
+    assert.equal(fixtureValue(j.db.prepare('PRAGMA synchronous').get()).synchronous,2);
     replay();
     j.reserve(body);
     j.reserve(body);
     assert.throws(()=>j.reserve({...body,hash:'0'.repeat(64)}),/locked/);
-    const {bytes}=j.db.prepare('SELECT length(body) AS bytes FROM pending').get();
+    const {bytes}=fixtureValue(j.db.prepare('SELECT length(body) AS bytes FROM pending').get());
     assert(typeof bytes==='number'&&bytes<1024);
     j.close();
     j=new Journal(file);
@@ -72,7 +73,7 @@ test('large payloads survive restart in a single durable list, reject damaged da
     assert.deepEqual(j.pending(),body);
     j.commit(block);
     assert.equal(j.pending(),null);
-    assert.equal(j.db.prepare('SELECT count(*) AS n FROM transaction_lists').get().n,1);
+    assert.equal(fixtureValue(j.db.prepare('SELECT count(*) AS n FROM transaction_lists').get()).n,1);
     assert.deepEqual([...j.commits()],[block]);
     assert.deepEqual(replay().state,after);
     j.db.prepare('UPDATE transaction_lists SET txs=?').run(JSON.stringify(txs.slice(1)));
@@ -113,10 +114,10 @@ test('payout streams pin the installation, reject bad lists before any submit, v
     await assert.rejects(stream,{name:'AbortError'});
     assert.equal(seen.length,1);
     assert.equal(seen[0].txs.length,2);
-    assert.deepEqual(seen[0].txs.map(tx=>tx.action.payments.length),[2048,2048]);
+    assert.deepEqual(seen[0].txs.map(tx=>{assert(Array.isArray(tx.action.payments));return tx.action.payments.length}),[2048,2048]);
     assert.equal(seen[0].paymentStatus,'staged');
     assert.equal((await rpc.account(one.to)).balance,0);
-    assert.equal((await rpc.account(list.at(-1).to)).balance,0);
+    assert.equal((await rpc.account(fixtureValue(list.at(-1)).to)).balance,0);
     assert.equal((await rpc.account(bank.address)).nonce,2);
     const status=await rpc.status();
     assert.equal(status.validators.reduce((sum,v)=>sum+v.traffic.compactDrafts,0),3);
@@ -125,8 +126,8 @@ test('payout streams pin the installation, reject bad lists before any submit, v
     assert.equal(last[0].txs[0].nonce,3);
     assert.deepEqual(last.map(r=>r.paymentStatus),['staged','settled']);
     assert.equal((await rpc.account(one.to)).balance,123);
-    assert.equal((await rpc.account(list.at(-1).to)).balance,1);
-    const tip=last.at(-1).hash;
+    assert.equal((await rpc.account(fixtureValue(list.at(-1)).to)).balance,1);
+    const tip=fixtureValue(last.at(-1)).hash;
     await app.close(); app=undefined;
     app=await start(opts);
     assert.equal((await new Orethium(app.url).status()).tip,tip);

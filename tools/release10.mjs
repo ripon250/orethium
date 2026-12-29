@@ -25,7 +25,7 @@ const exact=(value,fields)=>check(value&&Object.getPrototypeOf(value)===Object.p
   Object.keys(value).sort().join(' ')===fields,'Unexpected attestation fields');
 const cmp=(a,b)=>a.name===b.name?0:a.name<b.name?-1:1;
 const filename=(name)=>typeof name==='string'&&/^Orethium-[a-zA-Z0-9._-]{1,128}\.(?:apk|zip|html|txt|pdf|json|exe)$/.test(name);
-const proposalId=p=>digest('PROPOSAL',p);
+const proposalId=(p)=>digest('PROPOSAL',p);
 const memberBytes=(position,p)=>bytes('APPROVAL',[position,p]);
 
 function read(file){
@@ -95,7 +95,7 @@ function inspectPanel(panel,pin){
   exact(panel,'format keys threshold');
   check(panel.format==='OTH-RELEASE-PANEL-1'&&panel.threshold===threshold,'Invalid panel policy');
   const members=committee(panel.keys);
-  check(members.every(member=>member.tag===FAST),'Require exclusively suite 04 identities');
+  check(members.every((member)=>member.tag===FAST),'Require exclusively suite 04 identities');
   check(hex(pin)&&digest('PANEL',panel)===pin,'Untrusted release panel');
   return members;
 }

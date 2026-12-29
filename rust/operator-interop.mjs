@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Exercise isolated operator vaults, WebSocket heads, snapshots and rotation.
 // Every key and file is disposable. No live data directory is opened.
 import assert from 'node:assert/strict'
@@ -50,7 +51,7 @@ async function chooseBase(){
       }
       return n
     }catch(e){
-      if(!['EADDRINUSE','EACCES'].includes(e.code))throw e
+      if(!(e instanceof Error && 'code' in e) || !['EADDRINUSE','EACCES'].includes(String(e.code)))throw e
     }finally{
       for(const server of reserved)server.close()
     }
@@ -111,7 +112,7 @@ async function stop(subset=ids){
   }))
 }
 async function update(){
-  const [bytes]=await once(watch,'message',{signal:AbortSignal.timeout(45000)})
+  const [bytes]=await once(fixtureValue(watch),'message',{signal:AbortSignal.timeout(45000)})
   const notice=JSON.parse(bytes.toString())
   assert.equal(notice.method,'oth_head')
   return notice.params.head
@@ -270,7 +271,7 @@ try{
   await rpc(order[0],'oth_submit',[[pay(3)]],true)
   const transition=await rpc(order[0],'oth_handoff',[latest])
   assert.equal(transition.height,4)
-  assert.deepEqual(transition.votes.map(v=>v.id).sort(),signers)
+  assert.deepEqual(transition.votes.map((v)=>v.id).sort(),signers)
   assert.deepEqual(transition.handoff.retained,kept)
   assert.equal((await rpc(1,'oth_getPeerHealth')).active,false)
   await stop()
@@ -298,11 +299,11 @@ try{
   await start('mixed',mixed,online)
   const partial=await rpc(seats,'oth_getPeerHealth')
   assert.deepEqual(partial.synced,online)
-  assert.deepEqual(partial.peers.filter(p=>p.status==='unreachable').map(p=>p.id),isolated)
+  assert.deepEqual(partial.peers.filter((p)=>p.status==='unreachable').map((p)=>p.id),isolated)
   await rpc(seats,'oth_submit',[[formerCheckin]],true)
   const certificate=await rpc(seats,'oth_submit',[[pay(3),newCheckin]])
   assert.equal(certificate.height,5)
-  assert.deepEqual(certificate.votes.map(v=>v.id).sort(),online)
+  assert.deepEqual(certificate.votes.map((v)=>v.id).sort(),online)
   await start('mixed',mixed,isolated)
   const keys=[...after.list.slice(0,-1),incoming].map(row=>row.key)
   for(const id of ids){
@@ -357,7 +358,7 @@ try{
     const reward=Number(BigInt(earned.epochReward)*BigInt(amount)/(BigInt(seats)*BigInt(seat.selfStake)+BigInt(amount)))
     assert.equal(earned.epoch,2)
     assert.equal(earned.delegatorRewards,reward)
-    assert.ok(orderCounts.at(-1)>Math.max(...orderCounts.slice(0,-1)))
+    assert.ok(fixtureValue(orderCounts.at(-1))>Math.max(...orderCounts.slice(0,-1)))
     const claim=signed(2,{type:'claimRewards'})
     const unstake=signed(3,{type:'unstake',validator:seats,amount})
     tip=await rpc(2,'oth_submit',[[claim,unstake]])
@@ -406,7 +407,7 @@ try{
       assert.equal(block.prevHash,parent)
       assert.equal(block.height,height+2+i)
       assert.deepEqual(block.txs,txs)
-      assert.deepEqual(block.votes.map(v=>v.id).sort(),active)
+      assert.deepEqual(block.votes.map((v)=>v.id).sort(),active)
       for(const seat of active){
         const row=await rpc(seat,'oth_getAccount',[to])
         assert.equal(row.head.tip,block.hash)
@@ -417,7 +418,7 @@ try{
     }
     const elapsed=performance.now()-beforeLoad
     const rate=(list,ms)=>Math.round(100000*list.length*width/ms)/100
-    const summarize=list=>({
+    const summarize=(list)=>({
       blocks:list.length,
       withSigningTps:rate(list,list.reduce((n,r)=>n+r.totalMs,0)),
       preSignedTps:rate(list,list.reduce((n,r)=>n+r.consensusMs,0)),

@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Run against an isolated, disposable devnet. No current wallet files or
 // running node are used. Supply an explicit path to a locally built binary.
 import {randomBytes} from 'node:crypto'
@@ -16,15 +17,16 @@ if (!process.argv[2]) throw new Error('Pass the path of the compiled oth executa
 const cli = resolve(process.argv[2])
 const run = promisify(execFile)
 const temp = mkdtempDisposableSync(join(tmpdir(), 'orethium-rust-'))
-let server
+let server:Awaited<ReturnType<typeof start>>|undefined
 try {
   server = await start({ dir: temp.path, port: 0 })
-  const env = { ...process.env, OTH_PORT: new URL(server.url).port }
+  const base=server.url
+  const env = { ...process.env, OTH_PORT: new URL(base).port }
   const cmd = async (...args: string[]) => (await run(cli, args, { env, windowsHide: true })).stdout
-  const get = async (path: string) => (await fetch(server.url + '/api/' + path)).json()
+  const get = async (path: string) => (await fetch(base + '/api/' + path)).json()
   const { token, network } = await get('state')
-  const submit = async (path: string, obj) => {
-    const r = await fetch(server.url + '/api/' + path, {
+  const submit = async (path: string, obj:unknown) => {
+    const r = await fetch(base + '/api/' + path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-OTH-Local': token },
       body: JSON.stringify(obj),
@@ -167,7 +169,7 @@ try {
   const payments=Array.from({length:2048},(_,i)=>({to:generateEnvelopeWallet(4).address,amount:i+1}))
   await rpc.send(controller,{type:'multiTransfer',payments,memo:'2048 recipients • single nonce'})
   assert.equal((await rpc.account(owner.address)).nonce,2)
-  assert.equal((await rpc.account(payments.at(-1).to)).balance,2048)
+  assert.equal((await rpc.account(fixtureValue(payments.at(-1)).to)).balance,2048)
   assert.equal((await rpc.account(owner.address)).balance,1000*UNIT-2048*2049/2)
   const fast=await cmd('verify',pin)
   assert.match(fast,process.argv[3]?/TX SIGS\s+6/:/TX SIGS\s+4/)

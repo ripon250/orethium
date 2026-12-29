@@ -5,7 +5,9 @@
     "moduleResolution": "NodeNext",
     "rootDirs": [
       ".",
-      ".."
+      "..",
+      "../backend",
+      "../typescript"
     ],
     "types": [
       "node"
@@ -15,10 +17,11 @@
     "noEmit": true,
     "allowImportingTsExtensions": true,
     "erasableSyntaxOnly": true,
-    "strict": false,
+    "strict": true,
     "noEmitOnError": true
   },
   "include": [
-    "**/*.mts", "shared.d.ts"
+    "**/*.mts",
+    "shared.d.ts"
   ]
 }

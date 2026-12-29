@@ -11,25 +11,25 @@ const activeStart = EPOCH_LENGTH + 1;
 const exitHeight = EPOCH_LENGTH * 9;
 const endHeight = EPOCH_LENGTH * 11;
 const claimHeights = [EPOCH_LENGTH * 4, endHeight];
-const sum = values => values.reduce((a,b) => a + b, 0);
+const sum = (values:number[]) => values.reduce((a,b) => a + b, 0);
 const scenarios = [
   {id:'inactive', targets:[], expected:[20,20,20,20]},
   {id:'spread', targets:[1,2,3,4], expected:[20,20,20,20]},
   {id:'concentrated', targets:[1,1,1,1], expected:[50,10,10,10]},
 ];
 
-function simulate({id, targets, expected}) {
+function simulate({id, targets, expected}:typeof scenarios[number]) {
   const treasury = generateWallet();
   const validators = ids.map(() => generateWallet());
   const delegators = ids.map(() => generateWallet());
   const keys = validators.map(w => w.publicKey);
-  let s = createDevGenesis(treasury.address, keys);
+  let s:import('../backend/records.mjs').DevState = createDevGenesis(treasury.address, keys);
   const totalDelegated = targets.length * principal;
   const measured = [0,0,0,0];
   const all = [0,0,0,0];
-  const epochs = [];
-  const account = w => s.accounts[w.address];
-  const sumOf = (wallets,field: string) => sum(wallets.map(w => account(w)?.[field] ?? 0));
+  const epochs:object[] = [];
+  const account = (w:typeof treasury) => s.accounts[w.address];
+  const sumOf = (wallets:typeof delegators,field:'balance'|'staked'|'rewards') => sum(wallets.map(w => account(w)?.[field] ?? 0));
   let signedActions = 0;
   let supplyChecks = 0;
   let delegationRewards = 0;
@@ -78,9 +78,9 @@ function simulate({id, targets, expected}) {
     const leader = order[0]-1;
     all[leader]++;
     if (height >= activeStart && height <= exitHeight) measured[leader]++;
-    const batch = [];
+    const batch:import('../backend/records.mjs').Transaction[] = [];
     const nonces = new Map();
-    function add(w,action) {
+    function add(w:typeof treasury,action:{type:'stake'|'unstake';validator:number;amount:number}|{type:'claimRewards'}|{type:'transfer';to:string;amount:number}) {
       const n = (nonces.get(w.address) ?? account(w)?.nonce ?? 0) + 1;
       batch.push(signTx(w, n, {...action, network:s.network}));
       nonces.set(w.address,n);
@@ -89,7 +89,7 @@ function simulate({id, targets, expected}) {
       for (const w of delegators) add(treasury, {type:'transfer', to:w.address, amount:grant});
     }
     if (height === 2 || height === exitHeight) {
-      targets.forEach((validator,i: string|number) => add(delegators[i], {
+      targets.forEach((validator,i) => add(delegators[i], {
         type:height === 2 ? 'stake' : 'unstake', validator, amount:principal,
       }));
     }

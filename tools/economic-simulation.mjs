@@ -11,7 +11,7 @@ const activeStart = EPOCH_LENGTH + 1;
 const exitHeight = EPOCH_LENGTH * 9;
 const endHeight = EPOCH_LENGTH * 11;
 const claimHeights = [EPOCH_LENGTH * 4, endHeight];
-const sum = values => values.reduce((a,b) => a + b, 0);
+const sum = (values) => values.reduce((a,b) => a + b, 0);
 const scenarios = [
   {id:'inactive', targets:[], expected:[20,20,20,20]},
   {id:'spread', targets:[1,2,3,4], expected:[20,20,20,20]},
@@ -28,7 +28,7 @@ function simulate({id, targets, expected}) {
   const measured = [0,0,0,0];
   const all = [0,0,0,0];
   const epochs = [];
-  const account = w => s.accounts[w.address];
+  const account = (w) => s.accounts[w.address];
   const sumOf = (wallets,field) => sum(wallets.map(w => account(w)?.[field] ?? 0));
   let signedActions = 0;
   let supplyChecks = 0;

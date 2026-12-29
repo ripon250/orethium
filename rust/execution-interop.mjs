@@ -159,7 +159,7 @@ for (const count of [4, 7]) {
   ])
   assert.equal(state.contracts[contract].value, -2147483648)
   const { privateKey, publicKey } = generateKeyPairSync('slh-dsa-sha2-128s')
-  const savings = action => {
+  const savings = (action) => {
     const nonce = state.accounts[staker.address].nonce + 1
     const intent = safeIntent(state.network, staker.address, nonce, action)
     return { ...action, proof: sign(null, Buffer.from(intent), privateKey).toString('hex') }
@@ -283,7 +283,7 @@ for (const count of [4, 7]) {
   next([change, ...motions])
   const ballot = (motion, yes = true) => ({ type: 'voteChange', id: motion.id, yes })
   next([change, ...motions].map((m, i) => send(recovered, ballot(m, m !== service), i + 1)))
-  const execute = m => ({ type: 'executeChange', id: m.id })
+  const execute = (m) => ({ type: 'executeChange', id: m.id })
   next([], [[send(recovered, ballot(target))], [send(shop, execute(target))]])
   next(motions.map((m, i) => send(shop, execute(m), i + 1)), [[send(shop, execute(change))]], 9 * day)
   assert.equal(state.changes[service.id].settled.outcome, 'refunded')

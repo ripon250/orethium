@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -11,7 +12,7 @@ import {startGateway} from '../tools/gateway.mjs';
 import {start} from '../server.mjs';
 
 const statusURL=new URL('http://127.0.0.1/api/testnet/status');
-const responseCode=code=>code;
+const responseCode=(code)=>code;
 
 test('testnet bridge requires a numeric port and can be disabled',async()=>{
   assert.throws(()=>testnetBridge(65536),/PORT/);
@@ -32,15 +33,15 @@ test('main wallet uses a pinned disposable pilot, with independent sessions and 
     await net.converge(1);
     await net.stop(net.peers[0]);
     await net.converge(1);
-    pilot=await startGateway({profile:'testnet',origins:net.peers.map(p=>p.url),pin,planPin,demoWallet,
+    pilot=await startGateway({profile:'testnet',origins:net.peers.map(p=>fixtureValue(p.url)),pin,planPin,demoWallet,
       dir:join(net.base,'gateway'),port:0});
     const testnetPort=Number(new URL(pilot.url).port);
     assert.equal(await testnetBridge(testnetPort,'0'.repeat(64))(statusURL,responseCode),503);
     app=await start({dir:join(net.base,'devnet'),password:randomBytes(20).toString('hex'),
       port:0,hybridValidators:4,testnetPort});
-    const dev=async (path)=>(await fetch(app.url+'/api/'+path)).json();
+    const dev=async (path)=>(await fetch(fixtureValue(app).url+'/api/'+path)).json();
     const before=await dev('status'),{token}=await dev('session');
-    const call=(route,options={})=>fetch(app.url+'/api/testnet/'+route,options);
+    const call=(route,options={})=>fetch(fixtureValue(app).url+'/api/testnet/'+route,options);
     const read=async (route)=>{
       const res=await call(route);
       assert.equal(res.status,200);
@@ -63,7 +64,7 @@ test('main wallet uses a pinned disposable pilot, with independent sessions and 
     assert.equal(info.genesis,pin);
     assert.equal(meta.genesis.network,network);
     assert.equal(providers.length,7);
-    assert.equal(providers.filter(p=>p.ready).length,6);
+    assert.equal(providers.filter((p)=>p.ready).length,6);
     assert.notEqual(info.network,before.network);
     assert.equal((await read('block/0')).hash,pin);
     for(const route of ['session','state','rpc','submit','status?url=x','credits/1?limit=101','account/invalid'])

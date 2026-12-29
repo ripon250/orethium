@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Self-contained operator check. No preview ports, persistent data or wallets.
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
@@ -8,20 +9,21 @@ import {committee,execute,verifyCertificate} from './protocol.mjs';
 import {openMesh} from './mesh.mjs';
 
 const directory=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-mesh-check-'));
-let net;
+let net:Awaited<ReturnType<typeof openMesh>>|undefined;
 let report;
 try {
   const treasury=generateWallet(),alice=generateWallet(),bob=generateWallet();
-  const settings={dir:directory.path,genesis:keys=>createDevGenesis(treasury.address,keys)};
+  const settings={dir:directory.path,genesis:(keys:string[])=>createDevGenesis(treasury.address,keys)};
   net=await openMesh(settings);
-  const leader=()=>net.status().find(v=>v.leader)?.id;
-  const ready=()=>net.status().every(v=>v.online && v.links.length===3 && v.height===net.tip().height);
-  const topology=()=>net.status().map(v=>v.links);
+  const leader=()=>fixtureValue(net).status().find(v=>v.leader)?.id;
+  const ready=()=>fixtureValue(net).status().every(v=>v.online && v.links.length===3 && v.height===fixtureValue(net).tip().height);
+  const topology=()=>fixtureValue(net).status().map(v=>v.links);
   const initial=net.genesis();
+  assert('network' in initial);
   const launch=net.status();
   assert.equal(new Set(launch.map(v=>v.pid)).size,4);
   assert(ready());
-  const transfer=(wallet,to,n: number)=>signTx(wallet,1,{type:'transfer',to:to.address,amount:n*UNIT,network:initial.network});
+  const transfer=(wallet:{address:string,publicKey:string,privateKey:string},to:{address:string},n: number)=>signTx(wallet,1,{type:'transfer',to:to.address,amount:n*UNIT,network:initial.network});
   const firstLeader=leader();
   const first=await net.propose([transfer(treasury,alice,50)]);
   const scheduled=leader();
@@ -60,6 +62,7 @@ try {
   assert.deepEqual(net.tip(),saved);
   const keys=committee(net.publicKeys());
   let state=net.genesis();
+  assert("network" in state);
   const blocks=net.blocks();
   for (const block of blocks.slice(1)) {
     verifyCertificate(keys,block);
@@ -67,6 +70,7 @@ try {
   }
   assert.deepEqual(state,net.state());
   checkSupply(state);
+  assert("network" in state);
   assert.equal(state.accounts[alice.address].balance,43*UNIT);
   assert.equal(state.accounts[bob.address].balance,7*UNIT);
   report={

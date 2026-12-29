@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Isolated recovery and stream test. No screen capture on key material.
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -23,12 +24,12 @@ try {
   const {network}=await api.status();
   browser=await chromium.launch({channel:'chrome',headless:true});
   async function client(url){
-    const p=await browser.newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
+    const p=await fixtureValue(browser).newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
     p.setDefaultTimeout(11000);
     p.on('pageerror',e=>errors.push(e.message));
     p.on('request',r=>{
       if(!/^https?:/.test(r.url()))return;
-      if(!r.url().startsWith(app.url+'/')||url.protocol==='file:')errors.push('External request');
+      if(!r.url().startsWith(fixtureValue(app).url+'/')||url.protocol==='file:')errors.push('External request');
       const body=r.url()+(r.postData()||'');
       if(secrets.some(s=>body.includes(s)||body.includes(encodeURIComponent(s))))errors.push('Secret transmitted');
     });
@@ -61,7 +62,7 @@ try {
   const address=async()=>{
     await web.locator('[data-do=send]').waitFor();
     const value=await web.locator('.balancecard [title]').getAttribute('title');
-    assert(validAddress(value));
+    assert(value && validAddress(value));
     return value;
   };
   await web.locator('[data-do=words]').waitFor();
@@ -100,7 +101,7 @@ try {
   await click('confirm');
   await web.locator('dialog .done').waitFor();
   await click('close');
-  assert.equal((await api.request('state')).tokens.AURA.balances[recipient],23456789);
+  assert.equal(fixtureValue((await api.request('state')).tokens.AURA).balances[recipient],23456789);
   await click('walletSnapshot');
   await fill('walletSnapshot',{address:from});
   const report=await web.locator('textarea.wo-address').inputValue();
@@ -127,7 +128,7 @@ try {
   await click('recoverWords');
   await fill('recoverWords',{phrase,password,repeat:password});
   assert.equal(await address(),from);
-  const clean=async p=>assert(await p.evaluate(values=>{
+  const clean=async (p)=>assert(await p.evaluate(values=>{
     const store=JSON.stringify([localStorage,sessionStorage]);
     return values.every((v)=>!store.includes(v));
   },secrets));

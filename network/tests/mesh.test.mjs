@@ -1,3 +1,4 @@
+import {fixtureValue} from '../../tools/fixture.mjs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync,mkdtempDisposableSync,copyFileSync} from 'node:fs';
@@ -13,7 +14,7 @@ import {openMesh} from '../mesh.mjs';
 async function setup(t,{base=false}={}) {
   const tmp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-mesh-'));
   const owner=generateWallet();
-  const opts={dir:tmp.path,genesis:base ? createGenesis(owner.address) : keys=>createDevGenesis(owner.address,keys)};
+  const opts={dir:tmp.path,genesis:base ? createGenesis(owner.address) : (keys)=>createDevGenesis(owner.address,keys)};
   const result={opts,owner};
   t.after(async()=>{await result.net?.close();tmp.remove();});
   result.net=await openMesh(opts);
@@ -33,17 +34,21 @@ function complete(net) {
     assert.equal(v.cipher,'TLS_CHACHA20_POLY1305_SHA256');
   }
 }
-const leader=net=>net.status().find(v=>v.leader)?.id;
+const leader=(net)=>net.status().find(v=>v.leader)?.id;
 
 test('mesh • four independently signed voters, direct proposal forwarding, replay and leader rotation',async t=>{
   const ctx=await setup(t);
   const {opts,net,owner}=ctx;
   complete(net);
-  assert.deepEqual(net.genesis().validatorKeys,net.publicKeys());
+  const registered=net.genesis();
+  assert('validatorKeys' in registered);
+  assert.deepEqual(registered.validatorKeys,net.publicKeys());
   assert.equal(existsSync(join(opts.dir,'coordinator.sqlite')),false);
   await assert.rejects(openMesh(opts),/locked/);
   const destination=generateWallet();
-  const {network}=net.genesis();
+  const installation=net.genesis();
+  assert('network' in installation);
+  const {network}=installation;
   const payment={type:'transfer',to:destination.address,amount:1000*UNIT,network};
   const signed=signTx(owner,1,payment);
   const bad={...signed,action:{...payment,amount:1}};
@@ -143,7 +148,9 @@ test('mesh • real delegation changes proposer order at the epoch boundary whil
 test('mesh • disjoint transactions run on validator threads with identical serial state',async t=>{
   const {net,owner}=await setup(t);
   const fund=Array.from({length:8},()=>generateWallet());
-  const {network}=net.genesis();
+  const installation=net.genesis();
+  assert('network' in installation);
+  const {network}=installation;
   const transfer=(w,n,to)=>signTx(w,n,{type:'transfer',to,amount:UNIT,network});
   await net.propose(fund.map((w,i)=>transfer(owner,i+1,w.address)));
   const before=net.state();
@@ -193,7 +200,7 @@ test('mesh • stale single locks and future proposals cannot choose the mining 
   for(const id of [1,2,3,4]) {
     const db=new Journal(join(opts.dir,'validator-'+id+'.sqlite'));
     try {
-      assert.equal(db.db.prepare('SELECT COUNT(*) AS n FROM commits').get().n,0);
+      assert.equal(fixtureValue(db.db.prepare('SELECT COUNT(*) AS n FROM commits').get()).n,0);
       assert.deepEqual(db.pending(),id===2?future:null);
     } finally {db.close();}
   }
@@ -209,7 +216,7 @@ test('mesh • a certified majority catches up a lone offline lock without signi
   const journal=new Journal(file);
   try {
     journal.reserve(proposal);
-    assert.equal(journal.db.prepare('SELECT count(*) AS n FROM transaction_lists').get().n,1);
+    assert.equal(fixtureValue(journal.db.prepare('SELECT count(*) AS n FROM transaction_lists').get()).n,1);
   } finally {journal.close();}
   const block=await net.propose([]);
   assert.notEqual(block.hash,proposal.hash);
@@ -218,10 +225,10 @@ test('mesh • a certified majority catches up a lone offline lock without signi
   complete(net);
   const db=new DatabaseSync(file,{readOnly:true});
   try {
-    const body=db.prepare('SELECT body FROM superseded').get().body;
+    const body=fixtureValue(db.prepare('SELECT body FROM superseded').get()).body;
     assert(typeof body==='string');
     assert.deepEqual(JSON.parse(body),proposal);
-    assert.equal(db.prepare('SELECT count(*) AS n FROM transaction_lists').get().n,0);
+    assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM transaction_lists').get()).n,0);
   } finally {db.close();}
   assert.equal(net.status()[3].traffic.votes,0);
 });
@@ -246,7 +253,7 @@ test('mesh • committee identity changes and tampered certificates fail closed'
   const {net,opts}=await setup(t);
   const block=await net.propose([]);
   await net.close();
-  await assert.rejects(openMesh({...opts,genesis:keys=>createDevGenesis(generateWallet().address,keys)}),/Genesis mismatch/);
+  await assert.rejects(openMesh({...opts,genesis:(keys)=>createDevGenesis(generateWallet().address,keys)}),/Genesis mismatch/);
   const db=new DatabaseSync(join(opts.dir,'validator-1.sqlite'));
   try {
     block.votes=block.votes.slice(0,2);

@@ -28,6 +28,7 @@ test('signing and exchange scans keep the original wallet, nested draft, filters
   Object.assign(wallet,generateFastWallet());
   const [signed]=await preparing;
   assert.equal(signed.from,payer.address);
+  assert(Array.isArray(signed.action.payments));
   assert.equal(signed.action.payments[0].amount,13);
   const txs=[signed];
   const paying=client.submit(txs);

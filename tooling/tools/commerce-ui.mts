@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // Temporary devnet and browser profile. Every wallet and transaction is disposable.
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
@@ -16,7 +17,7 @@ const temp = mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'ot
 const settings = {port:0,dir:temp.path,hybridValidators:4,password:randomBytes(32).toString('hex')};
 const password = randomBytes(24).toString('hex');
 const errors: string[] = [];
-let app,browser,page: import('playwright-core').Page,replica;
+let app,browser,page: import('playwright-core').Page|undefined,replica;
 try {
   app = await start(settings);
   const rpc = new Orethium(app.url);
@@ -30,17 +31,17 @@ try {
   page.on('request',r=>{
     if (/^https?:/.test(r.url()) && !r.url().startsWith(rpc.url+'/')) errors.push('External request');
   });
-  const el = (selector: string)=>page.locator(selector);
+  const el = (selector: string)=>fixtureValue(page).locator(selector);
   const click = (selector: string)=>el(selector).click();
   const act = (key: string)=>click('[data-do="'+key+'"]');
   const visit = async (path: string) => {
-    await page.evaluate((path: string)=>{
+    await fixtureValue(page).evaluate((path: string)=>{
       history.pushState({},'',path);
       window.dispatchEvent(new PopStateEvent('popstate'));
     },path);
     await el('h1').waitFor();
   };
-  const set = async (form,name: string,value) => {
+  const set = async (form: import('playwright-core').Locator,name: string,value:string) => {
     const field = form.locator('[name="'+name+'"]');
     if(await field.evaluate(node=>node.tagName==='SELECT'))await field.selectOption(value);
     else await field.fill(value);
@@ -58,15 +59,15 @@ try {
   const capture = async (name: string) => {
     if(!process.env.OTH_QA_OUT)return;
     await el('#toast.show').waitFor({state:'detached'});
-    await page.evaluate(()=>{ window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready; });
-    await page.screenshot({path:join(process.env.OTH_QA_OUT,'Commerce-'+name+'.png'),fullPage:true});
+    await fixtureValue(page).evaluate(()=>{ window.scrollTo({top:0,behavior:'instant'});return document.fonts.ready; });
+    await fixtureValue(page).screenshot({path:join(process.env.OTH_QA_OUT,'Commerce-'+name+'.png'),fullPage:true});
   };
   const widths=[320,390,768,1024,1080,1440];
   let layouts=0;
   async function checkLayout(tag: string) {
     for(const width of widths) {
-      await page.setViewportSize({width,height:940});
-      const overflow=await page.evaluate(()=>[...document.querySelectorAll(
+      await fixtureValue(page).setViewportSize({width,height:940});
+      const overflow=await fixtureValue(page).evaluate(()=>[...document.querySelectorAll(
         'body,.cm-desk,.cm-desk .panel,.cm-nav,.cm-desk form,.cm-desk .btn,.cm-card,.cm-desk .kv,.cm-flow,.cm-desk label'
       )].filter(e=>e.clientWidth>0 && e.scrollWidth>e.clientWidth+2).map(e=>[e.className,e.scrollWidth-e.clientWidth]));
       assert.deepEqual(overflow,[],tag+' at '+width+'px '+JSON.stringify(overflow));
@@ -82,7 +83,7 @@ try {
   await submit('form[data-op=create]',{algorithm:'4',password,repeat:password});
   await el('dialog[open]').waitFor({state:'hidden'});
   await el('[data-do=send]').waitFor();
-  const owner = await el('.balancecard [title]').getAttribute('title');
+  const owner = fixtureAddress(await el('.balancecard [title]').getAttribute('title'));
   assert(owner && owner.startsWith('OTH'));
   const issuer = generateFastWallet();
   await rpc.faucet(issuer.address);
@@ -108,11 +109,14 @@ try {
   await visit('/commerce');
   await submit('[data-book=stream]',{amount:'15',symbol:'NEBULA',to:issuer.address,reference:'Creator allocation'});
   await confirm();
-  const stream=Object.values((await rpc.state()).streams).find(s=>s.from===owner);
+  const streams=(await rpc.state()).streams;
+  assert(streams && typeof streams==='object');
+  const stream=Object.values(streams).find(s=>s.from===owner);
+  assert(stream);
   assert.equal(stream.amount,15*UNIT);
   assert.equal(stream.symbol,'NEBULA');
   const grants=await rpc.portfolio(issuer.address);
-  assert.equal(grants.tokens.items.find(x=>x.symbol==='NEBULA').vesting,15*UNIT);
+  assert.equal(fixtureValue(grants.tokens.items.find(x=>x.symbol==='NEBULA')).vesting,15*UNIT);
   await checkLayout('Streams');
   await page.waitForTimeout(Math.max(0,now+3100-Date.now()));
   await visit('/commerce');
@@ -125,7 +129,9 @@ try {
   await confirm();
   await click('[data-settle=releaseMilestone]');
   await confirm();
-  assert.equal(Object.values((await rpc.state()).milestones)[0].releases[0].amount,7*UNIT);
+  const milestones=(await rpc.state()).milestones;
+  assert(milestones && typeof milestones==='object');
+  assert.equal(Object.values(milestones)[0].releases[0].amount,7*UNIT);
   await checkLayout('Milestones');
 
   await click('.cm-nav [href="/commerce?tab=swap"]');
@@ -145,13 +151,13 @@ try {
   assert.equal(await el('[data-book=swap] [name=amount]').inputValue(),'2.5');
   await checkLayout('Swaps');
   await click('[data-book=swap] [type=submit]');
-  assert.match(await el('dialog').textContent(),/minimum via OTH/i);
+  assert.match(fixtureValue(await el('dialog').textContent()),/minimum via OTH/i);
   await confirm();
   const snapshot=await rpc.request('snapshot');
   const replay=verifySnapshot(snapshot,first.blocks[0].hash);
   assert.equal(snapshot.state.issued,first.state.issued);
-  assert.equal(snapshot.state.tokens.NEBULA.balances[owner],82.5*UNIT);
-  assert.equal(snapshot.state.tokens.WAVE.balances[owner],quote.out);
+  assert.equal(fixtureValue(snapshot.state.tokens.NEBULA).balances[owner],82.5*UNIT);
+  assert.equal(fixtureValue(snapshot.state.tokens.WAVE).balances[owner],quote.out);
   assert.ok(snapshot.blocks.flatMap(b=>b.txs).every(tx=>keyVersion(tx.publicKey)===4));
   await browser.close(); browser=undefined;
   assert.deepEqual(errors,[]);
@@ -167,7 +173,7 @@ try {
   const liveQuote=await new Orethium(app.url).request('route/NEBULA?outputSymbol=WAVE&amount=2500000&slippageBps=50');
   assert.equal(readerQuote.out,liveQuote.out);
   assert.equal(readerQuote.tip,snapshot.tip);
-  assert.equal((await follower.portfolio(issuer.address)).tokens.items.find(x=>x.symbol==='NEBULA').vesting,15*UNIT);
+  assert.equal(fixtureValue((await follower.portfolio(issuer.address)).tokens.items.find(x=>x.symbol==='NEBULA')).vesting,15*UNIT);
   process.stdout.write(JSON.stringify({scope:'Isolated Chrome, hybrid wallet and four local validators',
     verified:true,widths,layouts,replay,restored:true,readerQuoteMatched:true,errors},null,2)+'\n');
 } catch(error) {

@@ -1,3 +1,4 @@
+import {fixtureValue} from './fixture.mjs';
 // Visual regression checks against an already running local node. Read-only browser profile.
 import assert from 'node:assert/strict';
 import {chromium} from 'playwright-core';
@@ -27,12 +28,13 @@ try{
       if(selector)await L(selector).screenshot(options);else await page.screenshot(options);
     };
     await visit('/explorer');
-    const reference=(await L('.ex-header').boundingBox()).height;
+    const reference=fixtureValue((await L('.ex-header').boundingBox())).height;
     await save('explorer');
     for(const path of ['/developers','/learn','/','/media','/explorer/popular','/explorer/tokens','/security','/security/sign-in','/tokens','/tokens/controls','/network','/wallet','/ecosystem','/operations/release','/staking','/payments','/faucet']){
       await visit(path);
       const output=await page.evaluate(()=>{
         const head=document.querySelector('#main .hero, #main .ex-header');
+        if(!head)throw Error('Expected page header');
         const visible=(s: string)=>[...document.querySelectorAll(s)].filter(e=>e.getClientRects().length>0);
         const links=visible('a.textlink,a.ex-go,a.btn,.walkfoot button');
         const over=visible('body,main,.heroText,.hero .actions,.ex-header,.article,.guide-copy,.docsearch,.walkfoot,.walktext,.question-list,.fact-note,.learnpanel,.sectionline,.booknav,.rowtitle,a.btn,.textlink,.ex-go,.foot')
@@ -59,7 +61,8 @@ try{
         const inspect=async()=>{
           await page.waitForTimeout(230);
           const state=await search.evaluate(el=>{
-            const css=getComputedStyle(el),box=getComputedStyle(el.parentElement);
+            if(!el.parentElement)throw Error('Missing search container');
+      const css=getComputedStyle(el),box=getComputedStyle(el.parentElement);
             return {background:css.backgroundColor,border:css.borderWidth,shadow:css.boxShadow,outline:css.outlineStyle,edge:box.borderColor};
           });
           assert.equal(state.background,'rgba(0, 0, 0, 0)');

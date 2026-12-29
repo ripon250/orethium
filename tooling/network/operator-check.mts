@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 // Exercise four independent stdin shells. The test client never handles
 // individual votes, launches mesh workers directly or calls a supervisor.
 import assert from 'node:assert/strict';
@@ -44,7 +45,7 @@ async function start(id: number) {
       running.delete(id);
       for (let attempt=0;attempt<100;attempt++) {
         try { process.kill(ready.pid,0); }
-        catch (e) { if (e.code==='ESRCH') return; throw e; }
+        catch (e) { if (e instanceof Error && 'code' in e && e.code==='ESRCH') return; throw e; }
         await delay(50);
       }
       assert.fail('Interrupted operator left its validator running');
@@ -65,7 +66,7 @@ async function start(id: number) {
 }
 async function converge(height: number) {
   const peers=Array.from(running.values());
-  let views;
+  let views:(import('./server-drill.mjs').DrillStatus & {pid:number;lastSyncError?:string})[]=[];
   for (let n=0;n<100;n++) {
     views=await Promise.all(peers.map(p=>p.request('status')));
     if (views.every(v=>v.links.length===peers.length-1 && v.height===height && !v.pending &&
@@ -81,7 +82,7 @@ try {
   const source=JSON.parse(readFileSync(join(root,'treasury.json'),'utf8'));
   const keys=committee(publicKeys);
   const alice=generateWallet(),bob=generateWallet();
-  const payment=(sender,to,n: number)=>'submit '+JSON.stringify([signTx(sender,1,{
+  const payment=(sender:{address:string,publicKey:string,privateKey:string},to:{address:string},n: number)=>'submit '+JSON.stringify([signTx(sender,1,{
     type:'transfer',network,to:to.address,amount:n*UNIT
   })]);
   await Promise.all(ids.map(start));
@@ -100,8 +101,8 @@ try {
   const restored=await start(offline);
   const healed=await converge(2);
   const rejoined=healed.find(v=>v.id===offline);
-  assert.equal(rejoined.identity,original.identity);
-  assert(rejoined.traffic.pulled>=1);
+  assert.equal(fixtureValue(rejoined).identity,fixtureValue(original).identity);
+  assert(fixtureValue(rejoined).traffic.pulled>=1);
   await restored.request('checkpoint');
   const final=await converge(3);
   let state=createDevGenesis(treasury,publicKeys);
@@ -128,7 +129,7 @@ try {
     linksAtBoot:before.reduce((n,v)=>n+v.links.length,0)/2,stoppedNextLeader:offline,
     abruptOperatorLoss:true,interruptedChildExited:true,
     fallbackLeader:reduced[0].nextLeader,remainingOperators:fallback.length,
-    missedBlocksPulled:rejoined.traffic.pulled,identityRetained:true,
+    missedBlocksPulled:fixtureValue(rejoined).traffic.pulled,identityRetained:true,
     finalizedVoteCounts:voteCounts,verifiedPayments:2,balancesOTH:[43,7],
     verifiedHeight:state.height,matchingTips:final.length,tip:previous.hash,
     supplyOTH:state.supply/UNIT,certificateAndLedgerReplay:true

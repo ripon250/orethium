@@ -1,3 +1,4 @@
+import {fixtureValue} from '../tools/fixture.mjs';
 import type {Action, LedgerState} from '../backend/records.mjs';
 type FixtureWallet = {address:string,publicKey:string,privateKey:string,algorithm?:number};
 import test from 'node:test';
@@ -17,7 +18,7 @@ const genesis = createDevGenesis(bank.address, Array.from({length: 4}, () => gen
 const payment = (memo: string, amount = UNIT, to = shop.address) => ({type: 'transfer', memo, amount, to});
 const sign = (s: LedgerState, wallet: FixtureWallet, action: Action, offset = 1) => signTx(wallet, (s.accounts[wallet.address]?.nonce ?? 0) + offset,
   {...action, network: s.network});
-const step = (s: LedgerState, ...txs) => applyBlock(s, txs, s.height + 1, s.timestamp + 1);
+const step = (s: LedgerState, ...txs:import('../backend/records.mjs').Transaction[]) => applyBlock(s, txs, s.height + 1, s.timestamp + 1);
 const funded = step(genesis, ...[alice, bob].map((wallet, i) =>
   sign(genesis, bank, payment('fund', 100 * UNIT, wallet.address), i + 1)));
 const memo = 'OTH-' + randomUUID();
@@ -96,7 +97,7 @@ test('Two simulated payments race through raw submit, one settles and the other 
     assert.match(rejected.reason.message, /Already paid/);
     const winning = txs[1 - lost][0], losing = txs[lost][0];
     const verify = async (node: Orethium) => {
-      const [receipt] = await node.request<{status:string,payments:{id:string}[]}[]>('gateway?id=' + invoice.id);
+      const [receipt] = await node.request<{status:string,payments:{id:string,height:number}[]}[]>('gateway?id=' + invoice.id);
       assert.equal(receipt.status, 'paid');
       assert.deepEqual(receipt.payments.map(x => x.id), [winning.id]);
       assert.equal((await node.account(shop.address)).balance, UNIT);
@@ -107,7 +108,7 @@ test('Two simulated payments race through raw submit, one settles and the other 
     await verify(rpc);
     const snapshot = await rpc.request('snapshot');
     assert.equal(verifySnapshot(snapshot, pin).verified, true);
-    assert.equal(snapshot.blocks.at(-1).votes.length, 4);
+    assert.equal(fixtureValue(snapshot.blocks.at(-1)).votes.length, 4);
     await app.close();
     app = await start(options);
     const restarted = new Orethium(app.url);
@@ -128,7 +129,7 @@ test('Settlement of a staged invoice is all-or-nothing if another payer wins dur
     for (const competing of [true, false]) {
       const inv = await rpc.request('gateway', {recipient: shop.address, units: UNIT,
         reference: competing ? 'race' : 'second'});
-      const query = async () => (await rpc.request('gateway?id=' + inv.id))[0];
+      const query = async () => (await rpc.request<{status:string,payments:{id:string,height:number}[]}[]>('gateway?id=' + inv.id))[0];
       const actions = [payment(inv.memo), payment('ordinary', 5, other.address)];
       const plan = planDigest(actions), until = Date.now() + 60000;
       const part = (i: number, prevHeight: number) => ({...actions[i], type: 'atomicTransfer', plan,

@@ -69,7 +69,7 @@ try {
     /** @type {typeof import('../web/gpu.js')} */
     const {openGpu}=await import(new URL('/gpu.js',location.origin).href);
     const gpu=await openGpu();
-    const failed=async fn=>{
+    const failed=async (fn)=>{
       try { await fn(); return false; } catch { return true; }
     };
     const actual=[];

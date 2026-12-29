@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // Isolated two-wallet browser check. The running preview and personal profiles
 // never participate. Only public fixture data is captured, when requested.
 import assert from 'node:assert/strict';
@@ -24,22 +25,22 @@ try {
   assert.equal(initial.blocks.length,1);
   browser=await chromium.launch({channel:'chrome',headless:true});
   const create=async()=>{
-    const p=await browser.newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
+    const p=await fixtureValue(browser).newPage({viewport:{width:1440,height:960},reducedMotion:'reduce'});
     const pwd=randomBytes(24).toString('hex');
     p.setDefaultTimeout(14_000);
     p.on('pageerror',e=>errorLog.push(e.message));
     p.on('request',r=>{
-      if (/^https?:/.test(r.url())&&!r.url().startsWith(app.url+'/')) errorLog.push('Unexpected external request');
+      if (/^https?:/.test(r.url())&&!r.url().startsWith(fixtureValue(app).url+'/')) errorLog.push('Unexpected external request');
       if((r.url()+(r.postData()??'')).includes(pwd)) errorLog.push('Password was sent');
     });
-    await p.goto(app.url+'/wallet');
+    await p.goto(fixtureValue(app).url+'/wallet');
     await p.locator('[data-do=create]:visible').first().click();
     const form=p.locator('form[data-op=create]');
     await form.locator('[name=algorithm]').selectOption('4');
     for (const name of ['password','repeat']) await form.locator('[name='+ name +']').fill(pwd);
     await form.locator('button:not([type=button])').first().click();
     await p.locator('[data-do=send]').first().waitFor();
-    const address=await p.locator('.balancecard [title]').first().getAttribute('title');
+    const address=fixtureAddress(await p.locator('.balancecard [title]').first().getAttribute('title'));
     await rpc.faucet(address);
     await p.locator('.balancecard h2').filter({hasText:'1,000'}).waitFor();
     await p.evaluate(()=>{
@@ -70,7 +71,7 @@ const {p,address:owner}=await create();
       await p.evaluate(()=>document.fonts.ready);
       if(key==='pulse'){
         const cards=await p.locator('.s-tile').evaluateAll(nodes=>nodes.map((n)=>({
-          path:n.getAttribute('href'),height:n.querySelector('h3').getBoundingClientRect().height,
+          path:n.getAttribute('href'),height:n.querySelector('h3')?.getBoundingClientRect().height ?? Number.NaN,
         })));
         assert.deepEqual(cards.map(x=>x.path).sort(),[
           '/downloads','/orderbook','/liquidity','/checkout','/decisions','/security/shield','/commerce',
@@ -108,14 +109,14 @@ const {p,address:owner}=await create();
   await go(other,'names');
   await sendForm(other,'sendName',{name:'riverside.oth',amount:'7.25'});
   await confirm(other,/riverside/i);
-  assert.equal((await state()).accounts[owner].balance,1007250000);
+  assert.equal(fixtureValue((await state()).accounts[owner]).balance,1007250000);
   await go(p,'certificates');
   const file={name:'sample.txt',mimeType:'text/plain',buffer:Buffer.from('Orethium test release')};
   await sendForm(p,'certifyFile',{file,title:'Local release'});
   await confirm(p,/local release/i);
   await sendForm(p,'match',{file});
   await p.locator('#s-match .s-item').waitFor();
-  const record=Object.values((await state()).certificates)[0];
+  const record=fixtureValue(Object.values(fixtureValue((await state()).certificates))[0]);
   assert.equal((await rpc.request(`certificates/${record.digest}`)).items.length,1);
   await shot(p,'certificates');
   await p.locator('[data-suite=match] [name=file]').setInputFiles({...file,buffer:Buffer.from('Another file')});
@@ -131,7 +132,7 @@ const {p,address:owner}=await create();
   await sendForm(other,'requestPay');
   await confirm(other,/purchase-22/i);
   await shot(other,'connect');
-  assert.equal((await state()).accounts[owner].balance,1010350000);
+  assert.equal(fixtureValue((await state()).accounts[owner]).balance,1010350000);
   await go(p,'notes');
   const sample=randomBytes(20).toString('hex');
   let key='';
@@ -160,7 +161,9 @@ const {p,address:owner}=await create();
   await go(p,'proposals');
   await sendForm(p,'proposeChange',{title:'Independent node grants',summary:'Review grants for independent operators.',digest:record.digest});
   await confirm(p,/independent node/i);
-  const id=Object.keys((await state()).changes)[0];
+  const changes=(await state()).changes;
+  assert(changes && typeof changes==='object');
+  const id=fixtureValue(Object.keys(changes)[0]);
   await rpc.send(voter,{type:'voteChange',id,yes:true});
   assert.equal((await rpc.request(`changes/${id}`)).yes,5*UNIT);
   await shot(p,'proposals');

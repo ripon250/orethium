@@ -5,7 +5,7 @@ import {generateWallet, generateFastWallet, signTx, signBatch, createGenesis, cr
 import {openTransferExecutor} from './parallel.mjs';
 
 const [bank, a, b, c, d, e, f, shop] = Array.from({length: 8}, generateWallet);
-const pay = (w: FixtureWallet, n: number, dest, amount = 5) => signTx(w, n, {type: 'transfer', to: dest.address, amount});
+const pay = (w: FixtureWallet, n: number, dest:{address:string}, amount = 5) => signTx(w, n, {type: 'transfer', to: dest.address, amount});
 const funded = applyBlock(createGenesis(bank.address), [a,b,c,d,e,f].map((w,i) => pay(bank, i+1, w, 100)), 1, 1);
 
 test('suite 04 checks the full proposal byte budget before splitting disjoint transfers', async t => {
@@ -36,7 +36,8 @@ test('parallel worker partitions preserve nonce dependencies, account creation o
   // The final transfer joins two initially disjoint components.
   const txs = [pay(a,1,b), pay(c,1,d), pay(e,1,shop), pay(f,1,bank), pay(b,1,c), pay(a,2,d), pay(shop,1,e)];
   const result = await executor.run(prior, txs, 3, DAY + 2);
-  assert.deepEqual([result.mode, result.lanes, result.components], ['parallel', 3, 3]);
+  assert('components' in result);
+    assert.deepEqual([result.mode, result.lanes, result.components], ['parallel', 3, 3]);
   const serial = applyBlock(prior, txs, 3, DAY + 2);
   assert.equal(JSON.stringify(result.state), JSON.stringify(serial));
   assert.equal(Object.values<{period:number}>(result.state.grants)[0].period, 1);

@@ -8,6 +8,18 @@ import { project, generate } from './typescript.mjs';
 
 const root = fileURLToPath(new URL('../',import.meta.url));
 const source = join(root,'tooling');
+const declarations = [
+  'shared.d.ts',
+  'ledger/index.d.mts',
+  'services/reader.d.mts',
+  'services/testnet-bridge.d.mts',
+  'services/community.d.mts',
+  'services/mirror.d.mts',
+  'pool/dashboard.d.mts',
+  'pool/worker.d.mts',
+  'staking/index.d.mts',
+  'sdk/light10.d.mts',
+];
 const targets = [
   'exchange/index.test.mjs',
   'exchange/notify.test.mjs',
@@ -117,6 +129,7 @@ const targets = [
   'tools/explorer-ui.mjs',
   'tools/field-check.mjs',
   'tools/field-evidence.test.mjs',
+  'tools/fixture.mjs',
   'tools/flows-regression.mjs',
   'tools/gateway.mjs',
   'tools/gpu-check.mjs',
@@ -184,8 +197,10 @@ function regular(base:string, path:string, allowMissing=false) {
 }
 
 export function checkTooling(write=false) {
+  const settings = JSON.parse(regular(source,'tsconfig.json')!);
+  if (settings.compilerOptions.strict!==true) throw Error('Strict checking is required for tooling');
   const checked=project(source);
-  const strict=project(source,'strict.json');
+  const drivers=project(source,'strict.json');
   const changes=new Map<string,string>();
   const seen=new Set<string>();
   for(const path of targets) {
@@ -196,12 +211,11 @@ export function checkTooling(write=false) {
     const result=generate(regular(source,name)!,name);
     if (regular(root,path,true)!==result) changes.set(path,result);
   }
-  // The project also includes the dependency contracts in shared.d.ts.
-  if(checked!==targets.length+1) throw Error('Unexpected tooling project inputs');
+  for(const declaration of declarations) regular(source,declaration);
+  if(checked!==targets.length+declarations.length) throw Error('Unexpected tooling project inputs');
   if(!write && changes.size) throw Error('Run npm run build:tooling for '+[...changes.keys()].join(', '));
   for(const [file,content] of changes) writeFileSync(join(root,file),content,'utf8');
-  // The strict project also checks four build drivers and shared.d.ts.
-  return {checked,drivers:4,strict:strict-5,outputs:targets.length,updated:changes.size};
+  return {checked,drivers,strict:targets.length,outputs:targets.length,updated:changes.size};
 }
 
 if(process.argv[1] && import.meta.url===pathToFileURL(process.argv[1]).href) {

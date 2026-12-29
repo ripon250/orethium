@@ -1,3 +1,4 @@
+import {fixtureAddress, fixtureValue} from './fixture.mjs';
 // Disposable, local-only end-to-end exercise for the publication and proof UI.
 // Pass OTH_QA_OUT for screenshots or --save to replace the public test summary.
 import {chromium} from 'playwright-core';
@@ -16,19 +17,20 @@ const dir=mkdtempDisposableSync(join(tmpdir(),'oth-media-ui-'));
 const random=()=>randomBytes(28).toString('hex');
 const widths=[1440,390,320,768,1024];
 const sha=(buffer: import('node:crypto').BinaryLike)=>createHash('sha256').update(buffer).digest('hex');
-const errors: string[]=[],posts=[],publicationReads=[],publications=[],proofs=[];
+const errors: string[]=[],posts=[],publicationReads:string[]=[],publications:object[]=[],proofs:object[]=[];
 const out=process.env.OTH_QA_OUT;
-let app,page: import('playwright-core').Page,browser,node,layouts=0,account: string,recipient;
-const select=(q: string)=>page.locator(q).first();
+let app:Awaited<ReturnType<typeof start>>|undefined,page: import('playwright-core').Page|undefined,browser,node:Orethium,layouts=0,account: string,recipient;
+const select=(q: string)=>fixtureValue(page).locator(q).first();
 const click=(q: string)=>select(q).click();
 const wait=(q: string,timeout=12000)=>select(q).waitFor({timeout});
 const command=(operation: string)=>click('[data-do="'+operation+'"]');
 const mode=(name: string)=>click('[data-md-mode="'+name+'"]');
 const field=(name: string,suffix='')=>select('#md-compose [name="'+name+'"]'+suffix);
-const upload=(form: string,name: string,file)=>select('#md-'+form+' input[name="'+name+'"]').setInputFiles(file??[]);
+type MediaFile={name:string;mimeType:string;buffer:Buffer};
+const upload=(form: string,name: string,file:MediaFile|null)=>select('#md-'+form+' input[name="'+name+'"]').setInputFiles(file??[]);
 const visit=async (path: string)=>{
   // Navigate in the same wallet session from any route.
-  await page.evaluate(next=>{
+  await fixtureValue(page).evaluate(next=>{
     history.pushState({},'',next);
     dispatchEvent(new PopStateEvent('popstate'));
   },path);
@@ -36,11 +38,11 @@ const visit=async (path: string)=>{
 };
 const done=async ()=>{
   await wait('#modal[open] .done',90000);
-  assert.match(await select('#modal').textContent(),/4\s*\/\s*4/);
+  assert.match(fixtureValue(await select('#modal').textContent()),/4\s*\/\s*4/);
   await command('close');
 };
-async function download(clicker) {
-  const event=page.waitForEvent('download',{timeout:90000});
+async function download(clicker:()=>Promise<void>) {
+  const event=fixtureValue(page).waitForEvent('download',{timeout:90000});
   await clicker();
   const artifact=await event,stream=await artifact.createReadStream(),chunks=[];
   for await(const chunk of stream) chunks.push(chunk);
@@ -48,32 +50,34 @@ async function download(clicker) {
 }
 async function layout(label: string,screen='') {
   for(const width of widths) {
-    await page.setViewportSize({width,height:width<600?844:960});
-    await page.evaluate(()=>document.fonts.ready);
-    const overflow=await page.evaluate(()=>[...document.querySelectorAll(
+    await fixtureValue(page).setViewportSize({width,height:width<600?844:960});
+    await fixtureValue(page).evaluate(()=>document.fonts.ready);
+    const overflow=await fixtureValue(page).evaluate(()=>[...document.querySelectorAll(
       'body,#mediaStudio,#mediaStudio .panel,.md-tabs,.md-types,.md-author,.md-summary,.md-review-actions,.md-grid,.md-item,.md-checks,.md-view,dialog[open],dialog[open] form,#mediaStudio form'
     )].filter(el=>el.clientWidth&&el.scrollWidth>el.clientWidth+3)
       .map(el=>[el.id,el.className,el.clientWidth,el.scrollWidth]));
     assert.deepEqual(overflow,[],label+' at '+width+'px '+JSON.stringify(overflow));
     layouts++;
     if(screen&&out&&(width===1440||width===390)){
-      await page.evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
-      await page.locator('#toast.show').waitFor({state:'hidden'});
+      await fixtureValue(page).evaluate(()=>window.scrollTo({top:0,behavior:'instant'}));
+      await fixtureValue(page).locator('#toast.show').waitFor({state:'hidden'});
       const proofReview=screen==='MediaProof';
-      if(width===390)await page.setViewportSize({width,height:proofReview?1000:
-        await page.evaluate(()=>document.documentElement.scrollHeight)});
-      await page.screenshot({path:join(out,screen+(width===390?'Mobile':'')+'.png'),fullPage:!proofReview});
+      if(width===390)await fixtureValue(page).setViewportSize({width,height:proofReview?1000:
+        await fixtureValue(page).evaluate(()=>document.documentElement.scrollHeight)});
+      await fixtureValue(page).screenshot({path:join(out,screen+(width===390?'Mobile':'')+'.png'),fullPage:!proofReview});
     }
   }
-  await page.setViewportSize({width:1440,height:960});
+  await fixtureValue(page).setViewportSize({width:1440,height:960});
 }
 // Generate a short silent test signal in Chromium. Neither camera nor
 // microphone access is needed. The same frame supplies a real PNG fixture.
 async function fixtures() {
-  const {image,video}=await page.evaluate(async ()=>{
+  const {image,video}=await fixtureValue(page).evaluate(async ()=>{
     const canvas=document.createElement('canvas');
     canvas.width=720;canvas.height=390;
-    const ctx=canvas.getContext('2d');
+    const context=canvas.getContext('2d');
+    if (!context) throw Error('Canvas 2D unavailable');
+    const ctx=context;
     function draw(t: number) {
       const sky=ctx.createLinearGradient(0,0,0,390);
       ['#0b163b','#443081','#d47291','#16193f'].forEach((v,i)=>sky.addColorStop(i/3,v));
@@ -93,7 +97,7 @@ async function fixtures() {
     }
     draw(0);
     const image=canvas.toDataURL('image/png').split(',')[1];
-    const stream=canvas.captureStream(15),chunks=[];
+    const stream=canvas.captureStream(15),chunks:Blob[]=[];
     const capture=new MediaRecorder(stream,{mimeType:'video/webm;codecs=vp8',videoBitsPerSecond:800000});
     const stopped=new Promise((resolve,reject)=>{
       capture.onstop=resolve;capture.onerror=e=>reject(e.error);capture.ondataavailable=e=>chunks.push(e.data);
@@ -142,7 +146,7 @@ async function fixtures() {
     video:{name:'aurora.webm',mimeType:'video/webm',buffer:Buffer.from(video,'base64')}
   };
 }
-async function publication(kind:string,file,title:string,caption:string,to?:string) {
+async function publication(kind:'text'|'image'|'video',file:MediaFile|null,title:string,caption:string,to?:string) {
   await wait('#md-compose');
   await click('[data-md-kind="'+kind+'"]');
   const count=posts.length;
@@ -156,7 +160,7 @@ async function publication(kind:string,file,title:string,caption:string,to?:stri
     }
     await upload('compose','asset',{...file,buffer:Buffer.from('uncoded content')});
     await wait('#md-compose .md-error:not(:empty)');
-    assert.match(await select('#md-compose .md-error').textContent(),/Cannot preview/);
+    assert.match(fixtureValue(await select('#md-compose .md-error').textContent()),/Cannot preview/);
     assert.equal(await select('#md-preview [src]').count(),0);
     const fileLabel='Design &amp; <b>draft</b>.'+(kind==='image'?'png':'webm');
     await upload('compose','asset',{...file,name:fileLabel});
@@ -165,7 +169,7 @@ async function publication(kind:string,file,title:string,caption:string,to?:stri
     assert.equal(await label.locator('*').count(),0);
     await upload('compose','asset',file);
     await wait('#md-preview .md-picture');
-    await page.waitForFunction(()=>{
+    await fixtureValue(page).waitForFunction(()=>{
       const el=document.querySelector('#md-preview .md-picture');
       return el?.getAttribute('src')?.startsWith('blob:'+location.origin+'/') &&
         (el instanceof HTMLImageElement ? el.naturalWidth>0 : el instanceof HTMLVideoElement && el.videoWidth>0);
@@ -176,20 +180,20 @@ async function publication(kind:string,file,title:string,caption:string,to?:stri
     assert.equal(await copy.textContent(),caption);
     assert.equal(await copy.locator('*').count(),0);
     await click('#md-compose [type=submit]');
-    assert.equal(await page.locator('#modal[open]').count(),0);
+    assert.equal(await fixtureValue(page).locator('#modal[open]').count(),0);
     await field('consent').check();
     await field('recipient').fill('OTHbad');
     assert.equal(await field('consent').isChecked(),false);
     await field('consent').check();
     await click('#md-compose [type=submit]');
     await wait('#md-compose .md-error:not(:empty)');
-    await field('recipient').fill(to);
+    await field('recipient').fill(fixtureValue(to));
   }
   await field('consent').check();
   await layout(kind+' preview',kind==='image'?'MediaStudio':'');
   await click('#md-compose [type=submit]');
   await wait('#modal[open] [data-do=confirm]');
-  assert.ok((await select('#modal').textContent()).includes(title));
+  assert.ok(fixtureValue((await select('#modal').textContent())).includes(title));
   assert.equal(posts.length,count,'Nothing published before approval');
   await layout(kind+' review');
   await command('confirm');
@@ -208,7 +212,7 @@ async function publication(kind:string,file,title:string,caption:string,to?:stri
   assert.equal(sha(source),tx.action.digest);
   assert.equal(tx.action.size,source.length);
   const compact=await node.state();
-  const item=compact.blocks.at(-1).txs[0].action;
+  const item=fixtureValue(fixtureValue(compact.blocks.at(-1)).txs[0]).action;
   assert(!item.data,'The feed must not include publication bytes');
   await wait('.md-item[href="/media/'+tx.id+'"]');
   assert(!publicationReads.includes(tx.id),'No implicit media lookups in the feed');
@@ -217,7 +221,7 @@ async function publication(kind:string,file,title:string,caption:string,to?:stri
   assert.equal(await select('#md-detail h2').textContent(),title);
   if(caption)assert.equal(await select('#md-detail .md-message').textContent(),caption);
   if(file){
-    await page.waitForFunction(()=>{
+    await fixtureValue(page).waitForFunction(()=>{
       const el=document.querySelector('#md-detail .md-picture');
       return el instanceof HTMLImageElement ? el.naturalWidth>0 : el instanceof HTMLVideoElement && el.videoWidth>0;
     });
@@ -230,7 +234,7 @@ async function publication(kind:string,file,title:string,caption:string,to?:stri
   return tx.id;
 }
 
-async function portable(file) {
+async function portable(file:MediaFile|null) {
   const msg=file?'I approve the attached image for this local demonstration.':'I drafted the caption.\nOrethium · 07';
   await mode('sign');
   await select('#md-proof [name=message]').fill(msg);
@@ -238,7 +242,7 @@ async function portable(file) {
   await click('#md-proof [type=submit]');
   await wait('#md-proof-review[open]');
   const review=await select('#md-review-summary').textContent();
-  for(const item of [msg,account,app.url,...(file?[sha(file.buffer)]:[])]) assert(review.includes(item));
+  for(const item of [msg,account,fixtureValue(app).url,...(file?[sha(file.buffer)]:[])]) assert(fixtureValue(review).includes(item));
   await click('[data-md-cancel]');
   await select('#md-proof-review').waitFor({state:'hidden'});
   await click('#md-proof [type=submit]');
@@ -249,14 +253,14 @@ async function portable(file) {
   const packet=JSON.parse(saved.buffer.toString('utf8'));
   assert.equal(packet.message,msg);
   assert.equal(packet.address,account);
-  assert.equal(packet.origin,app.url);
+  assert.equal(packet.origin,fixtureValue(app).url);
   assert.equal(packet.network,(await node.status()).network);
   assert.equal(packet.format,'OTH-PROOF-1');
   assert.equal(Buffer.from(packet.signature,'base64').length,38974);
   if(file)assert.deepEqual(packet.file,{digest:sha(file.buffer),size:file.buffer.length});
   else assert.equal(packet.file,null);
   await mode('verify');
-  const check=async (data,asset,pass: boolean)=>{
+  const check=async (data:unknown,asset:MediaFile|null,pass: boolean)=>{
     await upload('verify','proof',{name:saved.name,mimeType:'application/json',buffer:Buffer.from(JSON.stringify(data))});
     await upload('verify','file',asset);
     await click('#md-verify [type=submit]');
@@ -265,7 +269,7 @@ async function portable(file) {
       assert(!(await select('#md-verified').isVisible()));
     }else{
       await wait('#md-verified .md-valid',60000);
-      assert((await select('#md-verified').textContent()).includes(account));
+      assert(fixtureValue((await select('#md-verified').textContent())).includes(account));
       assert.equal(await select('#md-verified .md-message').textContent(),msg);
     }
   };
@@ -303,8 +307,8 @@ try {
   page.on('pageerror',e=>errors.push(e.message));
   page.on('request',r=>{
     const url=r.url();
-    if(/^https?:/.test(url)&&!url.startsWith(app.url+'/'))errors.push('External request');
-    if(url.includes('/api/publication/'))publicationReads.push(url.split('/').at(-1));
+    if(/^https?:/.test(url)&&!url.startsWith(fixtureValue(app).url+'/'))errors.push('External request');
+    if(url.includes('/api/publication/'))publicationReads.push(fixtureValue(url.split('/').at(-1)));
     if(r.method()==='POST') {
       posts.push(new URL(url).pathname);
       if(/"secretKey"|"privateKey"|"password"|"proofFile"/.test(r.postData()||''))errors.push('Unexpected private field');
@@ -320,7 +324,7 @@ try {
   await form.locator('[name=repeat]').fill(pass);
   await form.locator('button:not([type=button])').first().click();
   await wait('[data-do=send]',60000);
-  account=await select('.balancecard [title]').getAttribute('title');
+  account=fixtureAddress(await select('.balancecard [title]').getAttribute('title'));
   assert(validAddress(account));
   await command('claimFaucet');
   await done();

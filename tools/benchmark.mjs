@@ -26,7 +26,7 @@ function timing(series) {
   return {
     total:round(total),mean:round(total/series.length),
     median:round(sorted[Math.ceil(series.length*.5)-1]),p95:round(sorted[Math.ceil(series.length*.95)-1]),
-    max:round(sorted.at(-1))
+    max:round(sorted[sorted.length-1])
   };
 }
 
@@ -36,7 +36,9 @@ async function run(dir) {
   const network = await openMesh({dir,genesis:keys=>createDevGenesis(treasury.address,keys)});
   try {
     const genesis = network.genesis();
+    assert('network' in genesis && 'validatorKeys' in genesis);
     const binding = genesis.network;
+    assert(typeof binding==='string');
     assert.match(binding,/^[a-f0-9]{64}$/);
     assert.deepEqual(genesis.validatorKeys,network.publicKeys());
     const keys = committee(network.publicKeys());
@@ -104,7 +106,7 @@ async function run(dir) {
       assert.equal(block.votes.length,4);
       verifyCertificate(keys,block);
       proposals[block.votes[0].id-1]++;
-      block.txs.forEach(tx=>{assert.equal(tx.action.network,binding);ids.add(tx.id);});
+      block.txs.forEach((tx)=>{assert.equal(tx.action.network,binding);ids.add(tx.id);});
     }
     if (batches>=4) assert(proposals.every(n=>n>0));
     assert.equal(ids.size,batches*size);

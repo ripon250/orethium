@@ -18,7 +18,7 @@ const run = (s, txs, at = s.timestamp+1) => applyBlock(s, txs, s.height+1, at);
 const send = (s,w,a,at) => run(s,[signed(s,w,a)],at);
 const funded = () => send(fresh(),bank,{type:'transfer',to:sender.address,amount:10*UNIT});
 const lock = {type:'createEscrow',to:recipient.address,amount:7*UNIT,unlockAt:1000,expiresAt:2000};
-const claim = id => ({type:'claimEscrow',id});
+const claim = (id) => ({type:'claimEscrow',id});
 const refund = (id) => ({type:'refundEscrow',id});
 const open = () => {
   const s = funded(), tx = signed(s,sender,lock);
@@ -84,6 +84,7 @@ test('escrow checks signatures, network binding, spending policy, dates and atom
   assert.throws(()=>send(limited,sender,lock),/Daily/);
   const first = signed(s,sender,lock);
   const altered = structuredClone(first);
+  assert(typeof altered.action.expiresAt==='number');
   altered.action.expiresAt++;
   assert.throws(()=>run(s,[altered]),/mismatch/);
   const fake = signTx({...other,address:sender.address},1,first.action);
@@ -111,7 +112,7 @@ test('escrow checks signatures, network binding, spending policy, dates and atom
 
 test('four validator journals replay a signed escrow after restart with unchanged funds and tip', async t => {
   const tmp = mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-escrow-'));
-  const options = {dir:tmp.path,genesis:keys=>createDevGenesis(bank.address,keys)};
+  const options = {dir:tmp.path,genesis:(keys)=>createDevGenesis(bank.address,keys)};
   let mesh;
   t.after(async()=>{await mesh?.close();tmp.remove();});
   mesh = await openMesh(options);

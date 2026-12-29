@@ -14,11 +14,11 @@ from pathlib import Path, PurePosixPath
 
 UPSTREAM = "https://github.com/ripon250/orethium"
 BASE = ["LICENSE", "NOTICE", "THIRD-PARTY.txt", "ARTWORK.md", ".gitignore", ".gitattributes", "SECURITY.md"]
-RUST = ["rust/src/", "rust/tests/", "rust/Cargo.lock", "rust/Cargo.toml", "rust/README.md", "rust/examples/"]
+RUST = ["web/crypto.js", "web/portal.js", "web/pow-worker.js", "typescript/web/portal.ts", "rust/src/", "rust/tests/", "rust/Cargo.lock", "rust/Cargo.toml", "rust/README.md", "rust/examples/"]
 COMPONENTS = {
     "crypto": ("Hybrid signatures", "Hybrid key handling, signature verification, canonical encoding and vote verification.",
                ["rust/src/"+f+".rs" for f in ("wallet", "transfer", "verify", "protected", "shield", "vault", "mesh")]
-               + ["backend/ledger/envelope.mts", "backend/ledger/signatures.mts", "backend/network/protocol.mts", "rust/src/admission.rs", "docs/ADMISSION-22.md", "docs/QUANTUM-SECURITY.md", "ledger/ENVELOPES.md", "rust/envelope-check.mjs", "tooling/rust/envelope-check.mts"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
+               + ["backend/ledger/envelope.mts", "backend/ledger/signatures.mts", "backend/network/protocol.mts", "rust/src/admission.rs", "docs/ADMISSION-23.md", "docs/QUANTUM-SECURITY.md", "ledger/ENVELOPES.md", "rust/envelope-check.mjs", "tooling/rust/envelope-check.mts"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
     "miner": ("Mining tools", "CPU and GPU miners, proof checks, phone work tickets and pool clients.",
               RUST + ["rust/mobile/gpu/", "rust/miner-interop.mjs", "tooling/rust/miner-interop.mts", "backend/pool/", "backend/ledger/emission.mts", "backend/ledger/mining.mts", "miners/", "pool/", "web/gpu.js", "typescript/web/gpu.ts", "typescript/miners/", "typescript/pool/"],
               "cargo test --release --locked --manifest-path rust/mobile/gpu/Cargo.toml"),
@@ -26,7 +26,7 @@ COMPONENTS = {
             ["backend/exchange/", "backend/records.mts", "typescript/sdk/", "typescript/web/portable.ts", "typescript/web/publication.ts", "typescript/web/proof-format.ts", "typescript/tsconfig.json", "sdk/", "API.md"],
             "npm run check:typescript"),
     "sdk-rust": ("Rust SDK", "Native client, hybrid wallet, validator, certified replay and RPC library with locked dependencies.",
-                 RUST + ["rust/mobile/", "web/gpu.js", "docs/NATIVE-22.md", "docs/OPERATORS-22.md", "docs/BUILD-22.md", "docs/ADMISSION-22.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
+                 RUST + ["rust/mobile/", "web/gpu.js", "docs/NATIVE-23.md", "docs/OPERATORS-23.md", "docs/BUILD-23.md", "docs/ADMISSION-23.md", "docs/PORTAL-23.md", "docs/POOL-23.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
     "wallet": ("Wallet", "Browser extension, desktop wallet and offline transfer approval adapters.",
                ["wallets/extension/", "wallets/app.js", "wallets/build.mjs", "wallets/platform.d.ts", "wallets/README.md", "wallets/smoke.mjs", "desktop/", "typescript/wallets/", "rust/mobile/", "typescript/web/wallet.ts", "web/wallet.css"],
                "node wallets/smoke.mjs"),
@@ -93,7 +93,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 
 {purpose}
 
-**Build 22 · Devnet only** · [Core source]({UPSTREAM}/tree/v0.11.0-dev.22) · [Downloads]({UPSTREAM}/releases/tag/v0.11.0-dev.22) · [Project updates](https://x.com/orethium_qt)
+**Build 23 · Devnet only** · [Core source]({UPSTREAM}/tree/v0.11.0-dev.23) · [Downloads]({UPSTREAM}/releases/tag/v0.11.0-dev.23) · [Project updates](https://x.com/orethium_qt)
 
 {intro} Use disposable credentials and test assets. Suite 04 requires both ML-DSA-65 and SLH-DSA-SHA2-192f. This release has no production approval or external audit.
 
@@ -102,7 +102,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 Clone the matching release next to this directory. From that checkout, verify and apply this component to a fresh integration copy. Node.js 24.21 or later, Python 3.11 or later and stable Rust are used by the project. Apple builds require Xcode.
 
 ```sh
-git clone --branch v0.11.0-dev.22 --depth 1 {UPSTREAM}.git ../orethium-base
+git clone --branch v0.11.0-dev.23 --depth 1 {UPSTREAM}.git ../orethium-base
 cd ../orethium-base
 python release-tools/components.py integrate {component} ../integration --source ../orethium-{component}
 cd ../integration
@@ -112,7 +112,7 @@ npm ci --ignore-scripts
 
 SOURCE.json records the exact upstream Git tree and SHA-256 digest of each supplied source. Run the integration command with --edited only for changes you have reviewed. The tool refuses to overwrite an existing integration folder. Work on TypeScript sources before running npm run build:typescript.
 
-[Operating guide]({UPSTREAM}/blob/v0.11.0-dev.22/docs/BUILD-22.md) · [Security policy]({UPSTREAM}/blob/v0.11.0-dev.22/SECURITY.md)
+[Operating guide]({UPSTREAM}/blob/v0.11.0-dev.23/docs/BUILD-23.md) · [Security policy]({UPSTREAM}/blob/v0.11.0-dev.23/SECURITY.md)
 """
     (out/"README.md").write_bytes(doc.encode())
     return info

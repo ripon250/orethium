@@ -15,17 +15,19 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 22 · Test assets only**
+**Experimental Devnet · 0.11.0, build 23 · Test assets only**
 
-[Rust validator, RPC and mining guide](docs/BUILD-22.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.22)
+[Rust validator, RPC and mining guide](docs/BUILD-23.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.23)
 
-Build 22 runs a complete local committee from the Rust executable. Start four or seven separate validators, fund a test wallet, compare replayed archives and open a [read-only native explorer](rust/README.md#read-a-verified-local-explorer). Operators can rehearse a [governed seat replacement](docs/ADMISSION-22.md) with incoming acceptance and incumbent endorsements. The [TypeScript SDK](sdk/CLIENTS.md) reconciles multiple transfer receipts at one certified tip. Both signatures remain mandatory on the Suite 04 path.
+Build 23 adds a [native Rust wallet portal](docs/PORTAL-23.md) and [private mining pool](docs/POOL-23.md). A single Rust executable serves the local wallet, handles worker pairing, checks work submissions and verifies finalized results. Browser keys stay on the device. A pool settlement combines a claim with its approved distribution. The validator overlaps its own signing and peer work after recording the vote reservation.
 
-The interactive web preview, wallet pairing, pool and application services still run on Node.js with TypeScript sources. The [build guide](docs/BUILD-22.md) explains which ledger each launcher opens. Reviewers can check the [exact signed download catalog](docs/REVIEW-22.md#check-the-reviewed-downloads) alongside eight detached review statements. No local test or signature set activates a public network.
+The Rust supervisor runs a complete local committee from the Rust executable. Start four or seven separate validators, fund a test wallet, compare replayed archives and open a [read-only native explorer](rust/README.md#read-a-verified-local-explorer). Operators can rehearse a [governed seat replacement](docs/ADMISSION-23.md) with incoming acceptance and incumbent endorsements. The [TypeScript SDK](sdk/CLIENTS.md) reconciles multiple transfer receipts at one certified tip. Both signatures remain mandatory on the Suite 04 path.
+
+The separate full website and its compatibility backend still use Node.js with TypeScript sources. The native portal is a focused client for the Rust ledger. The full website includes additional applications such as contracts, governance, payments and token launches. The [build guide](docs/BUILD-23.md) explains which ledger each launcher opens. Reviewers can check the [exact signed download catalog](docs/REVIEW-23.md#check-the-reviewed-downloads) alongside eight detached review statements. No local test or signature set activates a public network.
 
 **Testing boundary** · Use disposable accounts. Committee sizes remain four and seven. A partition without a safe quorum stops finality. A successful local run does not establish independent operation or qualify a public network. See the [field evidence procedure](release-tools/README.md) for the remaining work.
 
-[Operator rehearsal](docs/NATIVE-22.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-22.md)
+[Operator rehearsal](docs/NATIVE-23.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-23.md)
 
 Orethium is an independent blockchain prototype. A developer can create a network on a laptop, send OTH between two wallets, stop a validator and check the resulting history with a second process. The node, validators, wallet clients, mining software, explorer and integration libraries are all in this repository. No existing chain account or hosted RPC subscription is needed.
 
@@ -52,13 +54,13 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 22 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 23 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe
 ```
 
-To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-22.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
+To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-23.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
 
 ```sh
 npm run preview

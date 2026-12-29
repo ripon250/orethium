@@ -60,7 +60,7 @@ export function document(file: string, max: number): unknown {
 function trial(context: unknown, block: unknown) {
   fields(context, 'format build manifestSHA256 challenge expiresAt network prevHash height transaction committee reviewers');
   const now = Date.now();
-  requireField(context.format === 'OTH-FIELD-1' && context.build === 22
+  requireField(context.format === 'OTH-FIELD-1' && context.build === 23
     && context.manifestSHA256 === manifest().sha256 && hex(context.challenge)
     && hex(context.network) && hex(context.prevHash)
     && typeof context.transaction === 'string' && /^[A-F0-9]{64}$/.test(context.transaction)

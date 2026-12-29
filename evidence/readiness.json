@@ -1,11 +1,11 @@
 {
   "version": "0.11.0",
   "scope": "Local suite 04 rehearsal only. Disposable validators, synthetic reviewers and advisory votes.",
-  "capturedAt": "2026-12-29T00:13:41.662Z",
+  "capturedAt": "2026-12-29T00:54:36.634Z",
   "publicLaunch": false,
   "manifest": {
-    "files": 385,
-    "sha256": "40922295f9c840a6b5121f37e41f46e0fe232e889dfffb73677715a56fc2e739",
+    "files": 399,
+    "sha256": "9ee96764771899a1bb86050f8bfae6cfa53d31c70363a1b652f82ed28a08d8fa",
     "reproducible": true
   },
   "genesis": {

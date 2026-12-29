@@ -1,2 +1,4 @@
 # Preserve the exact bytes in the signed source release.
 * -text
+# Standalone bundle produced by miners/build.mjs, including the embedded PNG and fonts.
+miners/phone.html linguist-generated=true

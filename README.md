@@ -15,9 +15,11 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 15 · Test assets only**
+**Experimental Devnet · 0.11.0, build 16 · Test assets only**
 
-[Build 15 security changes](docs/BUILD-15.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.15)
+[Rust validator, RPC and mining guide](docs/BUILD-16.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.16)
+
+Build 16 adds Rust execution and certificate validation for the native OTH operations listed in the guide. Operators can require matching Rust execution before every vote on a dedicated Suite 04 Devnet. The full application network still uses Node.js for signing, peer transport and advanced applications. The Rust tools also support pinned read replicas and CPU mining with a paired wallet.
 
 Orethium is an independent blockchain prototype. A developer can create a network on a laptop, send OTH between two wallets, stop a validator and check the resulting history with a second process. The node, validators, wallet clients, mining software, explorer and integration libraries are all in this repository. No existing chain account or hosted RPC subscription is needed.
 

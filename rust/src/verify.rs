@@ -15,6 +15,9 @@ use sha3::{Digest, Sha3_256};
 use slh_dsa::{Sha2_128s, Sha2_192f};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[path = "validator.rs"]
+pub mod validator;
+
 const PREFIX: &str = "ORETHIUM/LOCAL-QUORUM/1/";
 const MAX_SAFE: u64 = 9_007_199_254_740_991;
 type PublicKey = VerifyingKey<MlDsa65>;
@@ -250,6 +253,14 @@ fn verify_slh_key(key: &SlhKey, message: &[u8], sig: &[u8]) -> Result<()> {
         .map_err(|_| "Invalid SLH-DSA-SHA2-128s signature encoding")?;
     key.verify(message, &parsed)
         .map_err(|_| "Invalid SLH-DSA-SHA2-128s signature".into())
+}
+
+pub(crate) fn validate_committee(keys: &[String]) -> Result<()> {
+    let committee = validator_keys(keys)?;
+    if !committee.iter().all(|key| key.suite() == 4) {
+        return Err("Native validation requires a Suite 04 committee".into());
+    }
+    Ok(())
 }
 
 fn validator_keys(keys: &[String]) -> Result<Vec<ValidatorKey>> {

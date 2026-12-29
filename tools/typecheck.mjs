@@ -25,7 +25,7 @@ function visit(base=''){
 visit();
 const input=paths.sort().map(path=>resolve(root,path));
 const options={
-  allowJs:true,checkJs:true,noEmit:true,skipLibCheck:false,target:ts.ScriptTarget.ESNext,
+  allowJs:true,checkJs:true,noEmit:true,allowImportingTsExtensions:true,skipLibCheck:false,target:ts.ScriptTarget.ESNext,
   module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext,types:['node'],
 };
 const program=ts.createProgram(input,options);

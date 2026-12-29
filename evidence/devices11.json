@@ -1,7 +1,7 @@
 {
   "release": "0.11.0",
-  "build": 15,
-  "checkedUTC": "2026-12-28T23:11:26.449574+00:00",
+  "build": 16,
+  "checkedUTC": "2026-12-29T00:54:30.119394+00:00",
   "scope": "Developer packages. Windows extracted self-tests and bundled web parity, Android v3 debug signatures, version codes, permissions and alignment, source ZIP and embedded UI hashes. No physical devices or iOS compilation.",
   "windows": {
     "Wallet": {
@@ -20,28 +20,28 @@
   "android": [
     {
       "package": "dev.orethium.localwallet",
-      "versionCode": 15,
+      "versionCode": 16,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     },
     {
       "package": "dev.orethium.phoneminer",
-      "versionCode": 15,
+      "versionCode": 16,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     },
     {
       "package": "dev.orethium.portfolio",
-      "versionCode": 15,
+      "versionCode": 16,
       "certificate": "669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb"
     }
   ],
   "archives": {
-    "Orethium-Miner-0.11.0-ios-source.zip": "c6329c8018517dcfbe3ce485e263e00f05922c1e6ddb313896183feb49800520",
-    "Orethium-Miner-0.11.0-Offline.html": "3ee46cc9fb8c2da01b85c0f42509929437cffd88546d7b48309e72a91515662c",
-    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "9d3aa71576e9c7c7033d6af258d6e9aeca885130d938242212a37b5274b196cd",
-    "Orethium-Portfolio-0.11.0-android-debug.apk": "ca5bb6f49aa24e38b695ab043990c8b6bef0445a230e347b2ec3d74b08c165b8",
-    "Orethium-Wallet-0.11.0-android-debug.apk": "253763470ff78c2ff917644dd37c8d524994ab37a79009c70a3a17a203f339b3",
-    "Orethium-Wallet-0.11.0-extension.zip": "9ffc8101d68561db46a8eedadc161bd17a6e3ef577810c0188d04a5ab3a96033",
-    "Orethium-Wallet-0.11.0-ios-source.zip": "f811dc0536c7f03ba046e0ebb717cb3fde74acd38cd258c9728742b4466d74e7",
-    "Orethium-Wallet-0.11.0-offline.zip": "d5a7df5a619c0499cb829e87ae909e440195247f823c7d5a7ee03c22600e5786"
+    "Orethium-Miner-0.11.0-ios-source.zip": "aaacb99c0d4b95c82ad68e51784b22a116784de4bfdfff19a72b1a40b24b28ff",
+    "Orethium-Miner-0.11.0-Offline.html": "661ed3071051f4e122b4be6b0659bd6551f552fdd9ecd6b1aed74e13c028b7c7",
+    "Orethium-Phone-Miner-0.11.0-android-debug.apk": "d4bc0a35d29dc67999fac30df89f2b01fa4cdcccad5d48016a76e6ea42bc79b0",
+    "Orethium-Portfolio-0.11.0-android-debug.apk": "f1d146081eaa34214dc43eca48a147d60dce678f0673ad815c339487a0762e82",
+    "Orethium-Wallet-0.11.0-android-debug.apk": "8a6ab2d694c9cf7fc3a3b496029b8d498b9141fd8ac809448a5007f7074e8a17",
+    "Orethium-Wallet-0.11.0-extension.zip": "d399b5a1ac69164bc14ff8cbbad18997afffc430c244b60aaa961b8a783f544b",
+    "Orethium-Wallet-0.11.0-ios-source.zip": "7df8e9e993adc102596f27f65c5fdec3ddfda1e5b2174c0be1714648673940d7",
+    "Orethium-Wallet-0.11.0-offline.zip": "76c9353a67741fb4c22adce9a2f9c6af485411efe61ccec385d9f942c66659e1"
   }
 }

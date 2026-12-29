@@ -13,6 +13,15 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth account ADDRESS [GENESIS_HASH]  Check an account without printing details
   oth account --show ADDRESS [GENESIS_HASH]  Show holdings on a private terminal
   oth verify [GENESIS_HASH]     Check commitments, transaction signatures and votes
+  oth validate GENESIS_HASH [--watch]   Replay finalized native blocks, optionally follow the tip
+  oth replica GENESIS_HASH      Validate proposals and certificates over stdio
+  oth rpc GENESIS_HASH PORTS    Read pinned state via JSON-RPC over stdio
+  oth mine PAIR_FILE GENESIS_HASH THREADS   Run local CPU mining until stopped
+  oth proof JOB_FILE THREADS   Solve one offline work ticket or pool job
+  oth gpu-job PAIR_FILE GENESIS_HASH   Fetch a ticket from your paired wallet
+  oth gpu-job JOB_FILE START COUNT     Prepare a bounded WebGPU dispatch
+  oth gpu-verify JOB_FILE START COUNT SOLUTION    Verify a device result locally
+  oth gpu-return PAIR_FILE GENESIS_HASH JOB_FILE START COUNT SOLUTION
   oth address ADDRESS           Check mixed-case OTH formatting and checksum offline
   oth to-units AMOUNT           Convert OTH to integer micro-OTH offline
   oth from-units INTEGER        Format integer micro-OTH offline
@@ -64,6 +73,15 @@ fn run() -> Result<()> {
     let command = args.first().map_or("help", String::as_str);
     let params = &args[args.len().min(1)..];
     match (command, params) {
+        ("replica", [pin]) => orethium_local::validator::serve(pin)?,
+        ("rpc", [pin, ports]) => orethium_local::rpc::serve(pin, ports)?,
+        ("mine" | "proof" | "gpu-job" | "gpu-verify" | "gpu-return", args) => {
+            orethium_local::miner::command(command, args)?
+        }
+        ("validate", [pin]) => orethium_local::validator::run(&client()?, pin, false)?,
+        ("validate", [pin, flag]) if flag == "--watch" => {
+            orethium_local::validator::run(&client()?, pin, true)?
+        }
         ("help" | "--help" | "-h", []) => println!("{HELP}"),
         ("status", [] | [_]) => {
             let node = client()?;

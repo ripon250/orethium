@@ -749,7 +749,7 @@ node tools/verify.mjs $base`,
   },
   {
     slug:'rust',group:'Operations',title:'Rust client and verification',
-    intro:'Use the read-only Rust CLI to inspect accounts and verify signed history independently of the JavaScript signature implementation. The fixed four-validator Devnet needs three distinct votes and the seven-validator Testnet needs five. Use the JavaScript gateway and verified handoff history after signer replacement. Verification needs no wallet secrets. The Rust library can generate hybrid 0x04 wallets and sign direct OTH transfers offline. See the wallet clients guide and rust/examples/interop.rs.',
+    intro:'Use the Rust CLI to inspect accounts and verify signed history independently of the JavaScript signature implementation. The fixed four-validator Devnet needs three distinct votes and the seven-validator Testnet needs five. Use the JavaScript gateway and verified handoff history after signer replacement. Verification needs no wallet secrets. The Rust library can generate hybrid 0x04 wallets and sign direct OTH transfers offline. See the wallet clients guide and rust/examples/interop.rs.',
     sections:[
       {
         title:'Build the locked crate',
@@ -785,7 +785,35 @@ if ($LASTEXITCODE -ne 0) { throw 'History check failed' }`,
           ['JavaScript tools/verify.mjs','Replays ledger actions, checks authorizations, nonces, state commitments and supply using the committee from the server.'],
           ['Both','Operate on the history served at the observed tip. Neither establishes network-wide freshness.']
         ],
-        note:'The Rust client verifies selected authorization rules. Full balance, contract, staking and mining replay requires the validators. Pair it with the JavaScript replay check when testing account rules.'
+        note:'The verify command checks signed history. For independent native state execution, use validate with a trusted genesis pin on a compatible Suite 04 history.'
+      },
+      {
+        title:'Require agreement before signing',
+        text:'Build 16 can run an independent Rust verifier beside each local validator. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
+        lang:'PowerShell',code:`$bin = Resolve-Path rust/target/release/oth.exe
+$env:OTH_RUST_SHA256 = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
+$env:OTH_DATA = Join-Path $PWD 'data-local-native16'
+$env:OTH_RUST_VALIDATOR = '1'
+$env:OTH_TESTNET_PORT = '0'
+$env:OTH_PORT = '19848'
+npm start`,
+        note:'Use the full application profile for tokens, smart contracts, protected accounts and governance. Never reuse a live wallet or copy a private key into an RPC request.'
+      },
+      {
+        title:'Read the verified ledger',
+        text:'Pin the trusted genesis in a separate terminal. Add the verified binary digest to that session before starting the local RPC listener. Use up to four comma-separated ports serving the same history. The TypeScript reader in sdk/native.ts exposes head, account and supply queries.',
+        lang:'PowerShell',code:`$env:OTH_PORT = '19848'
+$pin = Read-Host 'Trusted genesis hash'
+& ./rust/target/release/oth.exe validate $pin
+node tools/native-rpc.mjs $pin 19848 19779`,
+        rows:[['Read method','Result'],['oth_getHead','Verified tip, votes and state root'],['oth_getAccount','Mixed-case address, balance, stake and nonce'],['oth_getSupply','Cap, issued amount and decimals']]
+      },
+      {
+        title:'Pair the native miner',
+        text:'Download the Rust tools for Windows or build locally. Export a pairing ticket in the mining dashboard and limit access to the file. The wallet keeps its signing keys. Start with two CPU threads. Stop with Ctrl+C and revoke pairing in the wallet.',
+        lang:'PowerShell',code:`$pin = Read-Host 'Trusted genesis hash'
+& ./rust/target/release/oth.exe mine ./pair.json $pin 2`,
+        note:'Use proof for offline solo and pool jobs. The GPU commands prepare browser work and verify the result. See docs/BUILD-16.md for the complete workflow.'
       },
       {
         title:'Reproduce cross-language checks',

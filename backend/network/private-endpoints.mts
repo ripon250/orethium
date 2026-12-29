@@ -4,7 +4,7 @@ import {isIPv4} from 'node:net';
 import {check, committeeIds} from './protocol.mjs';
 
 export const PRIVATE_PROTOCOL='orethium-private-servers/1';
-export function endpointScope(host) {
+export function endpointScope(host:unknown) {
   if (host==='127.0.0.1') return 'rehearsal';
   check(typeof host==='string' && isIPv4(host),'Use a literal private IPv4 address');
   const [a,b,,d]=host.split('.').map(Number);

@@ -356,7 +356,7 @@ export function quoteDetails(pool, side, units) {
   // Fees are always in OTH. Buyers budget a gross input. Sellers protect a
   // net payout. The creator never receives an additional mint or a pool share.
   const feeMilliPct = creatorFeeMilliPct(pool);
-  const fee = value => Number(BigInt(value) * BigInt(feeMilliPct) / 100000n);
+  const fee = (value) => Number(BigInt(value) * BigInt(feeMilliPct) / 100000n);
   const poolIn = side === 'buy' ? units - fee(units) : units;
   const net = BigInt(poolIn) * 9970n;
   const poolOut = Number(BigInt(reserveOut) * net / (BigInt(reserveIn) * 10000n + net));
@@ -371,6 +371,8 @@ export function quote(pool, side, units) {
 
 function execute(state, tx, signer, parentEpoch) {
   const {from, nonce} = tx;
+  // The signature authenticates the raw envelope. The branch-specific field
+  // checks below still validate the wire data before any operation commits.
   let a = tx.action;
   if (state.economy) {
     const {network, ...action} = a;
@@ -818,10 +820,11 @@ export function checkTransactionList(prevState, txs) {
     let payouts=0,settlements=0;
     let remaining = 3 * 1024 * 1024 - 2;
     for (const [i, tx] of txs.entries()) {
-      if(isAtomic(tx?.action?.type)&&tx.action.part===tx.action.parts-1)
+      const action=tx?.action;
+      if((action?.type==='atomicTransfer'||action?.type==='atomicPayout')&&action.part===action.parts-1)
         ensure(++settlements<=1,'Only one atomic plan can settle in a block');
-      if(tx?.action?.type==='multiTransfer'||tx?.action?.type==='atomicPayout'){
-        payouts+=tx.action.payments?.length ?? 0;
+      if(action?.type==='multiTransfer'||action?.type==='atomicPayout'){
+        payouts+=action.payments?.length ?? 0;
         ensure(payouts<=4096,'Too many recipients in one block');
       }
       remaining -= Buffer.byteLength(JSON.stringify(tx) ?? 'null') + (i ? 1 : 0);

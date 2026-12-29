@@ -1,3 +1,4 @@
+import type * as Records from '../records.mjs';
 // Gateway IDs and wallet invoice IDs are case-sensitive on the wire. A plain
 // memo is reusable. Older wallet links end in the first eight hex digits of a
 // UUID and carry up to 80 UTF-16 code units of user text.
@@ -15,7 +16,7 @@ export function invoiceMemo(value:unknown) {
 // and sponsored fees. Transfers to the same account always share a worker.
 // Keep claims on the recipient, scoped to this ledger, independent of sender,
 // nonce and payment rail. A mismatched amount cannot occupy the invoice.
-export function claimInvoice(state, action, txId:string) {
+export function claimInvoice(state:Records.LedgerState, action:Records.Instruction, txId:string) {
   const request = action.type === 'requestPay';
   if (!request && action.type !== 'transfer' && action.type !== 'relay' &&
       action.type !== 'multiTransfer') return;

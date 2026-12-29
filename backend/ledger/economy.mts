@@ -12,11 +12,11 @@ export const BOOTSTRAP_BOND = 10_000 * UNIT;
 export const REWARD_RESERVE = 50_000_000 * UNIT;
 export const EPOCH_REWARD = 25 * UNIT;
 export const RELAY_FEE = 1_000;
-const expect = (ok, message) => { if (!ok) throw new Error(message); };
-const units = n => Number.isSafeInteger(n) && n >= 0;
-const weight = v => v.selfStake + v.active;
+const expect: Records.Assert = (ok, message) => { if (!ok) throw new Error(message); };
+const units = (n:number) => Number.isSafeInteger(n) && n >= 0;
+const weight = (v:Records.Validator) => v.selfStake + v.active;
 
-export function installEconomy(state, keys = []) {
+export function installEconomy(state:Records.InitialState, keys:string[] = []) {
   expect(Array.isArray(keys), 'Supply validator keys');
   // Offline genesis builders must apply the same suite and per-component
   // enrollment checks as a node. An empty roster is an isolated test fixture.
@@ -42,13 +42,13 @@ export function installEconomy(state, keys = []) {
   state.multisigs = {};
   state.payments = {};
   state.sponsorships = {};
-  return state;
+  return state as Records.DevState;
 }
 
 // Smooth weighted round robin. Every block credits each validator its active
 // weight and subtracts the full sum from the scheduled leader. Offline fallback
 // does not change the ordering seen by different replicas.
-export function leaderOrder(state) {
+export function leaderOrder(state:Records.LedgerState) {
   if (!state.economy) return localIds.map((_,i) => ((state.height + i) % localIds.length) + 1);
   const ranked = state.economy.validators.map(v => ({id:v.id, next:v.score + weight(v)}));
   ranked.sort((a,b) => b.next - a.next || a.id - b.id);
@@ -57,13 +57,13 @@ export function leaderOrder(state) {
 
 // The ordered transaction body commits to each check-in. A certificate's vote
 // subset or a node's local peer list must never determine balances on replay.
-export function participationAction(state, id) {
+export function participationAction(state:Records.DevState, id:number) {
   const e = state.economy;
   return {type:'participate', policy:'checkin-v1', validator:id, epoch:e.epoch,
     anchor:e.participation?.anchor ?? state.network, network:state.network};
 }
 
-export function recordParticipation(state, tx, action) {
+export function recordParticipation(state:Records.DevState, tx:Records.Transaction, action:Records.Instruction<'participate'>) {
   const e = state.economy;
   const id = validator(state, action.validator).id;
   expect(state.height % EPOCH_LENGTH !== 0, 'Check in after the epoch boundary');
@@ -78,7 +78,7 @@ export function recordParticipation(state, tx, action) {
   if (p.start === null && p.members.length >= quorumFor(e.validators.length)) p.start = e.epoch + 1;
 }
 
-export function beginBlock(state) {
+export function beginBlock(state:Records.DevState) {
   const e = state.economy;
   if (state.height === 1) e.startedAt = state.timestamp;
   const scheduled = leaderOrder(state)[0];
@@ -88,7 +88,7 @@ export function beginBlock(state) {
   const p = e.participation;
   const enabled = p?.start != null && e.epoch >= p.start;
   const attended = enabled ? new Set(p.members) : null;
-  const eligible = id => !attended || attended.has(id);
+  const eligible = (id:number) => !attended || attended.has(id);
   if (p) {
     // Use the common boundary input before disjoint transfer lanes execute.
     // Preserve the closing epoch's membership for settlement and expire
@@ -105,7 +105,7 @@ export function beginBlock(state) {
   // Only stake active throughout the preceding epoch earns a share. Unallocated
   // fractional units remain in the reserve. Integer arithmetic makes sharing
   // independent of object insertion order, replica and CPU architecture.
-  const accrue = (target, stake) => {
+  const accrue = (target:{rewards?:number}, stake:number) => {
     const due = Number(BigInt(budget) * BigInt(stake) / BigInt(bonded));
     if (!due) return;
     target.rewards = (target.rewards ?? 0) + due;
@@ -120,7 +120,7 @@ export function beginBlock(state) {
   }
 }
 
-export function endBlock(state) {
+export function endBlock(state:Records.DevState) {
   if (state.height % EPOCH_LENGTH !== 0) return;
   for (const v of state.economy.validators) v.active = v.delegated;
   for (const account of Object.values<Records.Account>(state.accounts)) {
@@ -128,13 +128,13 @@ export function endBlock(state) {
   }
 }
 
-function validator(state, id) {
+function validator(state:Records.DevState, id:number) {
   const ids = committeeIds(state.economy.validators.length);
   expect(ids.includes(id), 'Choose a validator from 1 to ' + ids.length);
   return state.economy.validators[id - 1];
 }
 
-export function delegate(state, account, id, amount, release) {
+export function delegate(state:Records.DevState, account:Records.Account, id:number, amount:number, release:boolean) {
   const v = validator(state, id);
   const entries = account.delegations ??= {};
   const d = entries[id] ??= {amount:0, active:0};
@@ -154,7 +154,7 @@ export function delegate(state, account, id, amount, release) {
   }
 }
 
-export function claimRewards(state, owner) {
+export function claimRewards(state:Records.DevState, owner:string) {
   const e = state.economy;
   const a = state.accounts[owner];
   const v = e.validators.find(item => item.address === owner);
@@ -168,12 +168,12 @@ export function claimRewards(state, owner) {
 
 // A vote signs the full block digest. Reconstruct the digest to bind each
 // signature to its height. A lone hash plus an untrusted height is insufficient.
-function checkedVote(record, id, key, size) {
+function checkedVote(record:string, id:number, key:ReturnType<typeof committee>[number], size:number) {
   expect(typeof record === 'string' && Buffer.byteLength(record) <= EVIDENCE_BYTES, 'Invalid evidence length');
   let block;
   try { block = JSON.parse(record); } catch { throw Error('Expected a signed block in JSON'); }
   const {height, prevHash, timestamp, stateRoot, txs, hash, votes} = block ?? {};
-  const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+  const hex = (x:unknown) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
   expect(Number.isSafeInteger(height) && height > 0 && Number.isSafeInteger(timestamp) && timestamp > 0 &&
     hex(prevHash) && hex(stateRoot) && hex(hash) && Array.isArray(txs) && Array.isArray(votes) &&
     votes.length <= size, 'Malformed signed block');
@@ -186,14 +186,14 @@ function checkedVote(record, id, key, size) {
   return {hash,height};
 }
 
-export function reportDoubleVote(state, reporter, action) {
+export function reportDoubleVote(state:Records.DevState, reporter:string, action:Records.Instruction<'reportDoubleVote'>) {
   const v = validator(state, action.validator);
   // A seat retains its bond across an operator handoff. Require the key that
   // actually held that seat at the signed height for historical evidence.
   let keys=state.validatorKeys;
   if (state.pastCommittees) {
     expect(typeof action.first==='string' && Buffer.byteLength(action.first)<=EVIDENCE_BYTES,'Invalid evidence length');
-    let height;
+    let height:number;
     try { height=JSON.parse(action.first)?.height; } catch { throw Error('Expected a signed block in JSON'); }
     expect(Number.isSafeInteger(height) && height>0,'Invalid evidence height');
     keys=state.pastCommittees.find(e=>height<=e.lastHeight)?.keys??keys;
@@ -217,7 +217,7 @@ export function reportDoubleVote(state, reporter, action) {
 }
 
 // Returns balances held outside the ordinary accounts and market pools.
-export function checkEconomy(state) {
+export function checkEconomy(state:Records.DevState) {
   const e = state.economy;
   const mined = e.mined;
   expect(units(mined) && mined <= MINING_CAP, 'Mining reward cap invariant failed');

@@ -28,7 +28,7 @@ A passing local check covers the supplied summary and current files. The JSON su
 
 ## Collect independent private trial reports
 
-Build 19 includes a separate offline collector in the complete source checkout. It verifies detached Suite 04 statements from preselected reviewers. It cannot confirm who controls a key, where a host runs, whether a device is physical or whether a human performed the declared tests. Keep the test evidence and authenticate the reviewers independently. This workflow has no signing, network, publication or release-approval command. Successful verification always returns `publicLaunch: false`.
+Build 20 includes a separate offline collector in the complete source checkout. It verifies detached Suite 04 statements from preselected reviewers. It cannot confirm who controls a key, where a host runs, whether a device is physical or whether a human performed the declared tests. Keep the test evidence and authenticate the reviewers independently. This workflow has no signing, network, publication or release-approval command. Successful verification always returns `publicLaunch: false`.
 
 Arrange an isolated trial with at least two host operators and one Android or iOS tester. Check that the reviewed client and node build match their trusted artifact digests. Use a disposable wallet to sign a single OTH payment or a multi-recipient payment. Choose a certified block containing only that payment. Obtain the trusted previous hash, height, network ID and ordered committee independently of the downloaded block. Verify the full chain on a trusted node. The collector checks one certificate and the payment signature. It cannot replay the previous history or prove receipt of funds.
 

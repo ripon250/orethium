@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs';
+import {spawnSync} from 'node:child_process';
+import {fileURLToPath} from 'node:url';
+import {mkdtempDisposableSync,readFileSync,writeFileSync,readdirSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {generateEnvelopeWallet,keyVersion} from '../../ledger/index.mjs';
@@ -16,6 +18,23 @@ function changed(encoded,index){
   bytes[index]^=1;
   return bytes.toString('base64');
 }
+
+test('servers • a forced native verifier stops the restricted drill before enrollment',()=>{
+  using temp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-restricted-'));
+  const cli=fileURLToPath(new URL('../../tools/continuity.mjs',import.meta.url));
+  for(const setting of ['1','0']) {
+    const result=spawnSync(process.execPath,[cli],{
+      encoding:'utf8',windowsHide:true,timeout:15000,
+      env:{...process.env,OTH_TEST_TMP:temp.path,OTH_RUST_VALIDATOR:setting}
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status,1);
+    assert.match(result.stderr,/isolated server drill cannot launch a required Rust verifier/);
+    assert.match(result.stderr,/native-check.mjs/);
+    assert.equal(result.stdout,'');
+    assert.deepEqual(readdirSync(temp.path),[]);
+  }
+});
 
 test('servers • reject invalid port or short password before enrollment',()=>{
   using temp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-enroll-'));

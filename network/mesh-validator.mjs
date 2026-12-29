@@ -27,7 +27,8 @@ import { listenMesh } from '../transport/mesh.mjs';
 import { applyBlock, applyBlockAsync } from '../ledger/index.mjs';
 import { leaderOrder, participationAction, EPOCH_LENGTH } from '../ledger/economy.mjs';
 
-let id, privateKey, publicKey, db, blocks, state, keys, transport, executor, staged;
+let id, privateKey, publicKey, db, blocks, state, keys;
+let transport, executor, staged;
 let threshold, checkpointHeight=0, replayedBlocks=0, settings=historyOptions(), allowCheckpoint=false;
 let shuttingDown = false,
   proposing = false,
@@ -478,22 +479,24 @@ async function handlePeer(peer, op, data, compactBytes) {
     case 'vote':
       return vote(peer, data);
     case 'certificate': {
-      check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
+      const certificate = data;
+      check(certificate.votes?.[0]?.id === peer, 'Unexpected certificate sender');
       check(
         staged &&
           staged.parent === tip().hash &&
-          staged.body.hash === data.hash &&
-          staged.body.height === data.height,
+          staged.body.hash === certificate.hash &&
+          staged.body.height === certificate.height,
         'Certificate has no matching locally verified proposal',
       );
-      const result = await commit(staged.body, data.votes);
+      const result = await commit(staged.body, certificate.votes);
       traffic.certificates++;
       traffic.commits++;
       return result;
     }
     case 'commit': {
-      check(data.votes?.[0]?.id === peer, 'Unexpected certificate sender');
-      const result = await commit(data);
+      const block = data;
+      check(block.votes?.[0]?.id === peer, 'Unexpected certificate sender');
+      const result = await commit(block);
       traffic.commits++;
       return result;
     }
@@ -522,21 +525,25 @@ async function handleSupervisor(op, data) {
     case 'allow':
       transport.allow(data);
       return status();
-    case 'dial':
-      await Promise.all(data.map(({ peer, port }) => transport.dial(peer, port)));
+    case 'dial': {
+      const endpoints = data;
+      await Promise.all(endpoints.map(({ peer, port }) => transport.dial(peer, port)));
       return status();
+    }
     case 'status':
       return status();
     case 'sync':
       return pull();
-    case 'checkpoint':
+    case 'checkpoint': {
+      const checkpoint = data;
       check(allowCheckpoint && settings.pruneEvery>0 && !voting && !proposing &&
-        data.height===tip().height && data.hash===tip().hash &&
-        data.height-checkpointHeight>=settings.pruneEvery,'Invalid checkpoint target');
-      db.prune(data,state,keys);
-      checkpointHeight=data.height;
+        checkpoint.height===tip().height && checkpoint.hash===tip().hash &&
+        checkpoint.height-checkpointHeight>=settings.pruneEvery,'Invalid checkpoint target');
+      db.prune(checkpoint,state,keys);
+      checkpointHeight=checkpoint.height;
       blocks=[blocks[0],tip()];
       return status();
+    }
     case 'block':
       return readBlock(data);
     case 'proof': {
@@ -605,7 +612,7 @@ export async function openStandalone({
     const action = participationAction(state, id);
     const nonce = (account?.nonce ?? 0) + 1;
     const bytes = signingBytes(from, nonce, action, publicKey);
-    const signature = privateKey.signAsync ? await privateKey.signAsync(bytes) : privateKey.sign(bytes);
+    const signature = privateKey.signAsync ? await privateKey.signAsync(bytes) : signer.sign(bytes);
     if (!shuttingDown) await route([makeTx(from, nonce, action, publicKey, signature)]);
   }
   return { call: handleSupervisor, close: shutdown, participate, participation };
@@ -619,7 +626,7 @@ if (process.send) {
         if (process.connected) process.send({ seq, result }, onSend);
       } catch (e) {
         if (process.connected)
-          process.send({ seq, error: e.message || 'Validator operation failed' }, onSend);
+          process.send({ seq, error: (e instanceof Error && e.message) || 'Validator operation failed' }, onSend);
       }
     });
   });

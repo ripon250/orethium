@@ -1,3 +1,4 @@
+
 // Supervisor for a single-host test network. Only enrolled validator workers
 // receive private signing keys. This process does not construct proposals,
 // gather individual votes or send certificates to validators.
@@ -37,7 +38,7 @@ class Process {
     let seq=0;
     const pending=new Map();
     this.exited=new Promise(done=>{
-      const ended=error=>{
+      const ended=(error)=>{
         if (this.child===child) {this.child=undefined;this.online=false;}
         for (const q of pending.values()) q.reject(error);
         pending.clear();
@@ -99,8 +100,11 @@ class Process {
   }
 }
 
-/** @param {{dir:string, genesis:object|((keys:string[])=>object), vault?:{derive:(role:string)=>Buffer},
- * hybridValidators?:boolean|number, validatorCount?:number, history?:{hotBlocks?:number,pruneEvery?:number}}} options */
+/**
+ * @typedef {import('../backend/records.mjs').DevState} GenesisState
+ * @param {{dir:string, genesis:GenesisState|ReturnType<typeof import("../ledger/index.mjs").createGenesis>|((keys:string[])=>GenesisState|Promise<GenesisState>), vault?:{derive:(role:string)=>Buffer},
+ * hybridValidators?:boolean|number, validatorCount?:number, history?:{hotBlocks?:number,pruneEvery?:number}}} options
+ */
 export async function openMesh({dir,genesis,vault,hybridValidators=false,validatorCount=4,history:requested}) {
   const ids=committeeIds(validatorCount),threshold=quorumFor(validatorCount);
   check(validatorCount===4 || hybridValidators===FAST,'Seven validators require hybrid suite 04');
@@ -114,7 +118,7 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
   const manifest=join(dir,'committee.json');
   const guard=new DatabaseSync(join(dir,'mesh.lock.sqlite'));
   const peers=ids.map(id=>new Process(id));
-  const member=id=>{
+  const member=(id)=>{
     check(ids.includes(id),'Unknown validator');
     return peers[id-1];
   };
@@ -126,8 +130,8 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
   let initial,publicKeys,keys,groups=[[...ids]],mirror,closed=false,closing;
   let history;
   const tip=()=>history.tip;
-  const cohort=p=>groups.find(list=>list.includes(p.id));
-  const neighbors=p=>cohort(p).filter(id=>id!==p.id && member(id).online).sort((a,b)=>a-b);
+  const cohort=(p)=>groups.find(list=>list.includes(p.id));
+  const neighbors=(p)=>cohort(p).filter(id=>id!==p.id && member(id).online).sort((a,b)=>a-b);
   function ready() {
     return active().filter(p=>p.info.links.length>=threshold-1 && p.info.height===tip().height);
   }
@@ -244,7 +248,7 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
     try {
       await checkpoint();
     } catch (cause) {
-      throw Error('Pruning failed after certified height '+tip().height+'. Check committed history before retrying. '+cause.message,{cause});
+      throw Error('Pruning failed after certified height '+tip().height+'. Check committed history before retrying. '+(cause instanceof Error ? cause.message : 'Unknown storage error'),{cause});
     }
   }
   function ingress(large=false) {
@@ -316,14 +320,14 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
     genesis:()=>structuredClone(initial),
     blocks:()=>[...history.iterate()],
     iterateBlocks:(from=0,through=tip().height)=>history.iterate(from,through),
-    block:index=>structuredClone(history.get(index)),
+    block:(index)=>structuredClone(history.get(index)),
     historyStats:()=>({...settings,cachedBlocks:history.hot.size,archives:[...archives],
       validators:peers.map(p=>({id:p.id,online:p.online,...p.info.storage}))}),
     // Return only copies. Avoid cloning the whole signed chain for a single receipt.
     performance:(now)=>recentPerformance({length:tip().height+1},now,h=>history.get(h)),
     tipHash:()=>tip().hash,
     height:()=>tip().height,
-    account:address=>structuredClone(mirror.accounts[address]),
+    account:(address)=>structuredClone(mirror.accounts[address]),
     tip:()=>structuredClone(tip()),
     publicKeys:()=>[...publicKeys],
     status,
@@ -353,11 +357,11 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
         return structuredClone(block);
       });
     },
-    stop:id=>serialized(async()=>{
+    stop:(id)=>serialized(async()=>{
       await member(id).stop();
       await reconcile();
     }),
-    start:id=>serialized(async()=>{
+    start:(id)=>serialized(async()=>{
       const p=member(id);
       if (!p.online) {
         await p.stop();
@@ -365,7 +369,7 @@ export async function openMesh({dir,genesis,vault,hybridValidators=false,validat
           check(await identify(p,false)===publicKeys[p.id-1],'Validator key mismatch');
           await initialize(p);
           await verifyCheckpoint(p);
-        } catch(e) {p.error=e.message;await p.stop();throw e;}
+        } catch(e) {p.error=e instanceof Error ? e.message : 'Validator restart failed';await p.stop();throw e;}
       }
       await reconcile();
     }),

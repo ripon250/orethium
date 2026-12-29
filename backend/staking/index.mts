@@ -1,21 +1,33 @@
+import type * as Records from '../records.mjs';
 // Isolated integer simulation. No disk, network, ledger, faucet or live validator imports.
 import { createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
 
-const check = (condition, message) => { if (!condition) throw new Error(message) }
-const positive = n => Number.isSafeInteger(n) && n > 0
-const nonnegative = n => Number.isSafeInteger(n) && n >= 0 && !Object.is(n, -0)
-const identifier = name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)
-const order = (a, b) => a < b ? -1 : a > b ? 1 : 0
-const total = values => values.reduce((sum, n) => sum + n, 0)
-const active = (lot, epoch) => lot.activeAt <= epoch && (lot.exitAt === null || epoch < lot.exitAt)
-const minimumVotes = weight => Number(2n * BigInt(weight) / 3n + 1n)
+interface VoteBody { laboratory:string; validator:string; epoch:number; height:number; round:number; target:string }
+interface LabVote extends VoteBody { signature:string }
+interface Candidate { id:string; operator:string; self:number; delegated:number; weight:number }
+interface Lot {
+  account:string; validator:string; units:number; activeAt:number; exitAt:number|null; unlockAt:number|null;
+}
+interface Configuration {
+  laboratory:string; balances:Record<string,number>; validators:{id:string;operator:string;publicKey:string}[];
+  seats:number; minimumSelfBond:number; unbondEpochs:number; penaltyBps:number;
+}
+
+const check: Records.Assert = (condition, message) => { if (!condition) throw new Error(message) }
+const positive = (n:number) => Number.isSafeInteger(n) && n > 0
+const nonnegative = (n:number) => Number.isSafeInteger(n) && n >= 0 && !Object.is(n, -0)
+const identifier = (name:unknown) => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)
+const order = (a:string, b:string) => a < b ? -1 : a > b ? 1 : 0
+const total = (values:number[]) => values.reduce((sum, n) => sum + n, 0)
+const active = (lot:Lot, epoch:number) => lot.activeAt <= epoch && (lot.exitAt === null || epoch < lot.exitAt)
+const minimumVotes = (weight:number) => Number(2n * BigInt(weight) / 3n + 1n)
 
 export function makeLabIdentity() {
   const { publicKey, privateKey } = generateKeyPairSync('ml-dsa-65')
   return { publicKey: publicKey.export({ type: 'spki', format: 'der' }).toString('base64'), privateKey }
 }
 
-function decodeKey(text) {
+function decodeKey(text:string) {
   check(typeof text === 'string' && text.length <= 2732, 'Invalid laboratory public key')
   const key = createPublicKey({ key: Buffer.from(text, 'base64'), type: 'spki', format: 'der' })
   check(key.asymmetricKeyType === 'ml-dsa-65' &&
@@ -23,7 +35,7 @@ function decodeKey(text) {
   return key
 }
 
-function message({ laboratory, validator, epoch, height, round, target }) {
+function message({ laboratory, validator, epoch, height, round, target }:VoteBody) {
   check(identifier(laboratory) && identifier(validator), 'Invalid laboratory or validator ID')
   check(positive(epoch) && positive(height) && nonnegative(round), 'Invalid vote coordinates')
   check(typeof target === 'string' && /^[a-f0-9]{64}$/.test(target), 'Invalid vote target')
@@ -31,7 +43,7 @@ function message({ laboratory, validator, epoch, height, round, target }) {
   return Buffer.from(JSON.stringify(['OTH/STAKING-LAB/1', laboratory, validator, epoch, height, round, target]))
 }
 
-export function signLabVote(privateKey, fields) {
+export function signLabVote(privateKey:import('node:crypto').KeyObject, fields:VoteBody) {
   check(privateKey?.asymmetricKeyType === 'ml-dsa-65' && privateKey.type === 'private', 'Expected a lab signing key')
   const { laboratory, validator, epoch, height, round, target } = fields
   const vote = { laboratory, validator, epoch, height, round, target }
@@ -40,7 +52,7 @@ export function signLabVote(privateKey, fields) {
 
 export function createLab({
   laboratory, balances, validators, seats, minimumSelfBond, unbondEpochs, penaltyBps,
-}) {
+}:Configuration) {
   check(identifier(laboratory), 'Give this simulation a laboratory ID')
   check(Array.isArray(validators) && validators.length > 0, 'Expected a candidate registry')
   check(positive(seats) && seats <= validators.length && positive(minimumSelfBond), 'Invalid election rules')
@@ -50,7 +62,7 @@ export function createLab({
   for (const [account, n] of free) check(identifier(account) && nonnegative(n), 'Invalid opening balance')
   const initial = total([...free.values()])
   check(positive(initial), 'Opening balances must sum to a safe positive integer')
-  const registry = new Map()
+  const registry = new Map<string,{id:string;operator:string;key:ReturnType<typeof decodeKey>}>()
   const owners = new Set(), keys = new Set()
   for (const { id, operator, publicKey } of validators) {
     check(identifier(id) && free.has(operator), 'Unknown operator or invalid candidate')
@@ -60,8 +72,8 @@ export function createLab({
     keys.add(publicKey)
   }
 
-  let epoch = 0, lots = [], withheld = 0
-  const history = new Map([[0, []]])
+  let epoch = 0, lots:Lot[] = [], withheld = 0
+  const history = new Map<number,Candidate[]>([[0, []]])
   const disqualified = new Set()
 
   function balancesByPhase() {
@@ -75,21 +87,21 @@ export function createLab({
     return totals
   }
 
-  function delegate(account, validator, units) {
+  function delegate(account:string, validator:string, units:number) {
     check(free.has(account) && registry.has(validator), 'Unknown account or validator')
     check(!disqualified.has(validator), 'Candidate disqualified')
-    check(positive(units) && units <= free.get(account), 'Invalid or insufficient available units')
-    free.set(account, free.get(account) - units)
+    check(positive(units) && units <= free.get(account)!, 'Invalid or insufficient available units')
+    free.set(account, free.get(account)! - units)
     lots.push({ account, validator, units, activeAt: epoch + 1, exitAt: null, unlockAt: null })
     balancesByPhase()
   }
 
-  function queueExit(lot) {
+  function queueExit(lot:Lot) {
     lot.exitAt = epoch + 1
     lot.unlockAt = lot.exitAt + unbondEpochs
   }
 
-  function undelegate(account, validator, units) {
+  function undelegate(account:string, validator:string, units:number) {
     const eligible = lots.filter(lot => lot.account === account && lot.validator === validator &&
       lot.exitAt === null && active(lot, epoch))
     check(positive(units) && units <= total(eligible.map(lot => lot.units)), 'Insufficient active units for exit')
@@ -111,13 +123,13 @@ export function createLab({
   }
 
   function elect() {
-    const candidates = new Map()
+    const candidates = new Map<string,Candidate>()
     for (const { id, operator } of registry.values()) {
       candidates.set(id, { id, operator, self: 0, delegated: 0, weight: 0 })
     }
     for (const lot of lots) {
       if (!active(lot, epoch)) continue
-      const c = candidates.get(lot.validator)
+      const c = candidates.get(lot.validator)!
       c[lot.account === c.operator ? 'self' : 'delegated'] += lot.units
       c.weight += lot.units
     }
@@ -130,7 +142,7 @@ export function createLab({
     ++epoch
     lots = lots.filter(lot => {
       if (lot.unlockAt === null || lot.unlockAt > epoch) return true
-      free.set(lot.account, free.get(lot.account) + lot.units)
+      free.set(lot.account, free.get(lot.account)! + lot.units)
       return false
     })
     history.set(epoch, elect())
@@ -138,7 +150,7 @@ export function createLab({
     return snapshot()
   }
 
-  function authenticate(vote) {
+  function authenticate(vote:LabVote) {
     const data = message(vote)
     check(vote.laboratory === laboratory, 'Wrong laboratory')
     const elected = history.get(vote.epoch)?.find(c => c.id === vote.validator)
@@ -146,11 +158,11 @@ export function createLab({
     check(typeof vote.signature === 'string' && vote.signature.length === 4412, 'Invalid vote signature')
     const bytes = Buffer.from(vote.signature, 'base64')
     check(bytes.length === 3309 && bytes.toString('base64') === vote.signature &&
-      verify(null, data, registry.get(vote.validator).key, bytes), 'Invalid vote signature')
+      verify(null, data, registry.get(vote.validator)!.key, bytes), 'Invalid vote signature')
     return elected
   }
 
-  function tally(votes) {
+  function tally(votes:LabVote[]) {
     check(Array.isArray(votes) && votes.length <= seats, 'Invalid vote count')
     const seen = new Set()
     const first = votes[0]
@@ -163,12 +175,12 @@ export function createLab({
       seen.add(id)
       signedWeight += weight
     }
-    const totalWeight = total(history.get(epoch).map(c => c.weight))
+    const totalWeight = total(history.get(epoch)!.map(c => c.weight))
     const requiredWeight = minimumVotes(totalWeight)
     return { totalWeight, signedWeight, requiredWeight, passes: totalWeight > 0 && signedWeight >= requiredWeight }
   }
 
-  function reportDoubleVote(a, b) {
+  function reportDoubleVote(a:LabVote, b:LabVote) {
     const offender = authenticate(a)
     authenticate(b)
     check(a.validator === b.validator && a.epoch === b.epoch && a.height === b.height &&
@@ -192,7 +204,7 @@ export function createLab({
       if (lot.units === 0) return false
       if (lot.validator !== id) return true
       if (lot.activeAt > epoch) {
-        free.set(lot.account, free.get(lot.account) + lot.units)
+        free.set(lot.account, free.get(lot.account)! + lot.units)
         return false
       }
       if (lot.exitAt === null) queueExit(lot)
@@ -203,7 +215,7 @@ export function createLab({
   }
 
   function snapshot() {
-    const committee = history.get(epoch)
+    const committee = history.get(epoch)!
     return structuredClone({
       laboratory, epoch, initial,
       rules: { seats, minimumSelfBond, unbondEpochs, penaltyBps },

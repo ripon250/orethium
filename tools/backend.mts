@@ -17,7 +17,9 @@ const external=new Set([
 export function checkBackend(write=false) {
   if(!lstatSync(source).isDirectory())throw Error('Expected the backend source directory');
   const checked=project(source);
-  const strict=project(source,'strict.json');
+  const config=JSON.parse(readFileSync(join(source,'tsconfig.json'),'utf8'));
+  if(config.compilerOptions.strict!==true)throw Error('Strict checking is required across the backend');
+  const strict=checked;
   const changes=new Map<string,string>();
   const outputs=new Set<string>();
   for(const dir of directories) {

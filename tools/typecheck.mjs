@@ -66,6 +66,6 @@ if(process.argv.includes('--json')){
 }else{
   for(const {path,line,column,code,message} of diagnostics)
     console.error(path+'('+line+','+column+') '+code+' '+message);
-  console.log('TypeScript '+ts.version+' Â· '+paths.length+' compatibility files Â· '+(migration.outputs+migration.backend.outputs)+' TypeScript modules Â· '+diagnostics.length+' diagnostics');
+  console.log('TypeScript '+ts.version+' · '+paths.length+' compatibility files · '+(migration.outputs+migration.backend.outputs)+' TypeScript modules · '+diagnostics.length+' diagnostics');
 }
 if(diagnostics.length)process.exitCode=1;

@@ -333,7 +333,7 @@ export async function start({
       }
       send(200, result);
     } catch (error) {
-      const msg = String(error.message);
+      const msg = String(error instanceof Error ? error.message : "Local service unavailable");
       send(400, {
         error: /[A-Z]:\\|SQLITE|ENOENT|EACCES| at file:/i.test(msg)
           ? 'Local service unavailable'

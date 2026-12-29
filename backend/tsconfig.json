@@ -14,7 +14,9 @@
     "checkJs": false,
     "noEmit": true,
     "allowImportingTsExtensions": true,
-    "erasableSyntaxOnly": true
+    "erasableSyntaxOnly": true,
+    "strict": true,
+    "noEmitOnError": true
   },
   "include": [
     "**/*.mts"

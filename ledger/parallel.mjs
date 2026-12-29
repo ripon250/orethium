@@ -39,14 +39,14 @@ function partition(txs, limit) {
 function launch() {
   const worker = new Worker(new URL('./transfer-worker.mjs', import.meta.url), {execArgv: []});
   let pending, failure;
-  const stop = err => {
+  const stop = (err) => {
     failure = err;
     pending?.reject(err);
     pending = undefined;
   };
   worker.on('error', stop);
   worker.on('exit', () => stop(new Error('Transfer worker stopped')));
-  worker.on('message', result => {
+  worker.on('message', (result) => {
     if (result.error) pending.reject(new Error(result.error));
     else pending.resolve(result.accounts);
     pending = undefined;

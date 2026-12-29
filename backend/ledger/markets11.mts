@@ -4,19 +4,19 @@ import type * as Records from '../records.mjs';
 import {creatorFeeMilliPct} from '../web/tiers.js';
 import {collectFee} from './fee-policy.mjs';
 import {validAddress} from './signatures.mjs';
-const requireThat=(ok,reason)=>{if(!ok)throw Error(reason)};
-const positive=n=>Number.isSafeInteger(n)&&n>0;
-const amount=n=>positive(n)&&n<=1_000_000_000_000_000;
-const validId=id=>typeof id==='string'&&/^[A-F0-9]{64}$/.test(id);
-const cap=n=>Number.isSafeInteger(n)&&n>=0&&n<=5000;
-const expires=(a,state)=>Number.isSafeInteger(a.expiresAt)&&a.expiresAt>state.timestamp&&a.expiresAt-state.timestamp<=30*86400000;
-function market(state,symbol){
+const requireThat: Records.Assert =(ok,reason)=>{if(!ok)throw Error(reason)};
+const positive=(n:number) =>Number.isSafeInteger(n)&&n>0;
+const amount=(n:number) =>positive(n)&&n<=1_000_000_000_000_000;
+const validId=(id:unknown) =>typeof id==='string'&&/^[A-F0-9]{64}$/.test(id);
+const cap=(n:number) =>Number.isSafeInteger(n)&&n>=0&&n<=5000;
+const expires=(a:{expiresAt:number}, state:Records.LedgerState) =>Number.isSafeInteger(a.expiresAt)&&a.expiresAt>state.timestamp&&a.expiresAt-state.timestamp<=30*86400000;
+function market(state:Records.LedgerState,symbol:string):[Records.Pool,Records.Token]{
   requireThat(typeof symbol==='string'&&Object.hasOwn(state.pools,symbol),'Choose a listed market');
   return [state.pools[symbol],state.tokens[symbol]];
 }
-const floor=(a,b,c)=>Number(BigInt(a)*BigInt(b)/BigInt(c));
-const ceiling=(a,b,c)=>Number((BigInt(a)*BigInt(b)+BigInt(c)-1n)/BigInt(c));
-export function positionQuote(pool,shares,add){
+const floor=(a:number, b:number, c:number) =>Number(BigInt(a)*BigInt(b)/BigInt(c));
+const ceiling=(a:number, b:number, c:number) =>Number((BigInt(a)*BigInt(b)+BigInt(c)-1n)/BigInt(c));
+export function positionQuote(pool:Records.Pool,shares:number,add:boolean){
   requireThat(positive(shares),'Invalid liquidity units');
   const supply=pool.positions?.total??1_000_000;
   const calc=add?ceiling:floor;
@@ -24,7 +24,7 @@ export function positionQuote(pool,shares,add){
   requireThat(amount(oth)&&amount(token),'Position too small or too large');
   return {oth,token};
 }
-export function applyMarket(state,from,id,a,{fields,account,debit,debitToken,creditToken}){
+export function applyMarket(state:Records.LedgerState,from:string,id:string,a:Records.MarketRule,{fields,account,debit,debitToken,creditToken}:Records.MarketOps){
   const sender=account(state,from);
   if(a.type==='addLiquidity'||a.type==='removeLiquidity'){
     fields(a,['symbol','shares','oth','token','expiresAt']);
@@ -87,7 +87,7 @@ export function applyMarket(state,from,id,a,{fields,account,debit,debitToken,cre
   }
   delete book[a.id];
 }
-export function checkMarkets(state,held){
+export function checkMarkets(state:Records.LedgerState,held:Records.Held){
   for(const [id,o] of Object.entries<Records.Order>(state.limitOrders??{})){
     requireThat(validId(id)&&validAddress(o.maker)&&state.accounts[o.maker]&&Object.hasOwn(state.pools,o.symbol)&&
       amount(o.token)&&amount(o.oth)&&cap(o.maxCreatorFeeMilliPct)&&['buy','sell'].includes(o.side),'Order escrow invariant failed');

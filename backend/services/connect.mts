@@ -1,3 +1,7 @@
+import type {Delivery} from './settlements.mjs';
+import type {Block} from '../network/protocol.mjs';
+import type {ReadNetwork} from './http.mjs';
+interface Leg {tx:Delivery;index:number;to:string;amount:number;symbol:string}
 import type * as Records from '../records.mjs';
 // These views never return a signing key, local request token or controller endpoint.
 import {validName} from '../ledger/registry.mjs';
@@ -19,51 +23,51 @@ const routes:[RegExp,string,string?][]=[
   [/^\/api\/quote\/([^/]+)$/, 'oth_quote', 'symbol'],
   [/^\/api\/route\/([^/]+)$/, 'oth_route', 'symbol'],
 ];
-export const integrationMethod=method=>routes.some(([,name])=>name===method);
-function expect(ok,msg='Invalid integration parameters'){if(!ok)throw Error(msg)}
-const fields=(p,list)=>expect(Object.keys(p).every(k=>list.includes(k)));
-function integer(value,min=0,max=Number.MAX_SAFE_INTEGER) {
+export const integrationMethod=(method:string)=>routes.some(([,name])=>name===method);
+function expect(ok:unknown,msg='Invalid integration parameters'):asserts ok{if(!ok)throw Error(msg)}
+const fields=(p:object,list:string[])=>expect(Object.keys(p).every(k=>list.includes(k)));
+function integer(value:unknown,min=0,max=Number.MAX_SAFE_INTEGER) {
   expect((typeof value==='string'||typeof value==='number')&&/^(0|[1-9]\d{0,15})$/.test(String(value))
     &&!Object.is(value,-0)&&Number.isSafeInteger(Number(value))&&Number(value)>=min&&Number(value)<=max,'Invalid integer or range');
   return Number(value);
 }
-function assetId(network,symbol){return 'orethium:'+network+':'+symbol}
-const floorForSigning=(value,bps)=>Number((BigInt(value)*BigInt(10000-bps)+9999n)/10000n);
-function asset(state,symbol){
+function assetId(network:string,symbol:string){return 'orethium:'+network+':'+symbol}
+const floorForSigning=(value:number,bps:number)=>Number((BigInt(value)*BigInt(10000-bps)+9999n)/10000n);
+function asset(state:Records.DevState,symbol:string){
   const t=state.tokens[symbol];
   return {id:assetId(state.network,symbol),symbol,decimals:6,native:symbol==='OTH',
     name:t?.name??'Orethium',issuer:t?.owner??null,supply:t?.supply??state.issued,
     market:Object.hasOwn(state.pools,symbol)?symbol+'/OTH':null};
 }
-function page(items,params){
+function page<T>(items:T[],params:Record<string,string|number>){
   const offset=integer(params.offset??0,0,2147483647),limit=integer(params.limit??50,1,100);
   return {total:items.length,offset,limit,nextOffset:offset+limit<items.length?offset+limit:null,items:items.slice(offset,offset+limit)};
 }
 
 // Credit only explicit delivery instructions. Changes from swaps, claims and
 // contracts are not deposit events. Account for each multi-transfer leg exactly once.
-function* deliveryLegs(deliveries) {
+function* deliveryLegs(deliveries:Delivery[]):Generator<Leg> {
   for(const tx of deliveries){
     const a=tx.action;
     const symbol=deliverySymbol(a);
     if(!symbol)continue;
-    const legs=a.type==='multiTransfer'?a.payments:[a];
+    const legs=a.type==='multiTransfer'?a.payments!:[a as Records.Action & {to:string,amount:number}];
     for(const [index,{to,amount}] of legs.entries())yield {tx,index,to,amount,symbol};
   }
 }
-function credit(block,network,{tx,index,to,amount,symbol}) {
+function credit(block:Block,network:string,{tx,index,to,amount,symbol}:Leg) {
   const a=tx.action;
   return {eventId:network+':'+tx.id+':'+index,txId:tx.id,index,height:block.height,blockHash:block.hash,
     from:a.type==='transferFromToken'?a.owner:tx.from,operator:tx.from,to,amount,
     assetId:assetId(network,symbol),symbol,kind:a.type,memo:a.type==='requestPay'?a.reference:a.memo??''};
 }
-export function* creditLegs(block,network,deliveries=effectiveTransactions(block)) {
+export function* creditLegs(block:Block,network:string,deliveries=effectiveTransactions(block)) {
   for(const leg of deliveryLegs(deliveries))yield credit(block,network,leg);
 }
-export function integrationViews(net,{readOnly=false}={}){
-  const genesis=net.block(0).hash,keys=committee(net.publicKeys()),initial=net.genesis();
-  let cachedHeight=-1,cachedFloor=-1,cachedBlock,cachedLegs;
-  function verifiedBlock(height){
+export function integrationViews(net:ReadNetwork,{readOnly=false}={}){
+  const genesis=net.block(0)!.hash,keys=committee(net.publicKeys()),initial=net.genesis();
+  let cachedHeight=-1,cachedFloor=-1,cachedBlock:Block,cachedLegs:Leg[];
+  function verifiedBlock(height:number){
     const block=net.block(height);
     expect(block?.height===height,'Missing credit history');
     verifyBlockBody(block);
@@ -140,11 +144,11 @@ export function integrationViews(net,{readOnly=false}={}){
       fields(p,['address','offset','limit']);
       expect(validAddress(p.address),'Invalid wallet address');
       const owner=p.address,acc=state.accounts[owner];
-      const pending=new Map();
+      const pending=new Map<string,number>();
       for(const stream of Object.values<Records.Stream>(state.streams??{})){
         if(stream.to===owner)pending.set(stream.symbol,(pending.get(stream.symbol)??0)+(stream.amount-stream.claimed));
       }
-      const escrow=new Map();
+      const escrow=new Map<string,number>();
       for(const o of Object.values<Records.Order>(state.limitOrders??{}))if(o.maker===owner){
         const coin=o.side==='buy'?'OTH':o.symbol;
         escrow.set(coin,(escrow.get(coin)??0)+(o.side==='buy'?o.oth:o.token));
@@ -189,7 +193,7 @@ export function integrationViews(net,{readOnly=false}={}){
     expect(typeof symbol==='string'&&Object.hasOwn(state.pools,symbol),'Market not found');
     const pool=state.pools[symbol],amount=integer(p.amount,1),slippageBps=integer(p.slippageBps,0,1000);
     const ttl=integer(p.ttlSeconds??60,5,300);
-    const {out,creatorFee,feeMilliPct}=quoteDetails(pool,side,amount);
+    const {out,creatorFee,feeMilliPct}=quoteDetails(pool,side as string,amount);
     expect(out>0,'Quote rounds to zero');
     // Round the lower bound up so signing never silently allows extra slippage.
     const minOut=floorForSigning(out,slippageBps);
@@ -199,7 +203,7 @@ export function integrationViews(net,{readOnly=false}={}){
     return {...meta,input:side==='buy'?'OTH':symbol,output:side==='buy'?symbol:'OTH',
       out,creatorFee,feeMilliPct,lpFeeBps:pool.feeBps,slippageBps,action};
   }
-  function read(url){
+  function read(url:URL){
     for(const [regex,method,field] of routes){
       const match=regex.exec(url.pathname);if(!match)continue;
       const p=Object.fromEntries(url.searchParams);

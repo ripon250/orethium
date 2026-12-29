@@ -15,17 +15,17 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, build 19 · Test assets only**
+**Experimental Devnet · 0.11.0, build 20 · Test assets only**
 
-[Rust validator, RPC and mining guide](docs/BUILD-19.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.19)
+[Rust validator, RPC and mining guide](docs/BUILD-20.md) · [Download and verify](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.20)
 
-Build 19 starts four or seven native Rust validators. Each checks both Suite 04 signatures, journals its vote before signing and verifies certified history on restart. Try the private operator handoff, replay a snapshot, follow live heads and query receipts. The separate web preview uses Node.js with required Rust validation. Its TypeScript sources build to the same browser URLs.
+Build 20 starts four or seven native Rust validators. Each checks both Suite 04 signatures, journals its vote before signing and verifies certified history on restart. Try the private operator handoff, replay a snapshot, follow live heads and query receipts. The separate web preview uses Node.js with required Rust validation. Its TypeScript sources build to the same browser URLs.
 
-Build 19 adds [partial operator rotation and signed readiness reports](docs/OPERATORS-19.md), a native read-only HTTP and WebSocket reader, and [12 native wallet actions](rust/mobile/README.md). The browser and SDK now compile under strict TypeScript. The 84 application modules in [backend](backend) build to checked-in Node.js entry points. See the [migration scope and compiler checks](docs/TYPESCRIPT.md) before editing them.
+Build 20 enables strict TypeScript across all 84 backend modules, the browser and the SDK. The [Rust reader](docs/BUILD-20.md#run-a-separate-verified-reader) can now show recent blocks, payment summaries, portfolio holdings and validator information from independently replayed history. The [native wallet](rust/mobile/README.md) now checks 30 action types. See [compiler checks and source layout](docs/TYPESCRIPT.md) and [operator handoff](docs/OPERATORS-20.md). The application preview still depends on Node.js. Rust validators can run separately.
 
 **Testing boundary** · Use disposable accounts. Committee sizes remain four and seven. A partition without a safe quorum stops finality. A successful local run does not establish independent operation or qualify a public network. See the [field evidence procedure](release-tools/README.md) for the remaining work.
 
-[Operator rehearsal](docs/NATIVE-19.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-19.md)
+[Operator rehearsal](docs/NATIVE-20.md) · [TypeScript build](docs/TYPESCRIPT.md) · [Component projects](docs/COMPONENTS.md) · [Security and testing boundaries](docs/BUILD-20.md)
 
 Orethium is an independent blockchain prototype. A developer can create a network on a laptop, send OTH between two wallets, stop a validator and check the resulting history with a second process. The node, validators, wallet clients, mining software, explorer and integration libraries are all in this repository. No existing chain account or hosted RPC subscription is needed.
 
@@ -52,13 +52,13 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 19 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 20 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe
 ```
 
-To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-19.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
+To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-20.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
 
 ```sh
 npm run preview

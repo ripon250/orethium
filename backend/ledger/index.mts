@@ -30,37 +30,37 @@ export {UNIT, SUPPLY, PREMINE} from './emission.mjs';
 export const FEE = 0;
 export const DAY = 86_400_000;
 
-function ensure(test, message) {
+function ensure(test:unknown, message:string): asserts test {
   if (!test) throw new Error(message);
 }
 
-function address(value) {
+function address(value:string) {
   ensure(validAddress(value), 'Invalid OTH address or checksum');
 }
 
-function amount(value, allowZero = false) {
+function amount(value:number, allowZero = false) {
   ensure(Number.isSafeInteger(value) && value >= (allowZero ? 0 : 1), 'Invalid amount in atomic units');
 }
 
-function text(value, length, label) {
+function text(value:string, length:number, label:string) {
   ensure(typeof value === 'string' && value.length <= length && value.trim().length > 0 &&
     !/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(value), 'Invalid ' + label);
 }
 
-function fields(action, required, optional = []) {
+function fields(action:{type:string}, required:string[], optional:string[] = []) {
   const keys = new Set(['type', ...required, ...optional]);
   ensure(Object.keys(action).every(k => keys.has(k)) && required.every(k => Object.hasOwn(action, k)),
     'Unexpected or missing ' + action.type + ' fields');
 }
 
-function emptyAccount() {
+function emptyAccount():Records.Account {
   return {
     balance: 0, staked: 0, nonce: 0, day: 0, spentToday: 0, dailyLimit: 0, pendingLimit: null,
     controller: null, guardians: [], threshold: 0, recovery: null,
   };
 }
 
-export function createGenesis(treasury) {
+export function createGenesis(treasury:string):Records.LedgerState {
   address(treasury);
   return {
     chainId: CHAIN_ID, treasury, supply: SUPPLY, issued: PREMINE, height: 0, timestamp: 0,
@@ -69,13 +69,13 @@ export function createGenesis(treasury) {
   };
 }
 
-export function createDevGenesis(treasury, keys = []) {
+export function createDevGenesis(treasury:string, keys:string[] = []) {
   const state = installEconomy(createGenesis(treasury), keys);
   checkSupply(state);
   return state;
 }
 
-function account(state, addr) {
+function account(state:Records.LedgerState, addr:string) {
   address(addr);
   const acc = state.accounts[addr] ??= emptyAccount();
   const day = Math.floor(state.timestamp / DAY);
@@ -90,60 +90,60 @@ function account(state, addr) {
   return acc;
 }
 
-function lookup(map, id, label) {
+function lookup<V>(map:Record<string,V>, id:string, label:string) {
   ensure(typeof id === 'string' && Object.hasOwn(map, id), 'Unknown ' + label);
   return map[id];
 }
 
-function recordDailyDebit(acc, units) {
+function recordDailyDebit(acc:Records.Account, units:number) {
   ensure(!acc.dailyLimit || acc.spentToday + units <= acc.dailyLimit, 'Daily spending limit exceeded');
   // Unlimited accounts may recycle funds many times. Above SUPPLY, all possible
   // nonzero daily limits are already exceeded for the rest of this UTC day.
   acc.spentToday = Math.min(SUPPLY, acc.spentToday + units);
 }
 
-function debit(acc, units) {
+function debit(acc:Records.Account, units:number) {
   amount(units);
   ensure(acc.balance >= units, 'Insufficient OTH balance');
   recordDailyDebit(acc, units);
   acc.balance -= units;
 }
 
-function debitToken(token, owner, units) {
+function debitToken(token:Records.Token, owner:string, units:number) {
   amount(units);
   ensure((token.balances[owner] ?? 0) >= units, 'Insufficient token balance');
   token.balances[owner] -= units;
 }
 
-function creditToken(token, owner, units) {
+function creditToken(token:Records.Token, owner:string, units:number) {
   token.balances[owner] = (token.balances[owner] ?? 0) + units;
 }
 
-function move(state, from, to, units) {
+function move(state:Records.LedgerState, from:string, to:string, units:number) {
   ensure(from !== to, 'Receiver must differ from sender');
   debit(account(state, from), units);
   account(state, to).balance += units;
 }
 
-function satisfiesPolicy(account,version) {
+function satisfiesPolicy(account:Records.Account,version:number) {
   return (!account.requireHybrid || isHybrid(version)) && (!account.requireFast || version===FAST);
 }
-function bindPolicy(account,version) {
+function bindPolicy(account:Records.Account,version:number) {
   if (isHybrid(version)) account.requireHybrid=true;
   if (version===FAST) account.requireFast=true;
 }
 
 // A controller is a signing key, not a pointer to another account. Use the
 // same single lookup as execute(), even if the key has its own rotated account.
-function guardianKey(state, address) {
+function guardianKey(state:Records.LedgerState, address:string) {
   return state.accounts[address]?.controller ?? address;
 }
 
-function isGuardianKey(state, owner, key) {
+function isGuardianKey(state:Records.LedgerState, owner:Records.Account, key:string) {
   return owner.guardians.some(id => id === key || guardianKey(state, id) === key);
 }
 
-function independentGuardians(state, ownerId, list) {
+function independentGuardians(state:Records.LedgerState, ownerId:string, list:string[]) {
   const owner = state.accounts[ownerId];
   const reserved = new Set([ownerId, owner.controller, owner.shield?.standby?.backup]);
   const signers = new Set();
@@ -155,13 +155,13 @@ function independentGuardians(state, ownerId, list) {
   }
 }
 
-function tallyRecovery(owner, ballots, now) {
-  const groups = new Map();
+function tallyRecovery(owner:Records.Account, ballots:Record<string,string>, now:number) {
+  const groups = new Map<string,string[]>();
   for (const guardian of owner.guardians) {
     const selected = ballots[guardian];
     if (!selected) continue;
     if (!groups.has(selected)) groups.set(selected, []);
-    groups.get(selected).push(guardian);
+    groups.get(selected)!.push(guardian);
   }
   if (!groups.size || owner.guardians.length < owner.threshold) return null;
   const [newKey, approvals] = [...groups].sort((a, b) => b[1].length - a[1].length)[0];
@@ -172,7 +172,7 @@ function tallyRecovery(owner, ballots, now) {
 // Guardian slots are grants of authority to the keys at enrollment. A change
 // of controller cannot transfer someone else's grant or veto that handoff.
 // Never lower the recovery threshold, even when too few guardians remain.
-function retireControllerRoles(state, changed) {
+function retireControllerRoles(state:Records.LedgerState, changed:string) {
   for (const owner of Object.values<Records.Account>(state.accounts)) {
     if (owner.guardians.includes(changed)) {
       owner.guardians = owner.guardians.filter(id => id !== changed);
@@ -191,7 +191,7 @@ function retireControllerRoles(state, changed) {
   }
 }
 
-function changeController(state, ownerAddress, replacement, version) {
+function changeController(state:Records.LedgerState, ownerAddress:string, replacement:string, version:number) {
   const owner = account(state, ownerAddress);
   ensure(satisfiesPolicy(owner,version), 'Hybrid replacement required');
   ensure(!isGuardianKey(state, owner, replacement), 'Replacement must be separate from guardian keys');
@@ -220,7 +220,7 @@ function changeController(state, ownerAddress, replacement, version) {
   }
 }
 
-function executeAccountAction(state, from, signer, txId, a, version) {
+function executeAccountAction(state:Records.DevState, from:string, signer:string, txId:string, a:Records.Instruction, version:number) {
   const acc = state.accounts[from];
   const now = state.timestamp;
   switch (a.type) {
@@ -348,7 +348,7 @@ function executeAccountAction(state, from, signer, txId, a, version) {
   }
 }
 
-export function quoteDetails(pool, side, units) {
+export function quoteDetails(pool:Records.Pool, side:string, units:number) {
   ensure(side === 'buy' || side === 'sell', 'Swap side must be buy or sell');
   amount(units);
   const [reserveIn, reserveOut] = side === 'buy' ? [pool.oth, pool.token] : [pool.token, pool.oth];
@@ -357,7 +357,7 @@ export function quoteDetails(pool, side, units) {
   // Fees are always in OTH. Buyers budget a gross input. Sellers protect a
   // net payout. The creator never receives an additional mint or a pool share.
   const feeMilliPct = creatorFeeMilliPct(pool);
-  const fee = value => Number(BigInt(value) * BigInt(feeMilliPct) / 100000n);
+  const fee = (value:number) => Number(BigInt(value) * BigInt(feeMilliPct) / 100000n);
   const poolIn = side === 'buy' ? units - fee(units) : units;
   const net = BigInt(poolIn) * 9970n;
   const poolOut = Number(BigInt(reserveOut) * net / (BigInt(reserveIn) * 10000n + net));
@@ -366,13 +366,15 @@ export function quoteDetails(pool, side, units) {
   return {poolIn, poolOut, creatorFee, out, feeMilliPct};
 }
 
-export function quote(pool, side, units) {
+export function quote(pool:Records.Pool, side:string, units:number) {
   return quoteDetails(pool, side, units).out;
 }
 
-function execute(state, tx, signer, parentEpoch) {
+function execute(state:Records.LedgerState, tx:Records.Transaction, signer:string, parentEpoch:number|undefined) {
   const {from, nonce} = tx;
-  let a = tx.action;
+  // The signature authenticates the raw envelope. The branch-specific field
+  // checks below still validate the wire data before any operation commits.
+  let a = tx.action as Records.Instruction;
   if (state.economy) {
     const {network, ...action} = a;
     ensure(network === state.network, 'Wrong installation or missing network binding');
@@ -397,7 +399,7 @@ function execute(state, tx, signer, parentEpoch) {
   }
   if(isAtomic(a.type)){
     ensure(state.economy&&isHybrid(version),'Atomic payment requires a network-bound hybrid signature');
-    return stagePayment(state,from,signer,version,tx.id,a,{
+    return stagePayment(state,from,signer,version,tx.id,a as Records.Instruction<'atomicTransfer'|'atomicPayout'>,{
       fields,text,
       guard:action=>guardAndApplyShield(state,from,signer,version,tx.id,action,{}),
       settle({total,items}){
@@ -772,7 +774,7 @@ function execute(state, tx, signer, parentEpoch) {
   claimInvoice(state, a, tx.id);
 }
 
-export function checkSupply(state) {
+export function checkSupply(state:Records.LedgerState) {
   checkIssuance(state);
   let total = state.economy ? checkEconomy(state) : 0;
   const held = checkCommerce(state);
@@ -807,7 +809,7 @@ export function checkSupply(state) {
 
 // These are limits on the original signed list, including when workers
 // independently execute smaller, disjoint partitions of a proposal.
-export function checkTransactionList(prevState, txs) {
+export function checkTransactionList(prevState:Records.LedgerState, txs:Records.Transaction[]) {
   ensure(Array.isArray(txs) && txs.length <= 4096, 'Invalid transaction list size');
   let miningClaims=0;
   for(const tx of txs) if(tx?.action?.type==='mine')
@@ -819,10 +821,11 @@ export function checkTransactionList(prevState, txs) {
     let payouts=0,settlements=0;
     let remaining = 3 * 1024 * 1024 - 2;
     for (const [i, tx] of txs.entries()) {
-      if(isAtomic(tx?.action?.type)&&tx.action.part===tx.action.parts-1)
+      const action=tx?.action as Records.Instruction|undefined;
+      if((action?.type==='atomicTransfer'||action?.type==='atomicPayout')&&action.part===action.parts-1)
         ensure(++settlements<=1,'Only one atomic plan can settle in a block');
-      if(tx?.action?.type==='multiTransfer'||tx?.action?.type==='atomicPayout'){
-        payouts+=tx.action.payments?.length ?? 0;
+      if(action?.type==='multiTransfer'||action?.type==='atomicPayout'){
+        payouts+=action.payments?.length ?? 0;
         ensure(payouts<=4096,'Too many recipients in one block');
       }
       remaining -= Buffer.byteLength(JSON.stringify(tx) ?? 'null') + (i ? 1 : 0);
@@ -833,7 +836,7 @@ export function checkTransactionList(prevState, txs) {
 
 // No wall clock, randomness, I/O or mutation of the input snapshot. Any rejected
 // transaction invalidates the whole proposed block and leaves the prior state intact.
-function startBlock(prevState, txs, height, timestamp) {
+function startBlock<State extends Records.LedgerState>(prevState:State, txs:Records.Transaction[], height:number, timestamp:number) {
   ensure(prevState.chainId === CHAIN_ID, 'Wrong ledger network');
   ensure(Number.isSafeInteger(height) && height === prevState.height + 1, 'Invalid next block height');
   ensure(Number.isSafeInteger(timestamp) && timestamp >= prevState.timestamp &&
@@ -858,7 +861,7 @@ function startBlock(prevState, txs, height, timestamp) {
   return state;
 }
 
-function finishBlock(state) {
+function finishBlock<State extends Records.LedgerState>(state:State) {
   if (state.economy) endBlock(state);
   finishTarget(state);
   settleHolders(state,(address,units) => {account(state,address).balance += units;});
@@ -866,7 +869,7 @@ function finishBlock(state) {
   return state;
 }
 
-export function applyBlock(prevState, txs, height, timestamp) {
+export function applyBlock<State extends Records.LedgerState>(prevState:State, txs:Records.Transaction[], height:number, timestamp:number) {
   const parentEpoch = prevState.economy?.epoch;
   const state = startBlock(prevState, txs, height, timestamp);
   for (const tx of txs) execute(state, tx, authenticatedSigner(tx), parentEpoch);
@@ -875,7 +878,7 @@ export function applyBlock(prevState, txs, height, timestamp) {
 
 // Cryptographic checks are independent. Nonces, controller changes, debits
 // and all other state transitions still execute in their original order.
-export async function applyBlockAsync(prevState, txs, height, timestamp) {
+export async function applyBlockAsync<State extends Records.LedgerState>(prevState:State, txs:Records.Transaction[], height:number, timestamp:number) {
   if (Array.isArray(txs) && txs.length < 2) return applyBlock(prevState, txs, height, timestamp);
   const parentEpoch = prevState.economy?.epoch;
   const state = startBlock(prevState, txs, height, timestamp);

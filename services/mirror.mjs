@@ -12,7 +12,8 @@ export async function openMirror({dir,pin,mode='full',retain=128,sources=[]}){
   const store=mirrorStore({dir,pin,mode,retain});
   const {net}=store;
   const started=Date.now();
-  let connected=false,sourceIndex=null,lastSync=null,syncing,closing,integrations;
+  let connected=false,sourceIndex=null,lastSync=null;
+  let syncing,closing,integrations;
   function status(){
     const common={version:'0.11.0',role:'observer',mode,genesis:pin,started,connected,sourceIndex,sourceCount:peers.length,
       lastSync,readOnly:true,verified:store.initialized(),publicLaunch:false};

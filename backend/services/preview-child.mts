@@ -2,7 +2,7 @@
 import {startReader} from './reader.mjs';
 
 if(!process.send)throw Error('Start with node tools/preview.mjs');
-let active, heartbeat:NodeJS.Timeout, stopping=false;
+let active:{url:string,close():Promise<unknown>,status?():{height:number,tip:string,connected:boolean}}|undefined, heartbeat:NodeJS.Timeout, stopping=false;
 const stop=async()=>{
   if(stopping)return;
   stopping=true;
@@ -34,15 +34,15 @@ process.once('message',async config=>{
     if(stopping||!process.connected){await active.close();return}
     const publish=()=>{
       if(stopping||!process.connected)return;
-      const snapshot=config.role==='reader'?active.status():null;
-      process.send({port:Number(new URL(active.url).port),
+      const snapshot=config.role==='reader'?active!.status!():null;
+      process.send!({port:Number(new URL(active!.url).port),
         ...(snapshot?{height:snapshot.height,tip:snapshot.tip,connected:snapshot.connected}:{})},
         err=>{if(err)void stop()});
     };
     publish();
     heartbeat=setInterval(publish,1500).unref();
   } catch(error) {
-    console.error(role+' preview could not start',error.code==='EADDRINUSE'?'Port already in use.':'Check the pinned network and local configuration.');
+    console.error(role+' preview could not start',error instanceof Error && 'code' in error && error.code==='EADDRINUSE'?'Port already in use.':'Check the pinned network and local configuration.');
     process.exitCode=1;
     await stop();
   }

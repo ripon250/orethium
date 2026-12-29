@@ -2,7 +2,7 @@ import {execFile} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
 // Fixed, bounded workload only. The caller cannot pass arguments, files or network destinations.
  function makeDrill(){
-   let running,last,startTime=0
+   let running:Promise<void>|undefined,last:{passed:true,report:object}|{passed:false,message:string}|undefined,startTime=0
    const file=fileURLToPath(new URL('../network/server-check.mjs',import.meta.url))
    return {
      snapshot(){return{running:!!running,started:startTime,last}},

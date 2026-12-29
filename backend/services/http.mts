@@ -1,6 +1,26 @@
+import type {Transaction, DevState, Account} from '../records.mjs';
+import type {Block, Committee} from '../network/protocol.mjs';
+export type Send = (code:number,value?:unknown)=>void;
+export type SlimTransaction = Pick<Transaction,'from'|'id'|'nonce'> & {
+  action:Transaction['action'] & {part?:number};
+  paymentStatus?:'staged'|'settled'; settlementHeight?:number;
+};
+export type SlimBlock = Omit<Block,'txs'|'votes'> & {txs:SlimTransaction[],votes:number[]};
+export interface ReadNetwork {
+  height():number;
+  tipHash():string;
+  publicKeys():string[];
+  state():DevState;
+  genesis():DevState;
+  account(address:string):Account|undefined;
+  block(key:string|number):Block|undefined;
+  firstHeight?():number;
+  committeeAt?(height:number):Committee;
+  performance():object;
+}
 import {join,extname} from 'node:path';
 import {existsSync,readFileSync} from 'node:fs';
-const mime = {
+const mime:Record<string,string> = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',
   '.svg': 'image/svg+xml',
@@ -9,20 +29,20 @@ const mime = {
   '.woff2': 'font/woff2',
   '.txt': 'text/plain',
 };
-const sanitize = ({from,id,nonce,action}) => {
+const sanitize = ({from,id,nonce,action}:Transaction):SlimTransaction => {
   if(action.type==='publish'){
     const {data,...record}=action;
     return {from,id,nonce,action:record};
   }
   // Images already live on state.tokens. Avoid sending two copies in every refresh.
   if (action.type === 'createToken' && action.profile) {
-    const {logo,banner,...profile}=action.profile;
+    const {logo,banner,...profile}=action.profile as {logo?:string,banner?:string};
     return {from,id,nonce,action:{...action,profile}};
   }
   return {from,id,nonce,action};
 };
-const slimBlock = (b) => ({ ...b, txs: b.txs.map(sanitize), votes: b.votes.map((v) => v.id) });
-function assert(ok:unknown, message:string) {
+const slimBlock = (b:Block):SlimBlock => ({ ...b, txs: b.txs.map(sanitize), votes: b.votes.map((v) => v.id) });
+function assert(ok:unknown, message:string):asserts ok {
   if (!ok) throw Error(message);
 }
 async function body(req:import('node:http').IncomingMessage, batch = false, limit=1048576) {
@@ -50,7 +70,7 @@ function securityHeaders(res:import('node:http').ServerResponse){
     res.setHeader('Cross-Origin-Resource-Policy', 'same-origin');
     res.setHeader('X-Frame-Options', 'DENY');
 }
-function serveWeb(root,path,res,send){
+function serveWeb(root:string,path:string,res:import("node:http").ServerResponse,send:Send){
   let file = path.slice(1);
   if (!file || !file.includes('.')) file = 'index.html';
   if (!/^(?:(?:assets|fonts)\/)?[\w.-]+$/.test(file) || !Object.hasOwn(mime, extname(file)))

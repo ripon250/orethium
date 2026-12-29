@@ -1,3 +1,5 @@
+interface Artifact {id:keyof typeof artifacts;name:string;size:number;sha256:string}
+type Download = Omit<Artifact,'id'> & {id:Artifact['id']|'manifest'} & ReturnType<typeof record>;
 // Only explicitly named builds, never a general-purpose file server.
 import {join,dirname,resolve} from 'node:path';
 import {lstat,readFile} from 'node:fs/promises';
@@ -8,7 +10,7 @@ import {BUILD_PIN} from './build-pin.mjs';
 const version='0.11.0';
 // The extracted node includes this client even without a sibling build catalog.
 // Updated by miners/build.mjs when the offline page is rebuilt.
-export const MINER_SHA256='4c2211687d73106f94d48a1a6d91bb9112c7ad4dd69a663f76159e2142ae87b6';
+export const MINER_SHA256='398a30d2eaef0ae7077e96dbcf75726f9a001b6c33141326269cd802b69cd112';
 const record=(name:string,group:string,title:string,kind:string,description:string)=>({name,group,title,kind,description});
 export const manifestName='Orethium-0.11.0-Builds.json';
 export const artifacts=Object.freeze({
@@ -28,10 +30,10 @@ export const artifacts=Object.freeze({
   docs:record('Orethium-0.11.0-Guides.zip','Developers','Offline documentation','Docs ZIP','Protocol, mining, operator, exchange and integration guides in Markdown with the OpenAPI schema.'),
   hashes:{...record('Orethium-0.11.0-SHA256.txt','Verification','File checksums','SHA-256','Compare downloaded files with the approved local content hashes.'),checksums:true}
 });
-const ensure=ok=>{if(!ok)throw Error('Invalid local build manifest')};
-const hash=x=>createHash('sha256').update(x).digest('hex');
-export const catalogBytes=items=>Buffer.from('ORETHIUM/LOCAL-ARTIFACTS/1\0'+version+'\0'+JSON.stringify(items));
-export function validateCatalog({pub,signature,items},pin=BUILD_PIN){
+const ensure=(ok:unknown)=>{if(!ok)throw Error('Invalid local build manifest')};
+const hash=(x:Uint8Array)=>createHash('sha256').update(x).digest('hex');
+export const catalogBytes=(items:Artifact[])=>Buffer.from('ORETHIUM/LOCAL-ARTIFACTS/1\0'+version+'\0'+JSON.stringify(items));
+export function validateCatalog({pub,signature,items}:{pub:string,signature:string,items:Artifact[]},pin=BUILD_PIN){
   ensure(typeof pub==='string'&&pub.length<3000&&Array.isArray(items)&&items.length===Object.keys(artifacts).length);
   const key=Buffer.from(pub,'base64');
   ensure(key.toString('base64')===pub&&key[0]===FAST&&hash(key)===pin);
@@ -55,11 +57,11 @@ export async function readCatalog(directory:string,pin=BUILD_PIN){
   const bytes=await readFile(path);
   ensure(bytes.length<=150000);
   const rows=validateCatalog(JSON.parse(bytes.toString()),pin);
-  const all=rows.map(x=>({...artifacts[x.id],...x}));
+  const all:Download[]=rows.map(x=>({...artifacts[x.id],...x}));
   all.push({...record(manifestName,'Verification','Signed build list','Hybrid · JSON','Detached local build signature. Verify with the pinned key in a trusted copy of the source.'),id:'manifest',sha256:hash(bytes),size:bytes.length});
   return all;
 }
-export async function verifiedFile(directory,item){
+export async function verifiedFile(directory:string,item:Download){
   ensure(item.id==='manifest'?item.name===manifestName:Object.hasOwn(artifacts,item.id)&&artifacts[item.id].name===item.name);
   const path=join(directory,item.name);
   ensure((await regular(path,item.size)).size===item.size);
@@ -69,7 +71,7 @@ export async function verifiedFile(directory,item){
 }
 // A matching length does not establish a usable download. Check bytes in
 // sequence to avoid buffering the whole distribution in memory at once.
-export async function availableBuilds(directory,items){
+export async function availableBuilds(directory:string,items:Download[]){
   const available=[];
   for(const item of items){
     try { await verifiedFile(directory,item);available.push(item) }
@@ -77,14 +79,14 @@ export async function availableBuilds(directory,items){
   }
   return available;
 }
-export function downloadHandler(root){
+export function downloadHandler(root:string){
   const directory=process.env.OTH_DOWNLOADS?resolve(process.env.OTH_DOWNLOADS):dirname(root);
-  let listing;
+  let listing:Promise<Download[]>|undefined;
   async function list(){
     const items=await readCatalog(directory);
     return availableBuilds(directory,items);
   }
-  return async function download(path,res,send,head=false){
+  return async function download(path:string,res:import("node:http").ServerResponse,send:import("./http.mjs").Send,head=false){
     try{
       if(path==='/api/downloads'){
         // Share concurrent reads only. A later visit must observe disk changes.
@@ -109,7 +111,7 @@ export function downloadHandler(root){
         'Content-Security-Policy':"default-src 'none'; sandbox",'X-Content-Type-Options':'nosniff'});
       res.end(head?undefined:bytes);
     }catch(e){
-      if(e.code==='ENOENT')return path==='/api/downloads'?send(200,{version,pin:BUILD_PIN,items:[]}):send(404,{error:'Build is unavailable on this host'});
+      if(e instanceof Error && 'code' in e && e.code==='ENOENT')return path==='/api/downloads'?send(200,{version,pin:BUILD_PIN,items:[]}):send(404,{error:'Build is unavailable on this host'});
       return send(503,{error:'Build verification failed. Download blocked.'});
     }
   };

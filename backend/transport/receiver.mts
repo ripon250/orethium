@@ -14,17 +14,17 @@ async function serve({sender,treasury,secret}:{sender:string,treasury:string,sec
     ...TLS_OPTIONS,handshakeTimeout:5000,
     pskCallback(_socket,name){return name===PROTOCOL ? psk : null;}
   });
-  let socket;
+  let socket:import('node:tls').TLSSocket|undefined;
   try {
     server.listen(0,HOST);
     await once(server,'listening');
     const accepted=once(server,'secureConnection',{signal:AbortSignal.timeout(8000)});
     const bound=server.address();
     if(!bound || typeof bound==='string')throw Error('Expected loopback listener');
-    process.send({port:bound.port,receiver:receiver.publicKey});
-    [socket]=await accepted;
+    process.send!({port:bound.port,receiver:receiver.publicKey});
+    [socket]=await accepted as [import("node:tls").TLSSocket];
     server.close();
-    socket.on('error',()=>socket.destroy());
+    socket.on('error',()=>socket?.destroy());
     const session=context(socket,sender,receiver.publicKey,false);
     socket.write(frame(seal(session,'ready',recipient,receiver.privateKey)));
     const signed=open(session,'transfer',await receive(socket));
@@ -52,7 +52,7 @@ if (process.send) {
     const [args]=await once(process,'message',{signal:AbortSignal.timeout(8000)});
     await serve(args);
   } catch(e) {
-    console.error('Receiver failed:',e.message);
+    console.error('Receiver failed:',e instanceof Error?e.message:String(e));
     process.exitCode=1;
   } finally {
     process.off('disconnect',lostParent);

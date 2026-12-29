@@ -15,11 +15,11 @@ const routes=[
   [/^\/api\/publication\/([a-f0-9]{64})$/i,'oth_publication','id'],
   [/^\/api\/transaction\/([a-f0-9]{64})$/i,'oth_receipt','id'],
 ];
-export const catalogMethod=name=>routes.some(([,method])=>method===name);
+export const catalogMethod=(name)=>routes.some(([,method])=>method===name);
 function check(ok,msg='Invalid catalog parameters'){if(!ok)throw Error(msg)}
 function integer(v,max,min=0){
   check(typeof v==='string'||Number.isSafeInteger(v));
-  check(/^(0|[1-9]\d{0,9})$/.test(v)&&Number(v)>=min&&Number(v)<=max);
+  check(/^(0|[1-9]\d{0,9})$/.test(String(v))&&Number(v)>=min&&Number(v)<=max);
   return Number(v);
 }
 function keys(params,names){
@@ -28,7 +28,7 @@ function keys(params,names){
 export function openCatalog(net,slimBlock){
   const blocks=[],byId=new Map(),posts=[],validators=committee(net.publicKeys());
   let markets,first=1;
-  const projection=height=>blocks[height?height-first+1:0];
+  const projection=(height)=>blocks[height?height-first+1:0];
   // openMesh is an append-only local ledger. Keep only small projections in the
   // index. For receipts reread the original block and check the full commitment.
   function sync(){
@@ -53,7 +53,7 @@ export function openCatalog(net,slimBlock){
         const end=full.txs.find(({action:a})=>isAtomic(a.type)&&a.part===a.parts-1);
         const settled=first===1?effectiveTransactions(full,h=>net.block(h)):
           blocks.flatMap(block=>block.txs.filter(tx=>tx.from===end.from&&tx.action.type===end.action.type&&
-            tx.action.plan===end.action.plan&&tx.nonce-tx.action.part===end.nonce-end.action.part));
+            tx.action.plan===end.action.plan&&tx.nonce-tx.action.part ===end.nonce-end.action.part));
         for(const {id} of settled){
           const {height,index}=byId.get(id);
           const tx=projection(height).txs[index];
@@ -100,14 +100,14 @@ export function openCatalog(net,slimBlock){
       check(record.tx.action.type==='publish','Publication not found');
       return {publication:record};
     }
-    const paginate=items=>{
+    const paginate=(items)=>{
       const offset=integer(p.offset===undefined?0:p.offset,2147483647);
       const limit=integer(p.limit===undefined?25:p.limit,100,1);
       return {height:net.height(),tip:net.tipHash(),total:items.length,limit,offset,items:items.slice(offset,offset+limit)};
     };
     const q=p.q===undefined?'':p.q;
     check(typeof q==='string'&&q.length<=80);
-    const match=value=>value.toLowerCase().includes(q.toLowerCase());
+    const match=(value)=>value.toLowerCase().includes(q.toLowerCase());
     if(method==='oth_publications'){
       keys(p,['address','kind','q','offset','limit']);
       check(p.kind===undefined||['text','image','video'].includes(p.kind));

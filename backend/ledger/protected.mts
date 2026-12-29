@@ -7,11 +7,11 @@ import {safeIntent} from '../web/safe-intent.js';
 import {validAddress} from './signatures.mjs';
 
 const scheme='slh-dsa-sha2-128s';
-const txId = x => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
-const validKey = x => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
-const check = (ok, message) => { if (!ok) throw Error(message); };
+const txId = (x:unknown) => typeof x === 'string' && /^[0-9A-F]{64}$/.test(x);
+const validKey = (x:unknown) => typeof x === 'string' && /^[0-9a-f]{64}$/.test(x);
+const check: Records.Assert = (ok, message) => { if (!ok) throw Error(message); };
 
-function authorize(network, owner, signer, nonce, action, key) {
+function authorize(network:string, owner:string, signer:string, nonce:number, action:Records.Instruction<'createSafe'|'withdrawSafe'>, key:string) {
   check(validKey(key), 'Invalid SLH-DSA public key');
   check(typeof action.proof==='string' && action.proof.length===15712 &&
     /^[0-9a-f]+$/.test(action.proof), 'Invalid SLH-DSA signature encoding');
@@ -24,17 +24,17 @@ function authorize(network, owner, signer, nonce, action, key) {
 }
 
 // Only called after ordinary account authorization and a daily debit.
-export function createSafe(state, owner, signer, nonce, id, action) {
+export function createSafe(state:Records.DevState, owner:string, signer:string, nonce:number, id:string, action:Records.Instruction<'createSafe'>) {
   authorize(state.network,owner,signer,nonce,action,action.key);
   const records=state.safes ??= {};
   check(txId(id) && !Object.hasOwn(records,id), 'Duplicate safe');
   records[id]={id,owner,key:action.key,amount:action.amount,balance:action.amount,createdAt:state.timestamp};
 }
 
-export function withdrawSafe(state, owner, signer, nonce, action) {
+export function withdrawSafe(state:Records.DevState, owner:string, signer:string, nonce:number, action:Records.Instruction<'withdrawSafe'>) {
   const {id,amount,to}=action;
   check(txId(id) && Object.hasOwn(state.safes ?? {},id), 'Unknown safe');
-  const safe=state.safes[id];
+  const safe=state.safes![id];
   check(safe.owner===owner,'Only the safe owner may withdraw');
   check(validAddress(to),'Invalid safe withdrawal address');
   check(safe.balance>=amount,'Insufficient locked OTH');
@@ -43,7 +43,7 @@ export function withdrawSafe(state, owner, signer, nonce, action) {
 }
 
 // Preserve genesis and historic roots. Only the first deposit creates this map.
-export function checkSafes(state) {
+export function checkSafes(state:Records.LedgerState) {
   if (state.safes===undefined) return 0;
   check(state.economy && state.safes && Object.getPrototypeOf(state.safes)===Object.prototype, 'Invalid safe map');
   let total=0;

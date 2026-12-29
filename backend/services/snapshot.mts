@@ -1,3 +1,5 @@
+import type { ReadNetwork } from './http.mjs';
+import type { Block } from '../network/protocol.mjs';
 import {
   committee,
   genesisBlock,
@@ -8,7 +10,7 @@ import {
 } from '../network/protocol.mjs';
 import { applyBlock, checkSupply, createDevGenesis } from '../ledger/index.mjs';
 import assert from 'node:assert/strict';
-function checkpoint(net) {
+function checkpoint(net:Pick<ReadNetwork,"genesis"|"publicKeys"|"state"> & {blocks():Block[]}) {
   const blocks = net.blocks();
   return {
     format: 'OTH-SNAPSHOT-3',
@@ -16,10 +18,10 @@ function checkpoint(net) {
     keys: net.publicKeys(),
     blocks,
     state: net.state(),
-    tip: blocks.at(-1).hash,
+    tip: blocks.at(-1)!.hash,
   };
 }
-function verifySnapshot(input, pin:string) {
+function verifySnapshot(input:ReturnType<typeof checkpoint>, pin:string) {
   assert.match(pin, /^[a-f0-9]{64}$/, 'Independent genesis hash required');
   const { format, keys, genesis, blocks, tip } = input;
   assert.equal(format, 'OTH-SNAPSHOT-3');
@@ -41,9 +43,9 @@ function verifySnapshot(input, pin:string) {
     votes += b.votes.length;
     transactions += b.txs.length;
   }
-  assert.equal(stateRoot(state), blocks.at(-1).stateRoot);
+  assert.equal(stateRoot(state), blocks.at(-1)!.stateRoot);
   assert.ok(canonical(state) === canonical(input.state), 'Snapshot state mismatch');
-  assert.equal(blocks.at(-1).hash, tip);
+  assert.equal(blocks.at(-1)!.hash, tip);
   checkSupply(state);
   return {
     verified: true,

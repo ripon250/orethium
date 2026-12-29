@@ -1,3 +1,8 @@
+import type { DevState } from '../records.mjs';
+import type { Block, Proposal, Committee, Transition } from './protocol.mjs';
+interface AnchorState {height:number; timestamp:number}
+type StoredProposal = Omit<Proposal,'txs'> & {txs:Proposal['txs']|typeof LIST};
+
 import {DatabaseSync} from 'node:sqlite';
 import {check,committee,execute,genesisBlock,stateRoot,verifyBlockBody,verifyCertificate} from './protocol.mjs';
 import {packBlock,packCandidate,unpackBlock,unpackCandidate} from './candidate11.mjs';
@@ -9,7 +14,7 @@ const LIST='oth:journal/transactions/1';
 // OCB1 contains the whole signed block. OCJ1 is strictly journal-local.
 // It contains the certificate and an empty txs field, and references the
 // immutable OCP1 list persisted with the vote lock. No signature is omitted.
-function encodeCommit(block,reserved,compact) {
+function encodeCommit(block:Block,reserved:boolean,compact:boolean) {
   if (!compact) return JSON.stringify(reserved ? {...block,txs:LIST} : block);
   if (!reserved) return packBlock(block);
   const data=packBlock({...block,txs:[]});
@@ -19,7 +24,7 @@ function encodeCommit(block,reserved,compact) {
 
 // SQLite also permits numbers and binary blobs in tables created by older
 // releases. Reject those before JSON parsing can coerce them to text.
-export function journalJSON(value) {
+export function journalJSON(value:unknown) {
   if (typeof value !== 'string') throw Error('Expected a text journal entry');
   return JSON.parse(value);
 }
@@ -31,7 +36,7 @@ export class Journal {
   declare compact: boolean;
   declare db: DatabaseSync;
 
-  constructor(path,{compact=false,readOnly=false,prunable=false}={}) {
+  constructor(path:string,{compact=false,readOnly=false,prunable=false}={}) {
     this.compact=compact;
     this.db = new DatabaseSync(path,{readOnly});
     try {
@@ -64,13 +69,13 @@ export class Journal {
     return meta ? journalJSON(meta.keys) : null;
   }
   pendingInfo() {
-    return this.db.prepare('SELECT json_extract(body,\'$.hash\') AS hash, json_extract(body,\'$.height\') AS height FROM pending WHERE id=1').get() || null;
+    return this.db.prepare('SELECT json_extract(body,\'$.hash\') AS hash, json_extract(body,\'$.height\') AS height FROM pending WHERE id=1').get() as Pick<Proposal,"height"|"hash">|undefined || null;
   }
   pending() {
     const row = this.db.prepare('SELECT body FROM pending WHERE id=1').get();
     return row ? this.#inflate(journalJSON(row.body)) : null;
   }
-  #inflate(block) {
+  #inflate(block:StoredProposal):Proposal {
     if (block.txs === LIST) {
       const list=this.db.prepare('SELECT txs FROM transaction_lists WHERE hash=?').get(block.hash);
       check(list,'Missing reserved transaction list');
@@ -82,10 +87,10 @@ export class Journal {
       } else block.txs=journalJSON(list.txs);
       check(Array.isArray(block.txs),'Malformed reserved transaction list');
     }
-    return block;
+    return block as Proposal;
   }
-  #read(row) {
-    let block;
+  #read(row:Record<string,import("node:sqlite").SQLOutputValue>):Block {
+    let block:StoredProposal;
     if (row.body instanceof Uint8Array) {
       const data=Buffer.from(row.body);
       const reserved=data.toString('latin1',0,4)==='OCJ1';
@@ -97,14 +102,14 @@ export class Journal {
       }
     } else block=journalJSON(row.body);
     check(row.height === block.height, 'Commit height mismatch');
-    return this.#inflate(block);
+    return this.#inflate(block) as Block;
   }
-  block(height) {
+  block(height:number) {
     check(Number.isSafeInteger(height) && height>0,'Invalid commit height');
     const row=this.db.prepare('SELECT height,body FROM commits WHERE height=?').get(height);
     return row && this.#read(row);
   }
-  prunedHash(height) {
+  prunedHash(height:number) {
     const hash=this.db.prepare('SELECT hash FROM pruned_hashes WHERE height=?').get(height)?.hash;
     if (!(hash instanceof Uint8Array) || hash.length!==32) throw Error('Missing pruned block hash');
     return Buffer.from(hash).toString('hex');
@@ -114,14 +119,12 @@ export class Journal {
       yield this.#read(row);
     }
   }
-  /** @returns {{blocks:ReturnType<typeof genesisBlock>[],state:any,keys:ReturnType<typeof committee>,
-   * replayedBlocks?:number,checkpointHeight?:number}} */
-  replay(genesis, publicKeys, applyBlock, {hotBlocks=Infinity,allowCheckpoint=false}={}) {
+  replay(genesis:DevState, publicKeys:readonly string[], applyBlock:Transition<DevState>, {hotBlocks=Infinity,allowCheckpoint=false}={}) {
     check(hotBlocks===Infinity || (Number.isSafeInteger(hotBlocks) && hotBlocks>=1),'Invalid hot block limit');
     const keys = committee(publicKeys);
     const first = genesisBlock(genesis,publicKeys);
     const saved=this.db.prepare('SELECT * FROM checkpoint WHERE id=1').get();
-    const lastPruned=this.db.prepare('SELECT max(height) AS height FROM pruned_hashes').get().height??0;
+    const lastPruned=this.db.prepare('SELECT max(height) AS height FROM pruned_hashes').get()!.height as number??0;
     check(!saved || allowCheckpoint,'A pruned journal requires verified archive recovery');
     check(lastPruned===(saved?Number(saved.height)-1:0),'Missing checkpoint or pruned block hash');
     const meta = this.db.prepare('SELECT hash FROM membership WHERE id=1').get();
@@ -145,7 +148,7 @@ export class Journal {
         verifyAnchor(block,state);
         restored=true;
       } else {
-        state = execute(blocks.at(-1), state, block, applyBlock);
+        state = execute(blocks.at(-1)!, state, block, applyBlock);
         replayedBlocks++;
       }
       blocks.push(block);
@@ -153,10 +156,10 @@ export class Journal {
     }
     check(!saved || restored,'Missing checkpoint block');
     const pending = this.pending();
-    if (pending) execute(blocks.at(-1),state,pending,applyBlock);
+    if (pending) execute(blocks.at(-1)!,state,pending,applyBlock);
     return {blocks,state,keys,replayedBlocks,checkpointHeight:Number(saved?.height??0)};
   }
-  reserve(proposal) {
+  reserve(proposal:Proposal) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const row = this.pendingInfo();
@@ -165,7 +168,7 @@ export class Journal {
       } else {
         check(Array.isArray(proposal.txs),'Expected a transaction array');
         const encoded=JSON.stringify(proposal.txs);
-        let record=proposal;
+        let record:StoredProposal=proposal;
         if (encoded.length >= 128*1024) {
           // Persist the lock and the complete signed list together before
           // voting. Certification reuses this immutable list in-place.
@@ -183,15 +186,15 @@ export class Journal {
       throw e;
     }
   }
-  commit(block) {
+  commit(block:Block) {
     this.#commit(block,false);
   }
-  supersede(block,id,keys) {
+  supersede(block:Block,id:number,keys:Committee) {
     verifyCertificate(keys,block);
     check(keys[id-1] && !block.votes.some(v=>v.id===id),'Conflicting local signature in certificate');
     this.#commit(block,true);
   }
-  #commit(block,supersededByOthers) {
+  #commit(block:Block,supersededByOthers:boolean) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       const row = this.db.prepare('SELECT body FROM pending WHERE id=1').get();
@@ -219,19 +222,19 @@ export class Journal {
   // Invoked only after the supervisor has compared the independently
   // replayed archive tips. Keep the complete signed anchor in commits.
   // A crash leaves either the prior checkpoint plus tail or the new pair.
-  prune({height,hash},state,keys) {
+  prune({height,hash}:Pick<Block,"height"|"hash">,state:AnchorState,keys:Committee) {
     this.db.exec('BEGIN IMMEDIATE');
     try {
       check(!this.pendingInfo(),'Cannot prune with a pending vote');
       const block=this.block(height);
-      check(block?.hash===hash && this.db.prepare('SELECT max(height) AS tip FROM commits').get().tip===height,
+      check(block?.hash===hash && this.db.prepare('SELECT max(height) AS tip FROM commits').get()!.tip===height,
         'Prune target must be the committed tip');
       verifyCertificate(keys,block);
       verifyAnchor(block,state);
-      const {hash:genesis}=this.db.prepare('SELECT hash FROM membership WHERE id=1').get();
+      const {hash:genesis}=this.db.prepare('SELECT hash FROM membership WHERE id=1').get()!;
       // Retain only the hashes needed to detect a divergent lagging peer.
       // Validate this contiguous suffix before discarding the signed bodies.
-      const previous=this.db.prepare('SELECT max(height) AS h FROM pruned_hashes').get().h;
+      const previous=this.db.prepare('SELECT max(height) AS h FROM pruned_hashes').get()!.h as number|null;
       let parent=previous?this.prunedHash(previous):genesis,expected=Number(previous??0)+1;
       const remember=this.db.prepare('INSERT INTO pruned_hashes VALUES(?,?)');
       for (const older of this.commits()) {
@@ -254,7 +257,7 @@ export class Journal {
   close() {this.db.close();}
 }
 
-function verifyAnchor(block,state) {
+function verifyAnchor(block:Block,state:AnchorState) {
   verifyBlockBody(block);
   check(Object.keys(block).length===7 && state.height===block.height && state.timestamp===block.timestamp &&
     stateRoot(state)===block.stateRoot,'Invalid checkpoint state commitment');

@@ -53,7 +53,7 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
       catch (e) {
         const allowed = ['Wrong network or stale tip','Blind proof queue full','Repeated job nonce',
           'Unknown or expired job','Verified result unavailable','Blind proof service unavailable'];
-        return error(-32602,allowed.includes(e.message) ? e.message : 'Invalid confidential envelope',id);
+        return error(-32602,e instanceof Error && allowed.includes(e.message) ? e.message : 'Invalid confidential envelope',id);
       }
     }
     if (!params || Array.isArray(params) || typeof params !== 'object')
@@ -111,7 +111,7 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
       }
       return id === undefined ? null : { jsonrpc: '2.0', id, result };
     } catch (e) {
-      return id === undefined ? null : error(-32602, String(e.message).slice(0, 180), id);
+      return id === undefined ? null : error(-32602, String(e instanceof Error ? e.message : "Invalid RPC request").slice(0, 180), id);
     }
   }
   if (!Array.isArray(input)) return run(input);

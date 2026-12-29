@@ -2,10 +2,10 @@
 const str={type:'string'},int={type:'integer',minimum:0},obj={type:'object'},bool={type:'boolean'};
 const id={...str,pattern:'^[a-fA-F0-9]{64}$'},symbol={...str,pattern:'^[a-zA-Z][a-zA-Z0-9]{1,11}$'};
 const address={...str,pattern:'^OTH[A-Za-z2-7]{51}[AQaq][A-Za-z2-7]{6}$'},kind={enum:['text','image','video']};
-const ref=name=>({$ref:'#/components/schemas/'+name});
-const list=items=>({type:'array',items});
+const ref=(name)=>({$ref:'#/components/schemas/'+name});
+const list=(items)=>({type:'array',items});
 const record=(properties,required=Object.keys(properties))=>({type:'object',properties,required});
-const chunk=items=>record({height:int,tip:id,limit:int,offset:int,total:int,items:list(items)});
+const chunk=(items)=>record({height:int,tip:id,limit:int,offset:int,total:int,items:list(items)});
 const filter=(name,schema,where='query')=>({name,in:where,required:where==='path',schema});
 const paging=[filter('limit',{...int,minimum:1,maximum:100,default:25}),filter('offset',{...int,default:0})];
 const q=filter('q',{...str,maxLength:80});
@@ -37,7 +37,7 @@ const schemas={
   Error:record({error:str})
 };
 const paths={};
-const content=schema=>({'application/json':{schema}});
+const content=(schema)=>({'application/json':{schema}});
 const response=(description,schema)=>({description,content:content(schema)});
 /** @param {object} [schema] */
 function route(path,summary,schema=obj,parameters=[],payload=undefined){
@@ -51,7 +51,7 @@ for(const [name,summary] of Object.entries({status:'Network identity, committee 
   performance:'Trailing activity',committee:'Enrolled public keys and genesis',snapshot:'Full signed replay data',
   community:'Local testing records',benchmark:'Latest isolated speed run',drill:'Latest server drill'}))route(name,summary);
 route('session','Local request token for X-OTH-Local',record({token:str}));
-const strict=fields=>({...record(fields),additionalProperties:false});
+const strict=(fields)=>({...record(fields),additionalProperties:false});
 const pairing={...str,pattern:'^[a-f0-9]{64}$'};
 const totals={claims:int,earned:{...int,maximum:800_000_000_000_000,description:'Wallet-reported micro-OTH in this session'}};
 const nonce={...int,minimum:1},solution={...int,maximum:0xffffffff};
@@ -103,7 +103,7 @@ route('rpc','JSON-RPC 2.0 single call or batch',{oneOf:[obj,list(obj)]},[],{oneO
 paths['/api/rpc'].post.responses['204']={description:'Notification only'};
 const resource={id:str,symbol,decimals:{const:6},native:bool,name:str,issuer:{type:['string','null']},supply:int,market:{type:['string','null']}};
 const base={network:id,height:int,tip:id};
-const directory=items=>record({...base,limit:int,offset:int,total:int,nextOffset:{type:['integer','null']},items:list(items)});
+const directory=(items)=>record({...base,limit:int,offset:int,total:int,nextOffset:{type:['integer','null']},items:list(items)});
 const amounts=record({...resource,liquid:int,locked:int,balance:int,vesting:int});
 const credits=record({eventId:str,txId:id,index:int,height:int,blockHash:id,from:address,operator:address,to:address,amount:int,assetId:str,symbol,kind:str,memo:str});
 const connectPaging=[filter('limit',{...int,minimum:1,maximum:100,default:50}),paging[1]];

@@ -1,3 +1,4 @@
+
 // Cold, two-committee handoff for the standalone validator servers. Operators
 // sign their own last certified tip. No transaction or HTTP command can retire
 // a signer. The receiving committee rebuilds state from genesis, never a dump.
@@ -17,11 +18,11 @@ import {configuration,fingerprint,inspectPlan,inspectApprovals,unlockServer} fro
 import {qkdRequired} from '../transport/qkd.mjs';
 
 const MAX_EXPORT=256*1024*1024;
-const keysOf=p=>p.members.map(m=>m.publicKey);
+const keysOf=(p)=>p.members.map(m=>m.publicKey);
 const filename=(dir,id)=>join(dir,'validator-'+id+'.sqlite');
-const pin=s=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
+const pin=(s)=>typeof s==='string' && /^[a-f0-9]{64}$/.test(s);
 const same=(a,b)=>canonical(a)===canonical(b);
-const ordered=files=>files.map(path=>read(path)).sort((a,b)=>a.id-b.id);
+const ordered=(files)=>files.map(path=>read(path)).sort((a,b)=>a.id-b.id);
 const checked=(value,keys)=>check(value && Object.getPrototypeOf(value)===Object.prototype &&
   same(Object.keys(value).sort(),keys.sort()),'Unexpected handoff fields');
 function read(path,max=512*1024) {
@@ -70,7 +71,7 @@ function authorize(votes,target,keys) {
 function track(plan,used) {
   for(const member of plan.members) {
     const {parts}=parseEnvelope(Buffer.from(member.publicKey,'base64'),'publicKey',FAST);
-    for (const id of [member.kem,...parts.map(p=>Buffer.from(p).toString('base64'))]) {
+    for (const id of [member.kem,...parts.map((p)=>Buffer.from(p).toString('base64'))]) {
       check(!used.has(id),'A retired signing component or KEM key cannot rejoin');
       used.add(id);
     }

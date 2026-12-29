@@ -1,14 +1,15 @@
 // Isolated integer simulation. No disk, network, ledger, faucet or live validator imports.
 import { createPublicKey, generateKeyPairSync, sign, verify } from 'node:crypto'
 
+
 const check = (condition, message) => { if (!condition) throw new Error(message) }
-const positive = n => Number.isSafeInteger(n) && n > 0
-const nonnegative = n => Number.isSafeInteger(n) && n >= 0 && !Object.is(n, -0)
-const identifier = name => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)
+const positive = (n) => Number.isSafeInteger(n) && n > 0
+const nonnegative = (n) => Number.isSafeInteger(n) && n >= 0 && !Object.is(n, -0)
+const identifier = (name) => typeof name === 'string' && /^[A-Za-z][A-Za-z0-9_-]{0,39}$/.test(name)
 const order = (a, b) => a < b ? -1 : a > b ? 1 : 0
-const total = values => values.reduce((sum, n) => sum + n, 0)
+const total = (values) => values.reduce((sum, n) => sum + n, 0)
 const active = (lot, epoch) => lot.activeAt <= epoch && (lot.exitAt === null || epoch < lot.exitAt)
-const minimumVotes = weight => Number(2n * BigInt(weight) / 3n + 1n)
+const minimumVotes = (weight) => Number(2n * BigInt(weight) / 3n + 1n)
 
 export function makeLabIdentity() {
   const { publicKey, privateKey } = generateKeyPairSync('ml-dsa-65')

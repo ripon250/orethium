@@ -14,7 +14,7 @@ export function historyOptions({hotBlocks=8,pruneEvery=0}={}) {
 
 // Votes are outside the block hash. Pin their full representation too, so
 // replacing a certificate after replay cannot change a historical response.
-const voteDigest=block=>createHash('sha3-256').update(canonical(block.votes)).digest('hex');
+const voteDigest=(block)=>createHash('sha3-256').update(canonical(block.votes)).digest('hex');
 
 export class Projection {
 

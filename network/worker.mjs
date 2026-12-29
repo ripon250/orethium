@@ -4,7 +4,9 @@ import {join} from 'node:path';
 import {Journal} from './journal.mjs';
 import {check,execute,ids,verifyCertificate,voteBytes} from './protocol.mjs';
 
-let id, privateKey, publicKey, journal, tip, state, keys, applyBlock, staged;
+let id, privateKey, publicKey, journal;
+let tip, state, keys, applyBlock;
+let staged;
 const defaultLedger = new URL('../ledger/index.mjs', import.meta.url).href;
 let useTransferExecutor = false, executor, stopping = false;
 function identify({dir, index, enroll}) {
@@ -42,10 +44,11 @@ async function executeVote(data) {
 async function processRequest(op, data) {
   if (op === 'identify') return identify(data);
   if (op === 'init') {
-    check(!tip && publicKey === data.publicKeys[id-1],'Validator enrollment mismatch');
-    ({applyBlock} = await import(data.ledgerModule));
-    useTransferExecutor = data.ledgerModule === defaultLedger;
-    const result = journal.replay(data.genesis,data.publicKeys,applyBlock);
+    const startup = data;
+    check(!tip && publicKey === startup.publicKeys[id-1],'Validator enrollment mismatch');
+    ({applyBlock} = await import(startup.ledgerModule));
+    useTransferExecutor = startup.ledgerModule === defaultLedger;
+    const result = journal.replay(startup.genesis,startup.publicKeys,applyBlock);
     tip = result.blocks.at(-1);
     state = result.state;
     keys = result.keys;
@@ -53,13 +56,14 @@ async function processRequest(op, data) {
   }
   check(tip,'Validator has not initialized');
   if (op === 'vote') {
+    const proposal = data;
     const now = Date.now();
-    check(!('votes' in data) && Number.isSafeInteger(data.timestamp) && data.timestamp <= now+30000 &&
-      (data.timestamp >= now-30000 || journal.pendingInfo()?.hash === data.hash), 'Invalid live proposal');
-    const {after,execution} = await executeVote(data);
-    journal.reserve(data);
+    check(!('votes' in proposal) && Number.isSafeInteger(proposal.timestamp) && proposal.timestamp <= now+30000 &&
+      (proposal.timestamp >= now-30000 || journal.pendingInfo()?.hash === proposal.hash), 'Invalid live proposal');
+    const {after,execution} = await executeVote(proposal);
+    journal.reserve(proposal);
     staged = {wire:JSON.stringify(data),after,execution};
-    return {id, signature:sign(null, voteBytes(id,data.hash),privateKey).toString('base64')};
+    return {id, signature:sign(null, voteBytes(id,proposal.hash),privateKey).toString('base64')};
   }
   if (op === 'commit') {
     for (const block of data) {
@@ -98,7 +102,7 @@ process.on('message', ({seq,op,data}) => {
       // of the signed vote nor included in persistent blocks or public RPCs.
       respond({seq,result,...(op==='vote' ? {execution:staged.execution} : {})});
     } catch(e) {
-      respond({seq,error:e.message || 'Validator error'});
+      respond({seq,error:(e instanceof Error && e.message) || 'Validator error'});
     }
   });
 });

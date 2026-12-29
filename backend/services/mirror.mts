@@ -12,7 +12,8 @@ export async function openMirror({dir,pin,mode='full',retain=128,sources=[]}:{di
   const store=mirrorStore({dir,pin,mode,retain});
   const {net}=store;
   const started=Date.now();
-  let connected=false,sourceIndex=null,lastSync=null,syncing,closing,integrations;
+  let connected=false,sourceIndex:number|null=null,lastSync:number|null=null;
+  let syncing:Promise<ReturnType<typeof status>>|undefined,closing:Promise<void>|undefined,integrations:ReturnType<typeof integrationViews>|undefined;
   function status(){
     const common={version:'0.11.0',role:'observer',mode,genesis:pin,started,connected,sourceIndex,sourceCount:peers.length,
       lastSync,readOnly:true,verified:store.initialized(),publicLaunch:false};
@@ -47,7 +48,7 @@ export async function openMirror({dir,pin,mode='full',retain=128,sources=[]}:{di
     }).finally(()=>{syncing=undefined});
     return syncing;
   }
-  function importSnapshot(input){
+  function importSnapshot(input:Parameters<typeof store.importSnapshot>[0]){
     check(!controller.signal.aborted&&!syncing,'Mirror is closed or synchronizing');
     store.importSnapshot(input);
     connected=false;sourceIndex=null;
@@ -61,9 +62,9 @@ export async function openMirror({dir,pin,mode='full',retain=128,sources=[]}:{di
 }
 
 function mirrorSchema(){
-  const parameter=(name,schema,where='path')=>({name,schema,in:where,required:where==='path'});
+  const parameter=(name:string,schema:object,where='path')=>({name,schema,in:where,required:where==='path'});
   const heights=[parameter('height',{type:'integer',minimum:0})];
-  const route=(summary,parameters=[])=>({get:{summary,parameters,responses:{
+  const route=(summary:string,parameters:ReturnType<typeof parameter>[]=[])=>({get:{summary,parameters,responses:{
     '200':{description:'Verified observer record',content:{'application/json':{schema:{type:'object'}}}},
     '400':{description:'Invalid query or unavailable record'},'404':{description:'Unknown record'},
     '410':{description:'Pruned history'}}}});
@@ -79,7 +80,7 @@ function mirrorSchema(){
 
 // Mirror-only GET routes. Snapshot import and runtime configuration are
 // deliberately unavailable over HTTP, including from the local browser.
-function extraRoutes(app,url,res,send){
+function extraRoutes(app:Awaited<ReturnType<typeof openMirror>>,url:URL,res:import("node:http").ServerResponse,send:import("./http.mjs").Send){
   const path=url.pathname;
   const saved=/^\/api\/checkpoint\/(0|[1-9]\d{0,14})$/.exec(path);
   if(saved){
@@ -100,7 +101,7 @@ function extraRoutes(app,url,res,send){
   if(archive){
     const h=Number(archive[1]),state=app.historicalState(h);
     if(state){
-      const {hash,stateRoot}=app.block(h);
+      const {hash,stateRoot}=app.block(h)!;
       send(200,{height:h,hash,stateRoot,state});
     }else send(404,{error:'Unknown height or historical state unavailable'});
     return true;
@@ -118,13 +119,13 @@ function extraRoutes(app,url,res,send){
   return false;
 }
 
-export async function startMirror(options){
+export async function startMirror(options:Parameters<typeof openMirror>[0] & {port?:number,pollMs?:number}){
   const {port=19759,pollMs=3000,sources=[]}=options;
   check(Number.isInteger(port)&&port>=0&&port<=65535&&Number.isInteger(pollMs)&&pollMs>=250&&pollMs<=60000,
     'Invalid mirror port or poll interval');
   check(!sources.some(p=>(typeof p==='string'?p:p.origin)==='http://127.0.0.1:'+port),'Mirror cannot follow itself');
   const app=await openMirror(options);
-  let stream,timer,closing;
+  let stream:Awaited<ReturnType<typeof listenReader>>,timer:NodeJS.Timeout|undefined,closing:Promise<void>|undefined;
   try{
     if(sources.length)await app.sync().catch(error=>{if(!app.initialized())throw error});
     check(app.initialized(),'Supply providers or import a verified snapshot first');

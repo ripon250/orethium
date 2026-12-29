@@ -1,3 +1,13 @@
+import type {Transaction} from '../records.mjs';
+import type {ReadNetwork,SlimBlock} from './http.mjs';
+interface GatewayConfig {profile:string;pin:string;planPin:string;origins:readonly string[]}
+interface Mirror extends ReadNetwork {
+  generation():number;
+  status():{height:number,tip:string};
+  sync():Promise<unknown>;
+}
+type Confirmation = SlimBlock & {blockTransactions?:number,index?:number};
+interface Submission {txs:Transaction[];resolve:(value:Confirmation)=>void;reject:(error:unknown)=>void}
 import {setTimeout as delay} from 'node:timers/promises';
 import {check,identity} from '../network/protocol.mjs';
 import {applyBlockAsync,keyVersion} from '../ledger/index.mjs';
@@ -6,8 +16,8 @@ import {slimBlock} from './http.mjs';
 
 // All endpoints are local standalone operator APIs, or local ends of private
 // tunnels. No wallet, HTTP session header or administrative request is forwarded.
-const digest=x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
-export function gatewayProfile({profile,pin,planPin,origins}){
+const digest=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
+export function gatewayProfile({profile,pin,planPin,origins}:GatewayConfig){
   check(['testnet','devnet'].includes(profile),'Choose devnet or isolated testnet. Mainnet is disabled');
   check(digest(pin)&&digest(planPin),'Both independent pins are required');
   check(Array.isArray(origins)&&origins.length>=2&&origins.length<=(profile==='devnet'?4:7)&&
@@ -17,7 +27,7 @@ export function gatewayProfile({profile,pin,planPin,origins}){
   return Object.freeze({profile,pin,planPin,origins:Object.freeze([...origins])});
 }
 
-async function request(origin:string,path:string,payload?:string){
+async function request(origin:string,path:string,payload?:string|null){
   const response=await fetch(origin+path,{
     ...(payload?{method:'POST',body:payload,headers:{'content-type':'application/json'}}:{}),
     signal:AbortSignal.timeout(payload?6000:1300),redirect:'error'
@@ -28,7 +38,7 @@ async function request(origin:string,path:string,payload?:string){
   }
   const chunks=[];
   let bytes=0;
-  for await(const chunk of response.body){
+  for await(const chunk of response.body!){
     bytes+=chunk.length;
     check(bytes<=65536,'Operator response too large');
     chunks.push(chunk);
@@ -36,13 +46,13 @@ async function request(origin:string,path:string,payload?:string){
   return JSON.parse(Buffer.concat(chunks).toString('utf8'));
 }
 
-export function dispatcher(config,mirror){
+export function dispatcher(config:GatewayConfig,mirror:Mirror){
   const {profile,pin,planPin,origins}=gatewayProfile(config);
   const genesis=mirror.genesis();
   const count=profile==='testnet'?7:4;
   check((genesis.profile??'devnet')===profile&&genesis.validatorKeys.length===count&&
-    genesis.validatorKeys.every(k=>keyVersion(k)===4)&&mirror.block(0).hash===pin,'Wrong operator profile');
-  let lastWriter=null;
+    genesis.validatorKeys.every(k=>keyVersion(k)===4)&&mirror.block(0)!.hash===pin,'Wrong operator profile');
+  let lastWriter:number|null=null;
   const stats={grouped:0,requests:0,blocks:0,failovers:0};
   async function endpoints(){
     return Promise.all(origins.map(async (origin,index)=>{
@@ -57,18 +67,18 @@ export function dispatcher(config,mirror){
       }catch{return {index,id:null,ready:false,height:null,hash:null}}
     }));
   }
-  function receipt(after,txs){
+  function receipt(after:number,txs:Transaction[]){
     const head=mirror.status().height;
     check(head-after<=256,'Concurrent history advanced. Reconcile original IDs');
     for(let i=after+1;i<=head;i++){
-      const b=mirror.block(i);
+      const b=mirror.block(i)!;
       if(!b.txs.some(t=>t.id===txs[0].id))continue;
       check(b.txs.length===txs.length&&txs.every((tx,j)=>tx.id===b.txs[j].id),
         'Unexpected settlement order. Reconcile original IDs');
       return slimBlock(b);
     }
   }
-  async function simulate(txs){
+  async function simulate(txs:Transaction[]){
     check(Array.isArray(txs)&&txs.length>=1&&txs.length<=64&&
       txs.every(t=>t?.action?.network===genesis.network&&isHybrid(keyVersion(t.publicKey))),
       'Expected 1–64 hybrid transactions on this network');
@@ -78,7 +88,7 @@ export function dispatcher(config,mirror){
     const from=txs[0].from,account=after.accounts[from];
     return {from,available:account?.balance??0,staked:account?.staked??0};
   }
-  async function submit(txs){
+  async function submit(txs:Transaction[]){
     // Reuse the same signed bytes on uncertain delivery. The nonce and
     // transaction ID cannot change. A POST response alone is never finality.
     const wire=JSON.stringify({txs}),start=mirror.status().height;
@@ -102,23 +112,23 @@ export function dispatcher(config,mirror){
   // Coalesce only separate single-transfer requests with disjoint accounts.
   // A client-supplied atomic list always keeps its own block. An invalid
   // transfer is isolated before submission and cannot poison its neighbors.
-  const pending=[];
-  let draining=false,closed=false,finished;
+  const pending:Submission[]=[];
+  let draining=false,closed=false,finished:(()=>void)|undefined;
   async function drain(){
     if(draining)return;
     draining=true;
     try{
       while(pending.length){
-        const group=[pending.shift()];
-        const pair=x=>[x.txs[0].from,x.txs[0].action?.to];
-        const single=x=>x.txs.length===1&&x.txs[0]?.action?.type==='transfer';
+        const group=[pending.shift()!];
+        const pair=(x:Submission)=>[x.txs[0].from,x.txs[0].action?.to];
+        const single=(x:Submission)=>x.txs.length===1&&x.txs[0]?.action?.type==='transfer';
         if(single(group[0])){
           const busy=new Set(pair(group[0]));
           while(pending.length&&group.length<16&&single(pending[0])){
             const keys=pair(pending[0]);
             if(keys.some(k=>busy.has(k)))break;
             keys.forEach(k=>busy.add(k));
-            group.push(pending.shift());
+            group.push(pending.shift()!);
           }
         }
         try{
@@ -142,18 +152,18 @@ export function dispatcher(config,mirror){
   return {
     simulate,endpoints,
     metrics:()=>({...stats,lastWriter,queue:pending.length}),
-    send(txs){
+    send(txs:Transaction[]){
       check(!closed&&pending.length<64&&Array.isArray(txs)&&txs.length>0&&txs.length<=64,'Invalid or busy gateway');
       const frozen=structuredClone(txs);
       stats.requests++;
-      return new Promise((resolve,reject)=>{
+      return new Promise<Confirmation>((resolve,reject)=>{
         pending.push({txs:frozen,resolve,reject});
         if(!draining&&pending.length===1)setTimeout(drain,16);
       });
     },
     async close(){
       closed=true;
-      if(draining||pending.length)await new Promise(resolve=>{finished=resolve});
+      if(draining||pending.length)await new Promise<void>(resolve=>{finished=resolve});
     }
   };
 }

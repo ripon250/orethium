@@ -1,3 +1,10 @@
+interface EventClient {
+  alive:boolean;
+  on(name:string,listener:()=>void):void;
+  terminate():void;
+  close(code:number,reason:string):void;
+  send(text:string):void;
+}
 import wsModule from './websocket.cjs';
 const { WebSocketServer } = wsModule;
 function liveUpdates(server:import('node:http').Server, address:()=>string, getStatus:()=>object) {
@@ -12,7 +19,7 @@ function liveUpdates(server:import('node:http').Server, address:()=>string, getS
       socket.destroy();
       return;
     }
-    hub.handleUpgrade(request, socket, head, (client) => {
+    hub.handleUpgrade(request, socket, head, (client:EventClient) => {
       client.on('error', () => client.terminate());
       client.alive = true;
       client.on('pong', () => {
@@ -32,7 +39,7 @@ function liveUpdates(server:import('node:http').Server, address:()=>string, getS
     }
   }, 15000).unref();
   return {
-    publish(type, block) {
+    publish(type:string, block?:import("./http.mjs").SlimBlock) {
       if (!hub.clients.size) return;
       const msg = JSON.stringify({
         type,

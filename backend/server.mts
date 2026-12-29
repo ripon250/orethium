@@ -62,7 +62,7 @@ export async function start({
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const vault=openVault(dir,password);
   const filename=join(dir,'faucet.oth'), role='treasury', k=vault.derive(role);
-  let treasury;
+  let treasury:ReturnType<typeof generateWallet>;
   try {
     if(!existsSync(filename)){
       assert(!vault.existing,'Missing encrypted treasury. Restore the complete vault and node directory.');
@@ -80,12 +80,12 @@ export async function start({
     genesis: (keys) => createDevGenesis(treasury.address, keys),
   }).catch(e=>{vault.close();throw e});
   const genesis = net.genesis();
-  let gateway,community;
+  let gateway:ReturnType<typeof openGateway>,community:ReturnType<typeof openCommunity>;
   try {
     gateway = openGateway(join(dir, 'merchant.sqlite'), genesis.network);
     community=openCommunity(join(dir,'community.sqlite'),genesis.network);
   } catch (e) {
-    gateway?.close();
+    gateway!?.close();
     await net.close();
     vault.close();
     throw e;
@@ -96,11 +96,11 @@ export async function start({
     current:()=>({network:genesis.network,tip:net.tipHash()})});
   const catalog=openCatalog(net,slimBlock);
   const integrations=integrationViews(net);
-  let stream;
+  let stream:ReturnType<typeof liveUpdates>;
   const token = randomBytes(24).toString('hex');
-  let queued = Promise.resolve(),
+  let queued:Promise<unknown> = Promise.resolve(),
     depth = 0;
-  function serialize(fn) {
+  function serialize<T>(fn:()=>Promise<T>) {
     assert(depth < 32, 'Please retry when the node queue clears');
     ++depth;
     const result = queued.then(fn).finally(() => {
@@ -109,13 +109,13 @@ export async function start({
     queued = result.catch(() => {});
     return result;
   }
-  let address;
+  let address!:string;
   const auth=identityService(()=>({network:genesis.network,origin:'http://'+address}));
   const status = () => {
     const state = net.state();
     return {
       chainId: state.chainId,
-      profile:'devnet',genesis:net.block(0).hash,history:net.historyStats(),
+      profile:'devnet',genesis:net.block(0)!.hash,history:net.historyStats(),
       network: state.network,
       version: '0.11.0',
       ...(companions ? {companions:companions()} : {}),
@@ -137,15 +137,15 @@ export async function start({
       decimals: 6,
     };
   };
-  function publish(block) {
+  function publish(block:import("./network/protocol.mjs").Block) {
     const slim = slimBlock(block);
     stream.publish('block', slim);
     return slim;
   }
-  async function mutate(path, data) {
-    if(path.startsWith('/api/auth/'))return auth(path,data);
+  async function mutate(path:string, data:Record<string,unknown>) {
+    if(path.startsWith('/api/auth/'))return auth(path,data as Parameters<typeof auth>[1]);
     const state = path==='/api/submit'?null:net.state();
-    if(path==='/api/community')return community.mutate(data);
+    if(path==='/api/community')return community.mutate(data as Record<string,unknown> & Parameters<typeof community.mutate>[0]);
     if (path === '/api/benchmark'){
       assert(data.confirm==='hybrid-06' && Object.keys(data).length===1,'Confirm the isolated hybrid test');
       assert(!drill.snapshot().running,'The server test is still running');
@@ -158,18 +158,18 @@ export async function start({
     }
     if (path === '/api/validator') {
       assert(
-        ['start', 'stop'].includes(data.mode) && [1, 2, 3, 4].includes(data.id),
+        ['start', 'stop'].includes(data.mode as string) && [1, 2, 3, 4].includes(data.id as number),
         'Unknown validator',
       );
-      await net[data.mode](data.id);
+      await net[data.mode as 'start'|'stop'](data.id as number);
       stream.publish('validators');
       return net.status();
     }
     if (path === '/api/faucet') {
       assert(validAddress(data.to) && data.to !== treasury.address, 'Enter a valid OTH address');
-      const tx = signTx(treasury, state.accounts[treasury.address].nonce + 1, {
+      const tx = signTx(treasury, state!.accounts[treasury.address].nonce + 1, {
         type: 'transfer',
-        network: state.network,
+        network: state!.network,
         to: data.to,
         amount: 1000 * UNIT,
         memo: 'Local faucet',
@@ -184,10 +184,10 @@ export async function start({
       );
       if (path === '/api/simulate') {
         const after = await applyBlockAsync(
-          state,
+          state!,
           data.txs,
-          state.height + 1,
-          Math.max(Date.now(), state.timestamp + 1),
+          state!.height + 1,
+          Math.max(Date.now(), state!.timestamp + 1),
         );
         const from = data.txs[0].from;
         return {
@@ -198,9 +198,9 @@ export async function start({
       }
       return publish(await net.propose(data.txs));
     }
-    if (path === '/api/contracts/verify') return checkContract(state, data);
+    if (path === '/api/contracts/verify') return checkContract(state!, data);
     if (path === '/api/gateway') {
-      const id = gateway.create(data, state.height);
+      const id = gateway.create(data as Parameters<typeof gateway.create>[0], state!.height);
       return gateway.list(net.blocks(), null, id)[0];
     }
     throw Error('Unknown endpoint');
@@ -208,7 +208,7 @@ export async function start({
   const serveBuild=downloadHandler(root);
   const relay=miningRelay(net,treasury.address);
   const server = createServer(async (req, res) => {
-    function send(code, obj) {
+    function send(code:number, obj:unknown) {
       res.writeHead(code, {
         'Content-Type': 'application/json; charset=utf-8',
         'Cache-Control': 'no-store',
@@ -226,7 +226,7 @@ export async function start({
         (req.headers['sec-fetch-site'] === 'cross-site' && req.headers['sec-fetch-mode'] !== 'navigate')
       )
         return send(403, { error: 'Loopback origin required' });
-      const url = new URL(req.url, `http://${address}`),
+      const url = new URL(req.url!, `http://${address}`),
         path = url.pathname;
       const testnet=path.startsWith('/api/testnet/');
       if(testnet && (req.url!==path+url.search ||
@@ -333,7 +333,7 @@ export async function start({
       }
       send(200, result);
     } catch (error) {
-      const msg = String(error.message);
+      const msg = String(error instanceof Error ? error.message : "Local service unavailable");
       send(400, {
         error: /[A-Z]:\\|SQLITE|ENOENT|EACCES| at file:/i.test(msg)
           ? 'Local service unavailable'
@@ -364,7 +364,7 @@ export async function start({
     vault.close();
     throw e;
   }
-  let closing;
+  let closing:Promise<void>|undefined;
   async function shutdown() {
     stream.close();
     await new Promise((r) => server.close(r));

@@ -3,10 +3,10 @@
 import {validAddress} from './signatures.mjs';
 
 const horizon = 365 * 86_400_000;
-const natural = x => Number.isSafeInteger(x) && x >= 0;
-const positive = x => natural(x) && x > 0;
-const id = x => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x);
-const plain = value => !!value && Object.getPrototypeOf(value) === Object.prototype;
+const natural = (x) => Number.isSafeInteger(x) && x >= 0;
+const positive = (x) => natural(x) && x > 0;
+const id = (x) => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x);
+const plain = (value) => !!value && Object.getPrototypeOf(value) === Object.prototype;
 const validWindow = (start, end) => natural(start) && positive(end) && end > start && end - start <= horizon;
 const check = (ok, message) => { if (!ok) throw Error(message); };
 
@@ -90,7 +90,7 @@ export function applyAssetRule(state, from, txId, a, {fields, debitToken, credit
       const locks = token.locks ??= {};
       check(!Object.hasOwn(locks, txId), 'Duplicate lock identifier');
       debitToken(token, from, amount);
-      locks[txId] = {owner:from, amount, createdAt:now, unlockAt:a.unlockAt};
+      locks[txId] = {owner:from, amount:amount, createdAt:now, unlockAt:a.unlockAt};
       break;
     }
     case 'unlockToken': {
@@ -115,7 +115,7 @@ export function checkAssetRules(state, token) {
     ((token.initialSupply === undefined && token.burned === undefined) ||
       (positive(token.initialSupply) && positive(token.burned) && token.supply + token.burned === original)),
     'Burned token supply invariant failed');
-  const ownerExists = x => validAddress(x) && Object.hasOwn(state.accounts,x);
+  const ownerExists = (x) => validAddress(x) && Object.hasOwn(state.accounts,x);
   if (token.allowances !== undefined) {
     check(plain(token.allowances), 'Invalid token allowances');
     for (const [owner,panel] of Object.entries(token.allowances)) {

@@ -10,7 +10,7 @@ import {
 const accepted = new Set(['queued','running','verifying']);
 const methods = new Set(['orethium_blindProofCapabilities','orethium_submitBlindProofJob',
   'orethium_getBlindProofJob','orethium_cancelBlindProofJob','orethium_getBlindProofResult']);
-export const blindMethod = name => methods.has(name);
+export const blindMethod = (name) => methods.has(name);
 function check(valid,message='Invalid confidential request') { if(!valid) throw Error(message); }
 
 export function providerFile(value) {
@@ -34,7 +34,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
     ledgerWrites:false,capacity,parallelism:1,timeoutMs,retentionMs,maxCiphertextBytes:MAX_CIPHER,
     maxBlindedWitnessBytes:MAX_CIPHER,maxProofBytes:MAX_PROOF});
   let closed=false,active,scheduled;
-  const summary = job => ({jobId:job.jobId,status:job.status,submittedAt:job.submittedAt,
+  const summary = (job) => ({jobId:job.jobId,status:job.status,submittedAt:job.submittedAt,
     expiresAt:job.expiresAt});
   function fresh(job) {
     const head=current();

@@ -6,14 +6,14 @@ import {verifyLogin} from '../sdk/proofs.mjs';
 const nonce=()=>randomBytes(32).toString('hex');
 const invalid=()=>{throw Error('Invalid, expired or already used sign-in request')};
 function insert<K,V>(map:Map<K,V>,key:K,value:V){
-  if(map.size>=256)map.delete(map.keys().next().value);
+  if(map.size>=256)map.delete(map.keys().next().value!);
   map.set(key,value);
 }
 // Read-only proof of possession. These short-lived handles are accepted only
 // here. No spending, administration, recovery or relay code depends on them.
-export function identityService(context,now=Date.now){
+export function identityService(context:()=>{network:string,origin:string},now=Date.now){
   const pending=new Map(),active=new Map();
-  return async function auth(path,data){
+  return async function auth(path:string,data:{address:string,publicKey:string,proof:Record<string,string>,session:string}){
     const {origin,network}=context(),time=now();
     for(const [key,entry] of pending)if(entry.createdAt+120000<=time)pending.delete(key);
     for(const [key,entry] of active)if(entry.expiresAt<=time)active.delete(key);

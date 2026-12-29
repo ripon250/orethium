@@ -4,14 +4,14 @@ import type * as Records from '../records.mjs';
 import {validAddress} from './signatures.mjs';
 
 const horizon = 365 * 86_400_000;
-const natural = x => Number.isSafeInteger(x) && x >= 0;
-const positive = x => natural(x) && x > 0;
-const id = x => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x);
-const plain = value => !!value && Object.getPrototypeOf(value) === Object.prototype;
-const validWindow = (start, end) => natural(start) && positive(end) && end > start && end - start <= horizon;
-const check = (ok, message) => { if (!ok) throw Error(message); };
+const natural = (x:number) => Number.isSafeInteger(x) && x >= 0;
+const positive = (x:number|undefined): x is number => natural(x!) && x! > 0;
+const id = (x:unknown) => typeof x === 'string' && /^[A-F0-9]{64}$/.test(x);
+const plain = (value:unknown) => !!value && Object.getPrototypeOf(value) === Object.prototype;
+const validWindow = (start:number, end:number) => natural(start) && positive(end) && end > start && end - start <= horizon;
+const check: Records.Assert = (ok, message) => { if (!ok) throw Error(message); };
 
-function compare(token, owner, spender, expected) {
+function compare(token:Records.Token, owner:string, spender:string, expected:number) {
   check(validAddress(owner) && validAddress(spender) && owner !== spender,
     'Token owner and spender must be different valid OTH addresses');
   const current = token.allowances?.[owner]?.[spender];
@@ -20,7 +20,7 @@ function compare(token, owner, spender, expected) {
   return current;
 }
 
-function revoke(record) {
+function revoke(record:Records.Allowance) {
   record.remaining = 0;
   record.revoked = true;
   record.revision++;
@@ -28,7 +28,7 @@ function revoke(record) {
 
 // Preserve each revision after cancel, expiry or exhaustion. A previous signed
 // operation must never match a subsequent grant with the same numeric limit.
-export function revokeAssetAllowances(state, owner) {
+export function revokeAssetAllowances(state:Records.LedgerState, owner:string) {
   for (const token of Object.values<Records.Token>(state.tokens)) {
     for (const record of Object.values(token.allowances?.[owner] ?? {})) {
       if (!record.revoked) revoke(record);
@@ -36,7 +36,7 @@ export function revokeAssetAllowances(state, owner) {
   }
 }
 
-export function applyAssetRule(state, from, txId, a, {fields, debitToken, creditToken}) {
+export function applyAssetRule(state:Records.LedgerState, from:string, txId:string, a:Records.AssetRule, {fields, debitToken, creditToken}:Records.AssetOps) {
   const {symbol, amount} = a;
   check(typeof symbol === 'string' && symbol !== 'OTH' && Object.hasOwn(state.tokens,symbol),
     'Choose an existing issued token. These controls cannot move OTH');
@@ -77,11 +77,11 @@ export function applyAssetRule(state, from, txId, a, {fields, debitToken, credit
     }
     case 'burnToken': {
       fields(a, ['symbol','amount']);
-      debitToken(token, from, amount);
+      debitToken(token, from, amount!);
       // A pool holds actual units. Only the supply used for fee tiers moves.
       token.initialSupply ??= token.supply;
-      token.burned = (token.burned ?? 0) + amount;
-      token.supply -= amount;
+      token.burned = (token.burned ?? 0) + amount!;
+      token.supply -= amount!;
       if (state.pools[symbol]) state.pools[symbol].supply = token.supply;
       break;
     }
@@ -90,18 +90,18 @@ export function applyAssetRule(state, from, txId, a, {fields, debitToken, credit
       check(validWindow(now, a.unlockAt), 'Unlock time must be in the future within 365 days');
       const locks = token.locks ??= {};
       check(!Object.hasOwn(locks, txId), 'Duplicate lock identifier');
-      debitToken(token, from, amount);
-      locks[txId] = {owner:from, amount, createdAt:now, unlockAt:a.unlockAt};
+      debitToken(token, from, amount!);
+      locks[txId] = {owner:from, amount:amount!, createdAt:now, unlockAt:a.unlockAt};
       break;
     }
     case 'unlockToken': {
       fields(a, ['symbol','id']);
       check(id(a.id) && Object.hasOwn(token.locks ?? {},a.id), 'Unknown or already released token lock');
-      const lock = token.locks[a.id];
+      const lock = token.locks![a.id];
       check(lock.owner === from, 'Only the lock owner may release these tokens');
       check(now >= lock.unlockAt, 'Token lock has not matured');
       creditToken(token, from, lock.amount);
-      delete token.locks[a.id];
+      delete token.locks![a.id];
       break;
     }
     default: throw Error('Unknown token action');
@@ -110,13 +110,13 @@ export function applyAssetRule(state, from, txId, a, {fields, debitToken, credit
 
 // Return the units that are still in custody. Allowances authorize future
 // debits. They never count as a balance, including after approval or expiry.
-export function checkAssetRules(state, token) {
+export function checkAssetRules(state:Records.LedgerState, token:Records.Token) {
   const original = token.initialSupply ?? token.supply;
   check(positive(original) && natural(token.supply) &&
     ((token.initialSupply === undefined && token.burned === undefined) ||
       (positive(token.initialSupply) && positive(token.burned) && token.supply + token.burned === original)),
     'Burned token supply invariant failed');
-  const ownerExists = x => validAddress(x) && Object.hasOwn(state.accounts,x);
+  const ownerExists = (x:string) => validAddress(x) && Object.hasOwn(state.accounts,x);
   if (token.allowances !== undefined) {
     check(plain(token.allowances), 'Invalid token allowances');
     for (const [owner,panel] of Object.entries(token.allowances)) {

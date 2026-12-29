@@ -1,3 +1,4 @@
+
 // Each command touches only one private directory. Other participants provide
 // signed enrollment cards and approvals containing public KEM ciphertexts.
 import {
@@ -16,9 +17,9 @@ import {PRIVATE_PROTOCOL,endpointScope,privateRoutes} from './private-endpoints.
 // or a partially signed approval as a member of a dual-signature committee.
 const protocol='orethium-loopback-servers/2';
 const bytes=(tag,data,domain=protocol)=>Buffer.from(domain+'/'+tag+'\0'+canonical(data));
-const cardProtocol=card=>Object.hasOwn(card,'peerHost')?PRIVATE_PROTOCOL:protocol;
-export const fingerprint=plan=>createHash('sha3-256').update(bytes('configuration',plan,plan.protocol)).digest('hex');
-const b64=value=>value.toString('base64');
+const cardProtocol=(card)=>Object.hasOwn(card,'peerHost')?PRIVATE_PROTOCOL:protocol;
+export const fingerprint=(plan)=>createHash('sha3-256').update(bytes('configuration',plan,plan.protocol)).digest('hex');
+const b64=(value)=>value.toString('base64');
 function decode(text,size) {
   check(typeof text==='string','Expected base64 field');
   const data=Buffer.from(text,'base64');
@@ -37,8 +38,8 @@ function exact(value,names) {
   check(value && Object.getPrototypeOf(value)===Object.prototype &&
     canonical(Object.keys(value).sort())===canonical(names.sort()),'Unexpected ceremony fields');
 }
-const spki=key=>b64(key.export({format:'der',type:'spki'}));
-const pkcs8=key=>b64(key.export({format:'der',type:'pkcs8'}));
+const spki=(key)=>b64(key.export({format:'der',type:'spki'}));
+const pkcs8=(key)=>b64(key.export({format:'der',type:'pkcs8'}));
 function pub(text,type) {
   const key=createPublicKey({format:'der',type:'spki',key:decode(text)});
   check(key.asymmetricKeyType===type && spki(key)===text,'Invalid enrollment public key');

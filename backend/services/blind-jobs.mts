@@ -1,3 +1,7 @@
+interface Job {
+  jobId:string;network:string;tip:string;nonce:string;status:string;submittedAt:number;expiresAt:number|null;
+  request?:ReturnType<typeof parseJob>;result?:object;deadline?:NodeJS.Timeout;expiry?:NodeJS.Timeout;abort?:()=>void;
+}
 import {randomBytes} from 'node:crypto';
 import {statSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
@@ -10,10 +14,10 @@ import {
 const accepted = new Set(['queued','running','verifying']);
 const methods = new Set(['orethium_blindProofCapabilities','orethium_submitBlindProofJob',
   'orethium_getBlindProofJob','orethium_cancelBlindProofJob','orethium_getBlindProofResult']);
-export const blindMethod = name => methods.has(name);
-function check(valid,message='Invalid confidential request') { if(!valid) throw Error(message); }
+export const blindMethod = (name:string) => methods.has(name);
+function check(valid:unknown,message='Invalid confidential request'):asserts valid { if(!valid) throw Error(message); }
 
-export function providerFile(value) {
+export function providerFile(value:URL|undefined) {
   if (value===undefined) return undefined;
   check(value instanceof URL && value.protocol==='file:' && !value.host && !value.hash && !value.search &&
     value.pathname.endsWith('.mjs') && !value.pathname.includes('//') && statSync(fileURLToPath(value)).isFile(),
@@ -28,19 +32,19 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
     Number.isSafeInteger(retentionMs) && retentionMs>=100 && retentionMs<=600000 &&
     Number.isSafeInteger(capacity) && capacity>=1 && capacity<=32);
   const module=providerFile(provider);
-  const jobs=new Map();
+  const jobs=new Map<string,Job>();
   const capabilities=Object.freeze({format:BLIND_FORMAT,configured:!!module,
     proofSystem:'zk-STARK',encryption:'threshold-TFHE',externalDelegation:false,
     ledgerWrites:false,capacity,parallelism:1,timeoutMs,retentionMs,maxCiphertextBytes:MAX_CIPHER,
     maxBlindedWitnessBytes:MAX_CIPHER,maxProofBytes:MAX_PROOF});
-  let closed=false,active,scheduled;
-  const summary = job => ({jobId:job.jobId,status:job.status,submittedAt:job.submittedAt,
+  let closed=false,active:Promise<void>|undefined,scheduled:NodeJS.Immediate|undefined;
+  const summary = (job:Job) => ({jobId:job.jobId,status:job.status,submittedAt:job.submittedAt,
     expiresAt:job.expiresAt});
-  function fresh(job) {
-    const head=current();
+  function fresh(job:Pick<Job,"network"|"tip">) {
+    const head=current!();
     return head.network===job.network && head.tip===job.tip;
   }
-  function finish(job,status,result?) {
+  function finish(job:Job,status:string,result?:object) {
     if(!accepted.has(job.status)) return;
     job.status=status;
     job.request=undefined;
@@ -58,7 +62,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
       active=run(job).finally(()=>{active=undefined;schedule()});
     });
   }
-  async function stage(job,payload) {
+  async function stage(job:Job,payload:object) {
     const worker=new Worker(new URL('../runtime/confidential.mjs',import.meta.url),{
       workerData:{domain:'OTH/CONFIDENTIAL/1',module,...payload},
       env:{},execArgv:[],stdout:true,stderr:true,
@@ -68,7 +72,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
     worker.stdout.resume();
     worker.stderr.resume();
     try {
-      return await new Promise<{ok:boolean,result?:{proof:string,output:string},verified?:boolean}>(resolve=>{
+      return await new Promise<{ok:boolean,result?:{proof:string,output:string},verified?:boolean}|null>(resolve=>{
         job.abort=()=>resolve(null);
         worker.once('message',resolve);
         worker.once('error',()=>resolve(null));
@@ -79,7 +83,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
       await worker.terminate();
     }
   }
-  async function run(job) {
+  async function run(job:Job) {
     try {
       if(!module) return finish(job,'unavailable');
       if(!fresh(job)) return finish(job,'stale');
@@ -90,7 +94,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
       if(!fresh(job)) return finish(job,'stale');
       exactObject(candidate.result,['output','proof']);
       const output=parseEncryptedState(candidate.result.output);
-      const statement=publicStatement(job.request,output);
+      const statement=publicStatement(job.request!,output);
       const proof=parseStarkProof(candidate.result.proof,statement);
       job.request=undefined;
       job.status='verifying';
@@ -101,12 +105,12 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
       finish(job,'verified',Object.freeze({statement,proof,output}));
     } catch {finish(job,'failed');}
   }
-  function submit(params) {
+  function submit(params:unknown) {
     const request=parseJob(params);
     check(fresh(request),'Wrong network or stale tip');
     check(jobs.size<capacity,'Blind proof queue full');
     check(![...jobs.values()].some(j=>j.nonce===request.nonce),'Repeated job nonce');
-    const job:{jobId:string,network:string,tip:string,nonce:string,status:string,submittedAt:number,expiresAt:number|null,request?:object,deadline?:NodeJS.Timeout}={jobId:randomBytes(32).toString('hex'),network:request.network,tip:request.tip,
+    const job:Job={jobId:randomBytes(32).toString('hex'),network:request.network,tip:request.tip,
       nonce:request.nonce,status:'queued',submittedAt:Date.now(),expiresAt:null,
       request:module?request:undefined};
     jobs.set(job.jobId,job);
@@ -115,7 +119,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
     schedule();
     return summary(job);
   }
-  function dispatch(method, params) {
+  function dispatch(method:string, params:unknown) {
     check(!closed && methods.has(method),'Blind proof service unavailable');
     if(method==='orethium_blindProofCapabilities') {
       exactObject(params,[]);
@@ -138,7 +142,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
   }
   async function close() {
     closed=true;
-    clearImmediate(scheduled);
+    clearImmediate(scheduled!);
     for(const job of jobs.values()) {
       clearTimeout(job.expiry);
       finish(job,'cancelled');

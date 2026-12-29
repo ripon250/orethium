@@ -1,20 +1,23 @@
+import type { Candidate, Block } from './protocol.mjs';
+type WireData = Candidate & Partial<Block>;
+
 // Distinct wire types for uncertified proposals (OCP1) and complete blocks
 // (OCB1). Decoding restores all original transaction and signature fields.
 // A decoded proposal still requires a full independent state transition.
 import {check} from './protocol.mjs';
 
 export const maxFrame=4*1024*1024;
-const validHeight=h=>Number.isSafeInteger(h)&&h>=0&&!Object.is(h,-0);
-const fields=(record,names)=>record&&Object.getPrototypeOf(record)===Object.prototype&&
+const validHeight=(h:number)=>Number.isSafeInteger(h)&&h>=0&&!Object.is(h,-0);
+const fields=(record:object,names:string[])=>record&&Object.getPrototypeOf(record)===Object.prototype&&
   Object.keys(record).length===names.length&&names.every(name=>Object.hasOwn(record,name));
-function shape(block,tag:string){
+function shape(block:WireData,tag:string){
   if (tag==='OCP1') {
     check(fields(block,['prevHash','timestamp','txs'])&&
       validHeight(block.timestamp)&&typeof block.prevHash==='string'&&/^[a-f0-9]{64}$/.test(block.prevHash)&&
       Array.isArray(block.txs)&&block.txs.length>0&&block.txs.length<=4096,'Invalid OCP1 proposal');
   } else {
     check(fields(block,['hash','height','prevHash','stateRoot','timestamp','txs','votes'])&&
-      validHeight(block.height)&&validHeight(block.timestamp)&&
+      validHeight(block.height!)&&validHeight(block.timestamp)&&
       [block.hash,block.prevHash,block.stateRoot].every(x=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x))&&
       Array.isArray(block.txs)&&block.txs.length<=4096&&Array.isArray(block.votes)&&block.votes.length<=7,
       'Invalid compact structure');
@@ -24,11 +27,11 @@ function shape(block,tag:string){
   for(const vote of block.votes??[])check(fields(vote,['id','signature']),'Invalid compact vote');
 }
 
-function pack(block,tag:string){
+function pack(block:WireData,tag:string){
   shape(block,tag);
   let extra=0;
-  const publicKeys=new Map(),parts=[];
-  function bytes(value,max){
+  const publicKeys=new Map<string,number>(),parts:Buffer[]=[];
+  function bytes(value:string,max:number){
     check(typeof value==='string'&&value.length>0&&value.length<=2*max,'Malformed compact field');
     const raw=Buffer.from(value,'base64');
     check(raw.length>0&&raw.length<=max&&raw.toString('base64')===value,'Malformed compact base64');
@@ -71,8 +74,8 @@ function unpack(wire:Buffer,tag:string){
   const block=JSON.parse(new TextDecoder('utf8',{fatal:true}).decode(info));
   shape(block,tag);
   check(Buffer.from(JSON.stringify(block)).equals(info),'Noncanonical compact metadata');
-  const keys=[],seen=new Set();
-  function bytes(size,max){
+  const keys:string[]=[],seen=new Set<string>();
+  function bytes(size:number,max:number){
     check(Number.isInteger(size)&&size>0&&size<=max&&cursor+size<=wire.length,'Invalid compact segment');
     cursor+=size;
     return wire.toString('base64',cursor-size,cursor);
@@ -103,7 +106,7 @@ function unpack(wire:Buffer,tag:string){
   return block;
 }
 
-export const packBlock=block=>pack(block,'OCB1');
-export const unpackBlock=wire=>unpack(wire,'OCB1');
-export const packCandidate=candidate=>pack(candidate,'OCP1');
-export const unpackCandidate=wire=>unpack(wire,'OCP1');
+export const packBlock=(block:Block)=>pack(block,'OCB1');
+export const unpackBlock=(wire:Buffer):Block=>unpack(wire,'OCB1');
+export const packCandidate=(candidate:Candidate)=>pack(candidate,'OCP1');
+export const unpackCandidate=(wire:Buffer):Candidate=>unpack(wire,'OCP1');

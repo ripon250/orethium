@@ -5,13 +5,13 @@ const file = fileURLToPath(new URL('../tools/performance.mjs', import.meta.url))
 
 // One fixed workload per process. Never forward a wallet, path or user-selected arguments.
 export function makePerformance() {
-  let running, last, started=0;
+  let running:Promise<void>|undefined, last:{passed:true,report:object}|{passed:false,message:string}|undefined, started=0;
   function snapshot() { return {running:Boolean(running), started, last}; }
   function launch() {
     if (running) throw Error('The hybrid test is already running.');
     if (started && Date.now()-started<45000) throw Error('Allow 45 seconds between hybrid tests.');
     started=Date.now();
-    const env={UV_THREADPOOL_SIZE:'8'};
+    const env:NodeJS.ProcessEnv={UV_THREADPOOL_SIZE:'8'};
     for (const k of ['PATH','SystemRoot','TEMP','TMP','TMPDIR','HOME','USERPROFILE','LOCALAPPDATA']) {
       if (process.env[k]) env[k]=process.env[k];
     }

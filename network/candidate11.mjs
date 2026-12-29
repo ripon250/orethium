@@ -1,10 +1,11 @@
+
 // Distinct wire types for uncertified proposals (OCP1) and complete blocks
 // (OCB1). Decoding restores all original transaction and signature fields.
 // A decoded proposal still requires a full independent state transition.
 import {check} from './protocol.mjs';
 
 export const maxFrame=4*1024*1024;
-const validHeight=h=>Number.isSafeInteger(h)&&h>=0&&!Object.is(h,-0);
+const validHeight=(h)=>Number.isSafeInteger(h)&&h>=0&&!Object.is(h,-0);
 const fields=(record,names)=>record&&Object.getPrototypeOf(record)===Object.prototype&&
   Object.keys(record).length===names.length&&names.every(name=>Object.hasOwn(record,name));
 function shape(block,tag){
@@ -103,7 +104,7 @@ function unpack(wire,tag){
   return block;
 }
 
-export const packBlock=block=>pack(block,'OCB1');
-export const unpackBlock=wire=>unpack(wire,'OCB1');
-export const packCandidate=candidate=>pack(candidate,'OCP1');
-export const unpackCandidate=wire=>unpack(wire,'OCP1');
+export const packBlock=(block)=>pack(block,'OCB1');
+export const unpackBlock=(wire)=>unpack(wire,'OCB1');
+export const packCandidate=(candidate)=>pack(candidate,'OCP1');
+export const unpackCandidate=(wire)=>unpack(wire,'OCP1');

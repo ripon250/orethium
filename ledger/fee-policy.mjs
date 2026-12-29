@@ -8,8 +8,8 @@ import {creatorFeeMilliPct} from '../web/tiers.js';
 function check(ok, message) {
   if (!ok) throw Error(message);
 }
-const plain = x => x && Object.getPrototypeOf(x) === Object.prototype;
-const natural = x => Number.isSafeInteger(x) && x >= 0;
+const plain = (x) => !!x && Object.getPrototypeOf(x) === Object.prototype;
+const natural = (x) => Number.isSafeInteger(x) && x >= 0;
 function exact(object, required, optional = []) {
   const fields = [...required,...optional];
   check(plain(object) && required.every(key => Object.hasOwn(object,key)) &&
@@ -153,7 +153,7 @@ export function settleHolders(state, credit) {
 // receipts only, and counting them twice would inflate the supply check.
 export function checkFeeState(state, token, pool) {
   const {tiered,creatorFeeBps,creatorFees,feePaid,feeVault,feePolicy,holderSnapshot,lastFee,lastPayout} = token;
-  const valid = value => check(value,'Creator fee invariant failed');
+  const valid = (value) => check(value,'Creator fee invariant failed');
   valid(typeof tiered === 'boolean' && natural(creatorFeeBps) && creatorFeeBps <= 500 &&
     (!tiered || creatorFeeBps === 0) && natural(creatorFees) && natural(feeVault) &&
     plain(feePaid) && plain(holderSnapshot));
@@ -180,7 +180,7 @@ export function checkFeeState(state, token, pool) {
     paid += value;
   }
   valid(paid + feeVault === creatorFees);
-  const validHeight = h => natural(h) && h > 0 && h <= state.height;
+  const validHeight = (h) => natural(h) && h > 0 && h <= state.height;
   valid(creatorFees ? plain(lastFee) && validHeight(lastFee.height) &&
     typeof lastFee.txId === 'string' && /^[A-F0-9]{64}$/.test(lastFee.txId) &&
     natural(lastFee.amount) && lastFee.amount > 0 && lastFee.amount <= creatorFees &&

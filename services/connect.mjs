@@ -18,7 +18,7 @@ const routes=[
   [/^\/api\/quote\/([^/]+)$/, 'oth_quote', 'symbol'],
   [/^\/api\/route\/([^/]+)$/, 'oth_route', 'symbol'],
 ];
-export const integrationMethod=method=>routes.some(([,name])=>name===method);
+export const integrationMethod=(method)=>routes.some(([,name])=>name===method);
 function expect(ok,msg='Invalid integration parameters'){if(!ok)throw Error(msg)}
 const fields=(p,list)=>expect(Object.keys(p).every(k=>list.includes(k)));
 function integer(value,min=0,max=Number.MAX_SAFE_INTEGER) {

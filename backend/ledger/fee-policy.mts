@@ -6,18 +6,18 @@ import {feeRate} from './token-profile.mjs';
 import {EPOCH_LENGTH} from './economy.mjs';
 import {creatorFeeMilliPct} from '../web/tiers.js';
 
-function check(ok, message) {
+function check(ok:unknown, message:string): asserts ok {
   if (!ok) throw Error(message);
 }
-const plain = x => x && Object.getPrototypeOf(x) === Object.prototype;
-const natural = x => Number.isSafeInteger(x) && x >= 0;
-function exact(object, required, optional = []) {
+const plain = <T,>(x:T): x is NonNullable<T> => !!x && Object.getPrototypeOf(x) === Object.prototype;
+const natural = (x:number|undefined): x is number => Number.isSafeInteger(x) && x! >= 0;
+function exact(object:object, required:string[], optional:string[] = []) {
   const fields = [...required,...optional];
   check(plain(object) && required.every(key => Object.hasOwn(object,key)) &&
     Object.keys(object).every(key => fields.includes(key)), 'Unexpected or missing fee policy fields');
 }
 
-export function validatePolicy(policy, owner) {
+export function validatePolicy(policy:Records.FeePolicy, owner:string) {
   check(plain(policy),'Invalid fee policy');
   switch (policy.mode) {
     case 'creator':
@@ -54,7 +54,7 @@ export function validatePolicy(policy, owner) {
   }
 }
 
-export function initialFeeState(action, owner) {
+export function initialFeeState(action:Records.Instruction<'createToken'>, owner:string) {
   const {tiered = false, feePolicy = {mode:'creator'}} = action;
   const creatorFeeBps = feeRate(action.creatorFeeBps);
   check(typeof tiered === 'boolean' && (!tiered || creatorFeeBps === 0),
@@ -66,7 +66,7 @@ export function initialFeeState(action, owner) {
   };
 }
 
-export function checkedRate(pool, action) {
+export function checkedRate(pool:Records.Pool, action:{maxCreatorFeeMilliPct?:number}) {
   const rate = creatorFeeMilliPct(pool);
   if (pool.tiered) {
     const ceiling = action.maxCreatorFeeMilliPct;
@@ -78,7 +78,7 @@ export function checkedRate(pool, action) {
   return rate;
 }
 
-function pay(token, credit, address, amount) {
+function pay(token:Records.Token, credit:Records.Credit, address:string, amount:number) {
   if (!amount) return;
   const total = (token.feePaid[address] ?? 0) + amount;
   check(natural(total),'Cumulative recipient fee limit reached');
@@ -86,7 +86,7 @@ function pay(token, credit, address, amount) {
   credit(address,amount);
 }
 
-export function collectFee(token, amount, feeMilliPct, height, txId, credit) {
+export function collectFee(token:Records.Token, amount:number, feeMilliPct:number, height:number, txId:string, credit:Records.Credit) {
   if (!amount) return;
   check(natural(token.creatorFees + amount), 'Cumulative creator fee limit reached');
   token.creatorFees += amount;
@@ -120,11 +120,11 @@ export function collectFee(token, amount, feeMilliPct, height, txId, credit) {
 
 // The first boundary records ownership. Later boundaries use the lesser of
 // previous and current wallet balances. The pool reserve is never a wallet.
-export function settleHolders(state, credit) {
+export function settleHolders(state:Records.LedgerState, credit:Records.Credit) {
   if (state.height % EPOCH_LENGTH) return;
   for (const token of Object.values<Records.Token>(state.tokens)) {
     if (token.feePolicy.mode !== 'holders') continue;
-    const next = {}, weights = [];
+    const next:Record<string,number> = {}, weights:[string,number][] = [];
     let totalWeight = 0;
     for (const [address,balance] of Object.entries(token.balances)) {
       if (!balance || address === state.treasury) continue;
@@ -152,9 +152,9 @@ export function settleHolders(state, credit) {
 
 // Return native value held outside account balances. Cumulative payouts are
 // receipts only, and counting them twice would inflate the supply check.
-export function checkFeeState(state, token, pool) {
+export function checkFeeState(state:Records.LedgerState, token:Records.Token, pool:Records.Pool|undefined) {
   const {tiered,creatorFeeBps,creatorFees,feePaid,feeVault,feePolicy,holderSnapshot,lastFee,lastPayout} = token;
-  const valid = value => check(value,'Creator fee invariant failed');
+  const valid = (value:unknown) => check(value,'Creator fee invariant failed');
   valid(typeof tiered === 'boolean' && natural(creatorFeeBps) && creatorFeeBps <= 500 &&
     (!tiered || creatorFeeBps === 0) && natural(creatorFees) && natural(feeVault) &&
     plain(feePaid) && plain(holderSnapshot));
@@ -181,7 +181,7 @@ export function checkFeeState(state, token, pool) {
     paid += value;
   }
   valid(paid + feeVault === creatorFees);
-  const validHeight = h => natural(h) && h > 0 && h <= state.height;
+  const validHeight = (h:number) => natural(h) && h > 0 && h <= state.height;
   valid(creatorFees ? plain(lastFee) && validHeight(lastFee.height) &&
     typeof lastFee.txId === 'string' && /^[A-F0-9]{64}$/.test(lastFee.txId) &&
     natural(lastFee.amount) && lastFee.amount > 0 && lastFee.amount <= creatorFees &&
@@ -190,7 +190,7 @@ export function checkFeeState(state, token, pool) {
   valid(paid ? plain(lastPayout) && validHeight(lastPayout.height) && natural(lastPayout.total) &&
     lastPayout.total > 0 && lastPayout.total <= paid && natural(lastPayout.recipients) &&
     lastPayout.recipients > 0 && lastPayout.recipients <= Object.keys(feePaid).length &&
-    (holders ? lastPayout.height%EPOCH_LENGTH === 0 : lastPayout.txId === lastFee.txId &&
-      lastPayout.total === lastFee.amount && lastPayout.height === lastFee.height) : lastPayout === null);
+    (holders ? lastPayout.height%EPOCH_LENGTH === 0 : lastPayout.txId === lastFee!.txId &&
+      lastPayout.total === lastFee!.amount && lastPayout.height === lastFee!.height) : lastPayout === null);
   return feeVault;
 }

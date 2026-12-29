@@ -11,15 +11,15 @@ import {envelopeSigner,HybridVerifier,FAST,signatureSize,parseEnvelope} from '..
 import {canonical,check} from '../network/protocol.mjs';
 
 const maxBytes=60_000;
-const hex=x=>typeof x==='string' && /^[0-9a-f]{64}$/.test(x);
-const positive=n=>Number.isSafeInteger(n)&&n>0;
-const validPort=n=>positive(n)&&n<65536;
+const hex=(x)=>typeof x==='string' && /^[0-9a-f]{64}$/.test(x);
+const positive=(n)=>typeof n==="number"&&Number.isSafeInteger(n)&&n>0;
+const validPort=(n)=>positive(n)&&n<65536;
 const exact=(value,keys)=>check(value && Object.getPrototypeOf(value)===Object.prototype &&
   Object.keys(value).length===keys.length && keys.every(k=>Object.hasOwn(value,k)), 'Unexpected webhook fields');
-const validSymbol=s=>typeof s==='string' && /^[A-Z][A-Z0-9]{1,11}$/.test(s);
+const validSymbol=(s)=>typeof s==='string' && /^[A-Z][A-Z0-9]{1,11}$/.test(s);
 const path='/oth/events';
 const json='application/json';
-const digest=value=>createHash('sha3-256').update(canonical(value)).digest('hex');
+const digest=(value)=>createHash('sha3-256').update(canonical(value)).digest('hex');
 const bytes=(kind,value)=>Buffer.from('OTH/webhook/v1/'+kind+'\0'+canonical(value));
 const fields=['eventId','txId','index','height','blockHash','from','operator','to','amount','assetId','symbol','kind','memo'];
 const eventTypes=new Set(['transfer','relay','multiTransfer','sendName','requestPay','sendToken','transferFromToken']);
@@ -33,7 +33,7 @@ function settings(config,inbox) {
     typeof key==='string' && keyVersion(key)===FAST && addressFromPublicKey(key)!==recipient),
     'Use two distinct dedicated suite 04 webhook keys separate from the merchant address');
   // Require separate authorities for delivery and acknowledgement.
-  const components=key=>parseEnvelope(Buffer.from(key,'base64'),'publicKey',FAST).parts;
+  const components=(key)=>parseEnvelope(Buffer.from(key,'base64'),'publicKey',FAST).parts;
   const peer=components(remote);
   check(components(local.publicKey).every((part,i)=>!Buffer.from(part).equals(peer[i])),
     'Webhook identities must use independent key components');
@@ -87,7 +87,7 @@ function openStorage(file,channel) {
       db.prepare('INSERT INTO webhook VALUES (?)').run(channel);
       db.exec('COMMIT');
     }
-    check(db.prepare('PRAGMA quick_check').get().quick_check==='ok' &&
+    check(db.prepare('PRAGMA quick_check').get()?.quick_check==='ok' &&
       db.prepare('SELECT channel FROM webhook').get()?.channel===channel,'Wrong or damaged merchant inbox');
     return db;
   } catch(error) { db.close(); throw error; }
@@ -207,7 +207,7 @@ function sendLocal(port,packet) {
 
 // The persistent deposit journal doubles as a replayable outbox. A fresh
 // relay begins at entry zero and the merchant's inbox deduplicates by leg.
-export function merchantRelay({index=undefined,reader=undefined,port,...config}) {
+export function merchantRelay({index,reader,port,...config}) {
   check(validPort(port),'Use a destination port on IPv4 loopback');
   const {policy,channel,signer,verifier}=settings(config,false);
   let after=0, active=false;
@@ -259,7 +259,7 @@ export function merchantRelay({index=undefined,reader=undefined,port,...config})
         const result=await flush();
         wait=result.more?0:interval;
       } catch(error) {
-        await onError(error);
+        await onError(error instanceof Error?error:Error("Merchant scan failed"));
         wait=Math.min(60_000,Math.max(interval,wait*2));
       }
       if(wait && !signal.aborted)await pause(wait,undefined,{signal}).catch(e=>{if(e.name!=='AbortError')throw e});

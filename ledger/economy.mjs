@@ -12,8 +12,8 @@ export const REWARD_RESERVE = 50_000_000 * UNIT;
 export const EPOCH_REWARD = 25 * UNIT;
 export const RELAY_FEE = 1_000;
 const expect = (ok, message) => { if (!ok) throw new Error(message); };
-const units = n => Number.isSafeInteger(n) && n >= 0;
-const weight = v => v.selfStake + v.active;
+const units = (n) => Number.isSafeInteger(n) && n >= 0;
+const weight = (v) => v.selfStake + v.active;
 
 export function installEconomy(state, keys = []) {
   expect(Array.isArray(keys), 'Supply validator keys');
@@ -87,7 +87,7 @@ export function beginBlock(state) {
   const p = e.participation;
   const enabled = p?.start != null && e.epoch >= p.start;
   const attended = enabled ? new Set(p.members) : null;
-  const eligible = id => !attended || attended.has(id);
+  const eligible = (id) => !attended || attended.has(id);
   if (p) {
     // Use the common boundary input before disjoint transfer lanes execute.
     // Preserve the closing epoch's membership for settlement and expire
@@ -172,7 +172,7 @@ function checkedVote(record, id, key, size) {
   let block;
   try { block = JSON.parse(record); } catch { throw Error('Expected a signed block in JSON'); }
   const {height, prevHash, timestamp, stateRoot, txs, hash, votes} = block ?? {};
-  const hex = x => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
+  const hex = (x) => typeof x === 'string' && /^[a-f0-9]{64}$/.test(x);
   expect(Number.isSafeInteger(height) && height > 0 && Number.isSafeInteger(timestamp) && timestamp > 0 &&
     hex(prevHash) && hex(stateRoot) && hex(hash) && Array.isArray(txs) && Array.isArray(votes) &&
     votes.length <= size, 'Malformed signed block');

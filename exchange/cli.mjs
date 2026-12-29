@@ -64,4 +64,4 @@ async function main(argv) {
   } finally { index.close() }
 }
 try { await main(process.argv.slice(2)) }
-catch(error) { console.error(error.message); process.exitCode=1 }
+catch(error) { console.error(error instanceof Error?error.message:String(error)); process.exitCode=1 }

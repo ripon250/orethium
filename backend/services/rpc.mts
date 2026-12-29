@@ -1,16 +1,28 @@
+import type {ReadNetwork} from './http.mjs';
+import type {Block} from '../network/protocol.mjs';
+import type {DevState} from '../records.mjs';
+type RpcId = number|string|null;
+type ContractQuery = {id?:string;code?:string;input?:number};
+type RpcNet = ReadNetwork & {blocks?():Block[]};
+type RpcParams = ContractQuery & {height?:number,address?:string} & Record<string,unknown>;
+interface RpcRequest {jsonrpc?:string;method?:string;id?:RpcId;params?:RpcParams}
+type Catalog = ReturnType<typeof import('./catalog.mjs').openCatalog>;
+type Views = ReturnType<typeof import('./connect.mjs').integrationViews>;
+type BlindJobs = ReturnType<typeof import('./blind-jobs.mjs').createBlindJobs>;
+type Mutate=(path:string,data:RpcParams)=>Promise<unknown>;
 import {integrationMethod} from './connect.mjs';
 import {catalogMethod} from './catalog.mjs';
 import { validAddress } from '../ledger/index.mjs';
 import { inspect, deploy, call } from '../runtime/index.mjs';
 import { createHash } from 'node:crypto';
 import { blindMethod } from './blind-jobs.mjs';
-function checkContract(state, data) {
+function checkContract(state:Pick<DevState,"contracts">, data:ContractQuery) {
   const record = typeof data.id==='string' && Object.hasOwn(state.contracts, data.id) ? state.contracts[data.id] : null;
   if (!record) throw Error('Unknown program ID');
   // Only omission requests ledger inspection. An empty or invalid submission
   // must fail the same module validation as any other caller-supplied bytes.
   const supplied = Object.hasOwn(data,'code');
-  const code = supplied ? data.code : record.code;
+  const code = supplied ? data.code! : record.code;
   const id = deploy({}, record.owner, code, record.name);
   const matches = id === record.id && code === record.code;
   const details = inspect(code);
@@ -27,9 +39,9 @@ function checkContract(state, data) {
   }
   return report;
 }
-async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrations) {
-  const error = (code, message, id = null) => ({ jsonrpc: '2.0', error: { code, message }, id });
-  async function run(req) {
+async function rpcBatch(input:RpcRequest|RpcRequest[], net:RpcNet, status:()=>object, mutate:Mutate|null, blindJobs:BlindJobs|null, catalog:Catalog|null, integrations:Views|null) {
+  const error = (code:number, message:string, id:RpcId = null) => ({ jsonrpc: '2.0', error: { code, message }, id });
+  async function run(req:RpcRequest) {
     if (
       !req ||
       typeof req !== 'object' ||
@@ -53,7 +65,7 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
       catch (e) {
         const allowed = ['Wrong network or stale tip','Blind proof queue full','Repeated job nonce',
           'Unknown or expired job','Verified result unavailable','Blind proof service unavailable'];
-        return error(-32602,allowed.includes(e.message) ? e.message : 'Invalid confidential envelope',id);
+        return error(-32602,e instanceof Error && allowed.includes(e.message) ? e.message : 'Invalid confidential envelope',id);
       }
     }
     if (!params || Array.isArray(params) || typeof params !== 'object')
@@ -62,7 +74,7 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
     try {
       if(Array.isArray(input)&&input.length>1&&['oth_block','oth_transaction','oth_publication','oth_receipt'].includes(method))
         throw Error('Request one full record per call');
-      if(integrationMethod(method)&&integrations)result=integrations.query(method,params);
+      if(integrationMethod(method)&&integrations)result=integrations.query(method,params as Record<string,string|number>);
       else if(catalogMethod(method)&&catalog)result=catalog.query(method,params);
       else switch (method) {
         case 'oth_status':
@@ -72,9 +84,9 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
           result = net.performance();
           break;
         case 'oth_block':
-          if (!Number.isSafeInteger(params.height) || params.height < 0)
+          if (!Number.isSafeInteger(params.height) || params.height! < 0)
             throw Error('Expected a height');
-          result = net.block(params.height) ?? null;
+          result = net.block(params.height!) ?? null;
           break;
         case 'oth_transaction':
           if (typeof params.id!=='string'||!/^[a-f0-9]{64}$/i.test(params.id)) throw Error('Expected a transaction ID');
@@ -84,8 +96,8 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
             if(record)result=record;
             break;
           }
-          for (const b of net.blocks()) {
-            const tx = b.txs.find((t) => t.id === params.id.toUpperCase());
+          for (const b of net.blocks!()) {
+            const tx = b.txs.find((t) => t.id === params.id!.toUpperCase());
             if (tx) {
               result = { transaction: tx, height: b.height, hash: b.hash };
               break;
@@ -104,14 +116,14 @@ async function rpcBatch(input, net, status, mutate, blindJobs, catalog, integrat
           break;
         case 'oth_simulate':
         case 'oth_submit':
-          result = await mutate('/api/' + method.slice(4), params);
+          result = await mutate!('/api/' + method.slice(4), params);
           break;
         default:
           return id === undefined ? null : error(-32601, 'Method not found', id);
       }
       return id === undefined ? null : { jsonrpc: '2.0', id, result };
     } catch (e) {
-      return id === undefined ? null : error(-32602, String(e.message).slice(0, 180), id);
+      return id === undefined ? null : error(-32602, String(e instanceof Error ? e.message : "Invalid RPC request").slice(0, 180), id);
     }
   }
   if (!Array.isArray(input)) return run(input);

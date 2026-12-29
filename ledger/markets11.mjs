@@ -3,18 +3,18 @@
 import {creatorFeeMilliPct} from '../web/tiers.js';
 import {collectFee} from './fee-policy.mjs';
 import {validAddress} from './signatures.mjs';
-const requireThat=(ok,reason)=>{if(!ok)throw Error(reason)};
-const positive=n=>Number.isSafeInteger(n)&&n>0;
-const amount=n=>positive(n)&&n<=1_000_000_000_000_000;
-const validId=id=>typeof id==='string'&&/^[A-F0-9]{64}$/.test(id);
-const cap=n=>Number.isSafeInteger(n)&&n>=0&&n<=5000;
-const expires=(a,state)=>Number.isSafeInteger(a.expiresAt)&&a.expiresAt>state.timestamp&&a.expiresAt-state.timestamp<=30*86400000;
+const requireThat =(ok,reason)=>{if(!ok)throw Error(reason)};
+const positive=(n) =>Number.isSafeInteger(n)&&n>0;
+const amount=(n) =>positive(n)&&n<=1_000_000_000_000_000;
+const validId=(id) =>typeof id==='string'&&/^[A-F0-9]{64}$/.test(id);
+const cap=(n) =>Number.isSafeInteger(n)&&n>=0&&n<=5000;
+const expires=(a, state) =>Number.isSafeInteger(a.expiresAt)&&a.expiresAt>state.timestamp&&a.expiresAt-state.timestamp<=30*86400000;
 function market(state,symbol){
   requireThat(typeof symbol==='string'&&Object.hasOwn(state.pools,symbol),'Choose a listed market');
   return [state.pools[symbol],state.tokens[symbol]];
 }
-const floor=(a,b,c)=>Number(BigInt(a)*BigInt(b)/BigInt(c));
-const ceiling=(a,b,c)=>Number((BigInt(a)*BigInt(b)+BigInt(c)-1n)/BigInt(c));
+const floor=(a, b, c) =>Number(BigInt(a)*BigInt(b)/BigInt(c));
+const ceiling=(a, b, c) =>Number((BigInt(a)*BigInt(b)+BigInt(c)-1n)/BigInt(c));
 export function positionQuote(pool,shares,add){
   requireThat(positive(shares),'Invalid liquidity units');
   const supply=pool.positions?.total??1_000_000;

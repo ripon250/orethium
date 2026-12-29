@@ -151,43 +151,60 @@ pub fn execute(password: &[u8], input: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes_gcm::aead::AeadInPlace;
+    use aes_gcm::aead::{AeadCore, AeadInPlace, OsRng, rand_core::RngCore};
     use orethium_local::verify_transaction;
 
-    fn fixture() -> serde_json::Value {
-        let seed = [42; SEED_BYTES];
-        let from = key_from_seed(&seed).unwrap().address().unwrap();
-        let to = key_from_seed(&[77; SEED_BYTES]).unwrap().address().unwrap();
-        let mut key = [0u8; 32];
-        pbkdf2::pbkdf2_hmac::<Sha256>(b"test only", &[5; 16], 600_000, &mut key);
-        let mut bytes = seed.to_vec();
-        Aes256Gcm::new_from_slice(&key)
+    fn random_bytes<const N: usize>() -> Zeroizing<[u8; N]> {
+        let mut bytes = Zeroizing::new([0; N]);
+        OsRng.try_fill_bytes(&mut bytes[..]).unwrap();
+        bytes
+    }
+
+    fn fixture() -> (serde_json::Value, Zeroizing<String>) {
+        let password = Zeroizing::new(BASE64.encode(&random_bytes::<24>()[..]));
+        let salt = random_bytes::<16>();
+        let iv = Aes256Gcm::generate_nonce(&mut OsRng);
+        let seed = random_bytes::<SEED_BYTES>();
+        let from = key_from_seed(&seed[..]).unwrap().address().unwrap();
+        let to = key_from_seed(&random_bytes::<SEED_BYTES>()[..])
             .unwrap()
-            .encrypt_in_place(Nonce::from_slice(&[9; 12]), AAD, &mut bytes)
+            .address()
             .unwrap();
-        json!([{"format": FORMAT,"address":from,"salt":BASE64.encode(&[5;16]),"iv":BASE64.encode(&[9;12]),"data":BASE64.encode(&bytes)},
+        let mut key = Zeroizing::new([0u8; 32]);
+        pbkdf2::pbkdf2_hmac::<Sha256>(password.as_bytes(), &salt[..], 600_000, &mut key[..]);
+        let mut bytes = Zeroizing::new(Vec::with_capacity(SEED_BYTES + 16));
+        bytes.extend_from_slice(&seed[..]);
+        Aes256Gcm::new_from_slice(&key[..])
+            .unwrap()
+            .encrypt_in_place(&iv, AAD, &mut *bytes)
+            .unwrap();
+        let request = json!([{"format": FORMAT,"address":from,"salt":BASE64.encode(&salt[..]),"iv":BASE64.encode(&iv),"data":BASE64.encode(&bytes)},
             {"format":"OTH-REQUEST-1","chainId":CHAIN_ID,"from":from,"nonce":5,
-             "action":{"type":"transfer","amount":1_000_029,"network":"1".repeat(64),"memo":"sample","to":to}}])
+             "action":{"type":"transfer","amount":1_000_029,"network":"1".repeat(64),"memo":"sample","to":to}}]);
+        (request, password)
     }
     #[test]
     fn approval_is_bound_to_every_byte_and_both_signatures() {
-        let payload = serde_json::to_vec(&fixture()).unwrap();
+        let (input, password) = fixture();
+        let payload = serde_json::to_vec(&input).unwrap();
         let review = execute(&[], &payload).unwrap();
         assert!(review[TOKEN..].starts_with(b"1.000029 OTH"));
         let mut signed = [&review[..TOKEN], &payload].concat();
-        let reply = execute(b"test only", &signed).unwrap();
+        let reply = execute(password.as_bytes(), &signed).unwrap();
         let parsed: serde_json::Value = serde_json::from_slice(&reply).unwrap();
         assert_eq!(parsed["format"], "OTH-SIGNED-1");
         assert_eq!(parsed["txs"][0]["nonce"], 5);
         verify_transaction(&parsed["txs"][0]).unwrap();
-        assert!(execute(b"incorrect", &signed).is_none());
+        let mut incorrect = password.clone();
+        incorrect.push('!');
+        assert!(execute(incorrect.as_bytes(), &signed).is_none());
         signed.push(b' ');
-        assert!(execute(b"test only", &signed).is_none());
-        assert!(execute(b"test only", &payload).is_none());
+        assert!(execute(password.as_bytes(), &signed).is_none());
+        assert!(execute(password.as_bytes(), &payload).is_none());
     }
     #[test]
     fn rejected_reviews_cannot_select_other_operations_or_keys() {
-        let input = fixture();
+        let (input, _) = fixture();
         for (path, value) in [
             ("/0/format", json!("OTH-LOCAL-2-3")),
             ("/1/action/type", json!("batch")),

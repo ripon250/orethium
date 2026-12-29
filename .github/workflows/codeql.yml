@@ -57,12 +57,17 @@ jobs:
           Invoke-WebRequest -Uri $uri -OutFile $pkg -MaximumRetryCount 3 -RetryIntervalSec 3
           # build.ps1 verifies the archive digest and Microsoft signatures before compilation.
           ./desktop/build.ps1 -NugetZip $pkg -Destination $build
+          $compiler = Join-Path $env:WINDIR 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
+          $bridge = Join-Path $env:RUNNER_TEMP 'BindingCheck.exe'
+          & $compiler /nologo /target:exe /out:$bridge rust\mobile\OthWallet.cs rust\mobile\tests\BindingCheck.cs
+          if ($LASTEXITCODE -ne 0) { throw 'Wallet binding compilation failed' }
 
       - name: Compile the iOS wallet and miner for the simulator
         if: matrix.language == 'swift'
         shell: bash
         run: |
           set -euo pipefail
+          xcrun swiftc -parse-as-library -emit-object -I rust/mobile rust/mobile/OthWallet.swift -o "$RUNNER_TEMP/OthWallet.o"
           xcodebuild -project wallets/ios/Orethium.xcodeproj -target Orethium -sdk iphonesimulator -configuration Debug ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -project miners/ios/OrethiumMiner.xcodeproj -target OrethiumMiner -sdk iphonesimulator -configuration Debug ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
 

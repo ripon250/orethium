@@ -37,6 +37,9 @@ jobs:
       - run: npm ci --ignore-scripts
       - run: cargo test --release --locked --manifest-path rust/Cargo.toml
       - run: cargo build --release --locked --manifest-path rust/Cargo.toml --bin oth --examples
+      - run: cargo test --release --locked --manifest-path rust/mobile/Cargo.toml --features android
+      - run: cargo test --release --locked --manifest-path rust/mobile/gpu/Cargo.toml
+      - run: node rust/node-interop.mjs rust/target/release/oth.exe
       - run: node rust/execution-interop.mjs rust/target/release/examples/native.exe
       - run: node rust/miner-interop.mjs rust/target/release/oth.exe
       - name: Require Rust validation in the live hybrid mesh

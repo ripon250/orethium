@@ -788,11 +788,18 @@ if ($LASTEXITCODE -ne 0) { throw 'History check failed' }`,
         note:'The verify command checks signed history. For independent native state execution, use validate with a trusted genesis pin on a compatible Suite 04 history.'
       },
       {
+        title:'Test a standalone Rust committee',
+        text:'The native validator runs separately from the web preview. Test both committee sizes in a disposable directory. The test sends signed OTH, stops the active proposer, checks that payments halt below quorum and replays each journal.',
+        lang:'PowerShell',code:`cargo build --locked --release --manifest-path rust/Cargo.toml --bin oth
+node rust/node-interop.mjs rust/target/release/oth.exe`,
+        note:'For persistent local seats, use the Build 17 operator guide. Keep the enrollment commitment offline. Never copy a voting identity into two running validators.'
+      },
+      {
         title:'Require agreement before signing',
-        text:'Build 16 can run an independent Rust verifier beside each local validator. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
+        text:'Build 17 can run an independent Rust verifier beside each local validator. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
         lang:'PowerShell',code:`$bin = Resolve-Path rust/target/release/oth.exe
 $env:OTH_RUST_SHA256 = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
-$env:OTH_DATA = Join-Path $PWD 'data-local-native16'
+$env:OTH_DATA = Join-Path $PWD 'data-local-native17'
 $env:OTH_RUST_VALIDATOR = '1'
 $env:OTH_TESTNET_PORT = '0'
 $env:OTH_PORT = '19848'
@@ -813,7 +820,7 @@ node tools/native-rpc.mjs $pin 19848 19779`,
         text:'Download the Rust tools for Windows or build locally. Export a pairing ticket in the mining dashboard and limit access to the file. The wallet keeps its signing keys. Start with two CPU threads. Stop with Ctrl+C and revoke pairing in the wallet.',
         lang:'PowerShell',code:`$pin = Read-Host 'Trusted genesis hash'
 & ./rust/target/release/oth.exe mine ./pair.json $pin 2`,
-        note:'Use proof for offline solo and pool jobs. The GPU commands prepare browser work and verify the result. See docs/BUILD-16.md for the complete workflow.'
+        note:'Use proof for offline solo and pool jobs. The GPU commands prepare browser work and verify the result. See docs/BUILD-17.md for the complete workflow.'
       },
       {
         title:'Reproduce cross-language checks',

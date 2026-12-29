@@ -1,6 +1,6 @@
 # Orethium Rust node tools
 
-The library supports offline signing, certified replay, native OTH execution and CPU mining. The CLI can also follow a pinned chain and submit candidate proofs to a previously paired local wallet. See the [Build 16 guide](../docs/BUILD-16.md) for instructions, supported actions and limits. Legacy compatibility APIs remain separate from the Suite 04 validator and replica.
+Build 17 includes a standalone loopback validator network, durable vote journals, authenticated peer sessions, offline wallet bindings and a native GPU search tool. The library supports offline signing, certified replay, native OTH execution and CPU mining. The CLI can also follow a pinned chain and submit candidate proofs to a previously paired local wallet. See the [Build 17 guide](../docs/BUILD-17.md) for instructions, supported actions and limits. Legacy compatibility APIs remain separate from the Suite 04 validator and replica.
 
 ## Build and run
 

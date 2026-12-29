@@ -1,9 +1,18 @@
 //! Local validator client and offline transfer signing. Amounts are integer micro-OTH.
 
 pub mod execution;
+#[cfg(feature = "node")]
+mod journal;
+#[cfg(feature = "node")]
+mod mesh;
 pub mod miner;
+#[cfg(feature = "node")]
+pub mod node;
 pub mod rpc;
 mod transfer;
+#[cfg(feature = "node")]
+mod vault;
+pub mod wallet;
 pub use transfer::{HybridSigningKey, next_transaction_sequence, sign_transfer, signing_address};
 mod verify;
 pub use verify::validator;

@@ -28,14 +28,14 @@ struct Step {
 }
 
 fn main() -> Result<()> {
-    const MAX_INPUT: u64 = 8 * 1024 * 1024;
+    const MAX_INPUT: u64 = 16 * 1024 * 1024;
     let mut input = Vec::new();
     io::stdin()
         .lock()
         .take(MAX_INPUT + 1)
         .read_to_end(&mut input)?;
     if input.len() as u64 > MAX_INPUT {
-        return Err("Fixture exceeds 8 MiB".into());
+        return Err("Fixture exceeds 16 MiB".into());
     }
     let fixture: Fixture = serde_json::from_slice(&input)?;
     let mut state = genesis(&fixture.treasury, &fixture.keys)?;

@@ -9,6 +9,12 @@ use std::{
 };
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
+  oth node init DIRECTORY SEATS BASE_PORT    Provision a separate four- or seven-seat local chain
+  oth node serve SEAT_DIRECTORY COMMITMENT  Run one standalone Rust validator and RPC server
+  oth node sign TREASURY_DIRECTORY COMMITMENT SEQUENCE ADDRESS MICRO_OTH  Offline test transfer
+  oth node inspect SEAT_DIRECTORY COMMITMENT  Replay the stopped validator archive
+  oth node submit PORT GENESIS_HASH         Read signed JSON on stdin and verify finality
+  Node keys require a private passphrase via standard input. See docs/BUILD-17.md.
   oth status [GENESIS_HASH]     Read chain status and committee size
   oth account ADDRESS [GENESIS_HASH]  Check an account without printing details
   oth account --show ADDRESS [GENESIS_HASH]  Show holdings on a private terminal
@@ -73,6 +79,8 @@ fn run() -> Result<()> {
     let command = args.first().map_or("help", String::as_str);
     let params = &args[args.len().min(1)..];
     match (command, params) {
+        #[cfg(feature = "node")]
+        ("node", args) => orethium_local::node::command(args)?,
         ("replica", [pin]) => orethium_local::validator::serve(pin)?,
         ("rpc", [pin, ports]) => orethium_local::rpc::serve(pin, ports)?,
         ("mine" | "proof" | "gpu-job" | "gpu-verify" | "gpu-return", args) => {

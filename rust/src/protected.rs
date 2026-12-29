@@ -9,6 +9,14 @@ use std::collections::BTreeMap;
 pub(crate) struct SafeKeys(BTreeMap<String, (String, String)>);
 
 impl SafeKeys {
+    /// Rehydrate an enrolled savings key from an authenticated parent ledger.
+    pub(crate) fn existing(id: &str, owner: &str, key: &str) -> Self {
+        Self(BTreeMap::from([(
+            id.to_owned(),
+            (owner.to_owned(), key.to_owned()),
+        )]))
+    }
+
     pub(crate) fn check(&mut self, tx: &Value, signer: &str, network: &str) -> Result<()> {
         let a = &tx["action"];
         let kind = match a["type"].as_str() {

@@ -2,8 +2,8 @@
 //! Bootstrap verifies the complete chain before appending to the existing journal.
 use crate::{
     Result,
-    archive::{HEADER_LEN, MAX_BLOCK, MAX_BLOCKS, frame, header, verify},
-    journal::Journal,
+    archive::{HEADER_LEN, MAX_BLOCK, MAX_BLOCKS, encode_block, frame, header, verify},
+    journal::{Journal, frames as codec},
     valid_hash,
     validator::Progress,
     vault::Enrollment,
@@ -17,7 +17,7 @@ use std::{
     path::Path,
 };
 
-pub fn export(journal: &mut Journal, path: &Path) -> Result<Value> {
+pub fn export(journal: &mut Journal, path: &Path, packed: bool) -> Result<Value> {
     let h = journal.progress()?;
     if h.height > MAX_BLOCKS {
         return Err("Devnet snapshot count exceeded".into());
@@ -29,12 +29,9 @@ pub fn export(journal: &mut Journal, path: &Path) -> Result<Value> {
         out.write_all(raw)?;
         Ok(())
     };
-    write(&header(&h))?;
+    write(&header(&h, packed))?;
     for height in 1..=h.height {
-        let bytes = serde_json::to_vec(&journal.block(height)?)?;
-        if bytes.len() > MAX_BLOCK {
-            return Err("Oversized archive entry".into());
-        }
+        let bytes = encode_block(&journal.block(height)?, packed)?;
         write(&(bytes.len() as u32).to_be_bytes())?;
         write(&bytes)?;
     }
@@ -63,7 +60,7 @@ pub fn import(journal: &mut Journal, cfg: &Enrollment, path: &Path, pin: &str) -
             return Err("Snapshot changed on disk".into());
         }
         if i as u64 >= local.height {
-            journal.commit(serde_json::from_slice(&raw)?)?;
+            journal.commit(serde_json::from_slice(&codec::unpack(&raw, MAX_BLOCK)?)?)?;
         }
     }
     journal.progress()

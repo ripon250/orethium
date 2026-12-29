@@ -2,12 +2,12 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=25000,
-    [ValidateRange(1024,65535)][int]$SitePort=20027,
+    [ValidateRange(1024,65519)][int]$BasePort=25100,
+    [ValidateRange(1024,65535)][int]$SitePort=20028,
     [ValidateRange(0,65535)][int]$ReaderPort=0,
     [ValidateRange(0,65535)][int]$GatewayPort=0,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-27'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-28'),
     [string]$Downloads,
     [string]$ManifestSHA256,
     [string]$Fund,

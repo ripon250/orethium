@@ -3,7 +3,7 @@
 //! and digest. A transport manifest is never an authority for either.
 use crate::{
     Result,
-    journal::require_suite04,
+    journal::{frames, require_suite04},
     valid_hash,
     validator::{Progress, Replica},
     vault::Enrollment,
@@ -19,17 +19,36 @@ use std::{
 };
 
 const MAGIC: &[u8] = b"OTH/SNAPSHOT/18\0";
+const PACKED_MAGIC: &[u8; MAGIC.len()] = b"OTH/SNAPSHOT/28\0";
 pub(crate) const HEADER_LEN: usize = MAGIC.len() + 136;
 pub(crate) const MAX_BLOCKS: u64 = 1_000_000;
 pub(crate) const MAX_BLOCK: usize = 4 * 1024 * 1024;
-pub(crate) fn header(h: &Progress) -> Vec<u8> {
+pub(crate) fn header(h: &Progress, packed: bool) -> Vec<u8> {
     [
-        MAGIC,
+        if packed {
+            PACKED_MAGIC.as_slice()
+        } else {
+            MAGIC
+        },
         h.genesis.as_bytes(),
         &h.height.to_be_bytes(),
         h.tip.as_bytes(),
     ]
     .concat()
+}
+
+// Snapshot 28 pins the deterministic V2 representation of each frame. Keep
+// both limits and exact canonical validation, including binary signatures.
+pub(crate) fn encode_block(block: &Value, packed: bool) -> Result<Vec<u8>> {
+    let bytes = serde_json::to_vec(block)?;
+    if bytes.len() > MAX_BLOCK {
+        return Err("Oversized archive entry".into());
+    }
+    if packed {
+        frames::pack(bytes)
+    } else {
+        Ok(bytes)
+    }
 }
 
 pub(crate) fn frame(file: &mut impl Read) -> Result<Vec<u8>> {
@@ -60,7 +79,8 @@ pub(crate) fn verify(
     file.read_exact(&mut bytes)?;
     let k = MAGIC.len() + 64;
     let count = u64::from_be_bytes(bytes[k..k + 8].try_into()?);
-    if !bytes.starts_with(MAGIC)
+    let packed = bytes.starts_with(PACKED_MAGIC);
+    if (!packed && !bytes.starts_with(MAGIC))
         || &bytes[MAGIC.len()..k] != cfg.pin.as_bytes()
         || local.is_some_and(|h| count < h.height)
         || count > MAX_BLOCKS
@@ -73,9 +93,13 @@ pub(crate) fn verify(
         let raw = frame(file)?;
         sum.update((raw.len() as u32).to_be_bytes());
         sum.update(&raw);
-        let block: Value = serde_json::from_slice(&raw)?;
+        let block: Value = if packed {
+            serde_json::from_slice(&frames::unpack(&raw, MAX_BLOCK)?)?
+        } else {
+            serde_json::from_slice(&raw)?
+        };
         require_suite04(&block)?;
-        if serde_json::to_vec(&block)? != raw {
+        if encode_block(&block, packed)? != raw {
             return Err("Noncanonical snapshot row".into());
         }
         let next = replica.commit(block)?;
@@ -86,7 +110,7 @@ pub(crate) fn verify(
     }
     let head = replica.progress()?;
     if file.read(&mut [0])? != 0
-        || bytes != header(&head)
+        || bytes != header(&head, packed)
         || HEXLOWER.encode(&sum.finalize()) != pin
     {
         return Err("Snapshot integrity check failed".into());
@@ -342,7 +366,10 @@ fn incremental(
     // A matching tip alone does not authenticate the exact vote certificates.
     // Hash the logical prefix including all frame lengths and the original
     // header. Reject even a valid alternative ordering of the base votes.
-    let mut prefix = Sha3_256::new().chain_update(header(&prior));
+    // Deltas always use the same format as the base. The authenticated
+    // prefix includes this marker, so mixed-format pairs fail closed.
+    let mut prefix =
+        Sha3_256::new().chain_update(header(&prior, new_header.starts_with(PACKED_MAGIC)));
     let mut count = 0;
     let mut bytes = header_len;
     let mut prefix_bytes = header_len;
@@ -485,6 +512,9 @@ mod tests {
 
     impl Archives {
         fn create() -> Result<Self> {
+            Self::create_with_format(false)
+        }
+        fn create_with_format(packed: bool) -> Result<Self> {
             let pay = HybridSigningKey::generate()?;
             let voters = (0..4)
                 .map(|_| HybridSigningKey::generate())
@@ -522,8 +552,10 @@ mod tests {
                     votes.push(json!({"id":id,"signature":BASE64.encode(&signature)}));
                 }
                 block["votes"] = Value::Array(votes);
-                history.extend_from_slice(&encode_record(&block)?);
-                let mut snapshot = header(&replica.commit(block)?);
+                let wire = encode_block(&block, packed)?;
+                history.extend_from_slice(&(wire.len() as u32).to_be_bytes());
+                history.extend_from_slice(&wire);
+                let mut snapshot = header(&replica.commit(block)?, packed);
                 snapshot.extend_from_slice(&history);
                 snapshots.push(snapshot);
             }
@@ -571,6 +603,19 @@ mod tests {
             }
             command(&argv)
         }
+    }
+
+    #[test]
+    fn packed_snapshot_delta_restores_exact_binary_certificate_frames() -> Result<()> {
+        let a = Archives::create_with_format(true)?;
+        a.run("delta", "new", Some("delta"))?;
+        a.run("check-delta", "delta", None)?;
+        a.run("expand", "delta", Some("expanded"))?;
+        assert_eq!(
+            fs::read(a.dir.join("new"))?,
+            fs::read(a.dir.join("expanded"))?
+        );
+        Ok(())
     }
 
     #[test]

@@ -281,7 +281,7 @@ impl Replica {
         {
             return Err("Invalid block link, height, timestamp or commitment".into());
         }
-        block.check_limits(4)
+        Ok(())
     }
 
     fn check_header(&self, block: &Block) -> Result<CheckedBody> {
@@ -289,6 +289,9 @@ impl Replica {
         if block.handoff.is_none() && self.prepared.as_ref().is_some_and(|p| p.matches(block)) {
             return Ok(CheckedBody::ExactPrepared);
         }
+        // A prepared body has already passed the same size rules. The exact
+        // comparison includes all transaction bytes and the current parent.
+        block.check_limits(4)?;
         Self::check_commitment(block)?;
         Ok(CheckedBody::Fresh)
     }
@@ -383,27 +386,9 @@ impl Replica {
         if block.handoff.is_none() && self.prepared.as_ref().is_some_and(|p| p.matches(&block)) {
             return Ok(result);
         }
-        // Only a bounded ordinary proposal from the elected peer reaches this
-        // point. Hash the immutable candidate in parallel with execution.
-        // Both checks must finish before caching, journaling or signing.
-        #[cfg(feature = "node")]
-        if block.handoff.is_none() && block.txs.len() >= 8 {
-            let next = std::thread::scope(|scope| -> Result<Value> {
-                let pending = std::thread::Builder::new()
-                    .stack_size(4 << 20)
-                    .spawn_scoped(scope, || Self::check_commitment(&block));
-                let Ok(task) = pending else {
-                    Self::check_commitment(&block)?;
-                    return self.execute(&block);
-                };
-                let next = self.execute(&block);
-                task.join()
-                    .map_err(|_| "Proposal hash worker interrupted")??;
-                next
-            })?;
-            self.prepared = Prepared::ordinary(block, next);
-            return Ok(result);
-        }
+        block.check_limits(4)?;
+        // Journal packing and signature checks already run concurrently.
+        // Check the body before spending CPU on the transaction list.
         Self::check_commitment(&block)?;
         let next = self.execute(&block)?;
         self.prepared = Prepared::ordinary(block, next);
@@ -448,6 +433,7 @@ impl Replica {
         block.hash = super::digest_canonical("BLOCK", &canonical);
         body["hash"] = json!(block.hash);
         self.check_position(&block)?;
+        block.check_limits(4)?;
         if block.handoff.is_some() && canonical != canonical_body(&block)? {
             return Err("Invalid operator handoff commitment".into());
         }

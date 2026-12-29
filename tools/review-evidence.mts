@@ -41,7 +41,7 @@ function round(file: string, pin: string, genesis: string, catalog: string) {
   fields(context, 'format build manifestSHA256 challenge issuedAt expiresAt proposedGenesisSHA256 artifactCatalogSHA256 reviewers');
   const {issuedAt, expiresAt, reviewers} = context;
   const now = Date.now();
-  check(context.format === 'OTH-REVIEW-1' && context.build === 27 && digest(context.challenge)
+  check(context.format === 'OTH-REVIEW-1' && context.build === 28 && digest(context.challenge)
     && time(issuedAt) && time(expiresAt) && issuedAt <= now && now < expiresAt
     && expiresAt - issuedAt <= maxWindow, 'Invalid review context or expiry');
   check(context.manifestSHA256 === manifest().sha256, 'Source manifest mismatch');
@@ -93,7 +93,7 @@ export function reviewEvidence(args: string[]) {
     check(digest(reportSHA256) && read(join(directory, id + '.report'), maxAttachment, true) === reportSHA256,
       'Review report digest mismatch');
     const summary = {contextSHA256:pin, id, role, reviewedAt, disposition, reportSHA256};
-    // Build 27 follows the documented one-byte domain separator. Recreate
+    // Build 28 follows the documented one-byte domain separator. Recreate
     // statements from the current pinned context, never accept both forms.
     const bytes = Buffer.from('OTH/REVIEW-EVIDENCE/1\0' + canonical(summary));
     return {summary, bytes};

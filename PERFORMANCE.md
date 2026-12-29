@@ -1,5 +1,16 @@
 # Build 24 local candidate
 
+## Build 28 measurement procedure
+
+Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-28.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
+
+~~~powershell
+node tools/native-rate.mjs PATH_TO_VERIFIED_BINARY 32 --size=32 --pipeline
+node rust/operator-interop.mjs PATH_TO_VERIFIED_BINARY --stake --soak
+node rust/operator-interop.mjs PATH_TO_VERIFIED_BINARY --stake --soak --seven
+~~~
+
+
 ## Build 25 measurements
 
 Compare two separately authenticated binaries using the same copy of tools/native-rate.mjs and the same host. Run each against fresh disposable validators. Record CPU load and repeat in alternating order before drawing capacity conclusions.

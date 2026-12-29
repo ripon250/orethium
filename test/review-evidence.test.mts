@@ -27,7 +27,7 @@ test('eight detached reviews bind exact files and source without approving a rel
     write('genesis', genesis);
     write('catalog', catalog);
     const now = Date.now();
-    const context = {format:'OTH-REVIEW-1', build:27, challenge:challenge(), issuedAt:now-60000,
+    const context = {format:'OTH-REVIEW-1', build:28, challenge:challenge(), issuedAt:now-60000,
       expiresAt:now+600000, proposedGenesisSHA256:hash(genesis), artifactCatalogSHA256:hash(catalog),
       reviewers, manifestSHA256:manifest().sha256};
     const pin = hash(JSON.stringify(context));

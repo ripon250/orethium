@@ -3,6 +3,8 @@
 #[cfg(feature = "node")]
 pub mod archive;
 #[cfg(feature = "node")]
+pub mod assurance;
+#[cfg(feature = "node")]
 pub mod cluster;
 #[cfg(feature = "node")]
 pub fn validator_applications(args: &[String]) -> Result<serde_json::Value> {

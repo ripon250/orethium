@@ -11,7 +11,7 @@ use crate::{
     verify::{verify_envelope, vote_message},
 };
 #[path = "frames.rs"]
-mod frames;
+pub(crate) mod frames;
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -27,12 +27,15 @@ pub(crate) fn require_suite04(candidate: &Value) -> Result<()> {
     require_transfers04(candidate["txs"].as_array().ok_or("Missing transactions")?)
 }
 pub(crate) fn require_transfers04(rows: &[Value]) -> Result<()> {
+    // Check the exact canonical envelope before dual signature validation.
     for tx in rows {
         for (field, size) in [("publicKey", 2001usize), ("signature", 38974usize)] {
             let wire = tx[field].as_str().ok_or("Expected signed transaction")?;
-            if wire.len() != size.div_ceil(3) * 4
-                || BASE64.decode(wire.as_bytes())?.first() != Some(&4)
-            {
+            if wire.len() != size.div_ceil(3) * 4 {
+                return Err("Invalid Suite 04 field length".into());
+            }
+            let bytes = crate::verify::decode64(wire)?;
+            if bytes.len() != size || bytes[0] != 4 {
                 return Err("Standalone operator requires Suite 04".into());
             }
         }
@@ -328,9 +331,34 @@ impl ReservedVote<'_> {
 }
 impl Journal {
     pub fn open(dir: &Path, seat: u8, cfg: &Enrollment) -> Result<Self> {
+        let key = format!("OTH_JOURNAL_PIN_{seat}");
+        let pin = match std::env::var(&key) {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => return Err(format!("Invalid {key}").into()),
+        };
+        Self::open_pinned(dir, seat, cfg, pin.as_deref())
+    }
+
+    /// A pin from a trusted stopped-seat inspection covers the exact chain
+    /// through that record, including any pending vote. Always replay from
+    /// genesis and validate newer records in full before permitting a vote.
+    fn open_pinned(dir: &Path, seat: u8, cfg: &Enrollment, pin: Option<&str>) -> Result<Self> {
         if seat == 0 || usize::from(seat) > cfg.transport_keys.len() {
             return Err("Invalid voting identity".into());
         }
+        let anchor: Option<[u8; 32]> = pin
+            .map(|s| -> Result<_> {
+                if !crate::valid_hash(s) {
+                    return Err("Expected a lowercase SHA3-256 journal pin".into());
+                }
+                let mut bytes = [0; 32];
+                data_encoding::HEXLOWER
+                    .decode_mut(s.as_bytes(), &mut bytes)
+                    .map_err(|e| e.error)?;
+                Ok(bytes)
+            })
+            .transpose()?;
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -353,8 +381,10 @@ impl Journal {
         let mut permit: Option<Value> = None;
         let mut blocks = Vec::new();
         let mut recent = Recent::new();
+        let mut anchored = anchor.is_none();
         loop {
             let head = log.cursor();
+            anchored |= anchor == Some(head.checksum);
             let Some(entry) = log.next()? else {
                 break;
             };
@@ -403,6 +433,11 @@ impl Journal {
                     permit = None;
                 }
             }
+        }
+        if !anchored {
+            return Err(
+                "Journal does not contain the trusted checkpoint. Check for rollback.".into(),
+            );
         }
         Ok(Self {
             replica,
@@ -485,6 +520,10 @@ impl Journal {
     }
     pub fn progress(&self) -> Result<Progress> {
         self.reader()?.progress()
+    }
+    pub(crate) fn pin(&self) -> Result<String> {
+        self.reader()?;
+        Ok(data_encoding::HEXLOWER.encode(&self.log.checksum))
     }
     pub(crate) fn propose(
         &mut self,
@@ -815,6 +854,76 @@ mod tests {
     }
 
     #[test]
+    fn trusted_journal_pin_covers_reservations_and_detects_whole_record_rollback() -> Result<()> {
+        let f = Fixture::new()?;
+        let baseline = fs::read(f.path())?;
+        let open = |pin: &str| Journal::open_pinned(&f.dir, 1, &f.cfg, Some(pin));
+        let mut journal = f.open()?;
+        let genesis = journal.pin()?;
+        let proposal = f.proposal(1)?;
+        let vote = journal.vote(&f.voters[0], 1, LIVE, &[], &proposal, 1)?;
+        let lock = journal.pin()?;
+        drop(journal);
+        let reserved = fs::read(f.path())?;
+        assert_ne!(lock, genesis);
+        let mut recovered = open(&lock)?;
+        assert_eq!(recovered.pending(), Some(&proposal));
+        let block = f.certify(&proposal, vote)?;
+        recovered.commit(block.clone())?;
+        let final_pin = recovered.pin()?;
+        drop(recovered);
+        assert_ne!(lock, final_pin);
+        for pin in [&genesis, &lock, &final_pin] {
+            let mut replay = open(pin)?;
+            assert_eq!(replay.block(1)?, block);
+            assert_eq!(replay.pin()?, final_pin);
+        }
+        for pin in ["", "abc", &"A".repeat(64), &"0".repeat(64)] {
+            assert!(open(pin).is_err());
+        }
+        // Both files contain a valid prefix and no truncated frames.
+        // A newer offline checkpoint must still prevent signing.
+        for earlier in [&baseline, &reserved] {
+            fs::write(f.path(), earlier)?;
+            assert!(open(&final_pin).is_err());
+            assert_eq!(fs::read(f.path())?, *earlier);
+        }
+        fs::write(f.path(), baseline)?;
+        assert!(open(&lock).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn suite_preflight_requires_exact_hybrid_field_lengths_and_canonical_padding() -> Result<()> {
+        let tx = Fixture::new()?.payment.clone();
+        require_transfers04(std::slice::from_ref(&tx))?;
+        for (field, size) in [("publicKey", 2001), ("signature", 38974)] {
+            let mut body = tx.clone();
+            let mut bytes = vec![4u8; size];
+            bytes[0] = 3;
+            body[field] = json!(BASE64.encode(&bytes));
+            assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+            bytes[0] = 4;
+            if size == 2001 {
+                bytes.pop();
+            } else {
+                bytes.push(4);
+            }
+            body[field] = json!(BASE64.encode(&bytes));
+            assert_eq!(
+                body[field].as_str().unwrap().len(),
+                tx[field].as_str().unwrap().len()
+            );
+            assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+            let mut wire = tx[field].as_str().unwrap().to_owned();
+            wire.replace_range(4..8, "AA==");
+            body[field] = json!(wire);
+            assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn missing_or_foreign_journal_is_never_initialized_on_open() -> Result<()> {
         let f = Fixture::new()?;
         let header = fs::read(f.path())?;
@@ -1142,6 +1251,83 @@ mod tests {
     }
 
     #[test]
+    fn packed_snapshot_is_smaller_and_authenticated_before_any_bootstrap_write() -> Result<()> {
+        use crate::{archive, node::checkpoint};
+        let f = Fixture::new()?;
+        let mut source = f.open()?;
+        let mut blocks = vec![];
+        for n in 1..=2 {
+            let head = source.progress()?;
+            let tx = f.treasury.sign_transfer(
+                f.cfg.genesis["network"].as_str().unwrap(),
+                n,
+                &f.voters[0].address()?,
+                42,
+                "Packed archive",
+            )?;
+            let p = source.propose(&head, &[tx], None, n)?;
+            let vote = source.vote(&f.voters[0], head.leader_order[0], LIVE, &[], &p, n)?;
+            let block = f.certify(&p, vote)?;
+            source.commit(block.clone())?;
+            blocks.push(block);
+        }
+        let head = source.progress()?;
+        let path = f.dir.join("packed");
+        let original = f.dir.join("original");
+        let reported = checkpoint::export(&mut source, &path, true)?;
+        checkpoint::export(&mut source, &original, false)?;
+        assert!(checkpoint::export(&mut source, &path, true).is_err());
+        let archive = fs::read(&path)?;
+        let legacy = fs::read(&original)?;
+        assert!(archive.len() * 100 < legacy.len() * 76);
+        let pin = HEXLOWER.encode(&Sha3_256::digest(&archive));
+        assert_eq!(reported["digest"], pin);
+        let child = f.dir.join("receiver");
+        fs::create_dir(&child)?;
+        initialize(&child, 2, &f.cfg.commitment()?)?;
+        let mut dest = Journal::open(&child, 2, &f.cfg)?;
+        let before = dest.log.offset;
+        let invalid = f.dir.join("invalid");
+        for field in ["votes", "txs"] {
+            for offset in [1, 38973] {
+                let mut edited = blocks.clone();
+                mutate_signature(&mut edited[1][field][0], offset)?;
+                let mut bad = archive::header(&head, true);
+                for row in edited {
+                    let wire = archive::encode_block(&row, true)?;
+                    bad.extend_from_slice(&(wire.len() as u32).to_be_bytes());
+                    bad.extend_from_slice(&wire);
+                }
+                let digest = HEXLOWER.encode(&Sha3_256::digest(&bad));
+                fs::write(&invalid, &bad)?;
+                assert!(checkpoint::import(&mut dest, &f.cfg, &invalid, &digest).is_err());
+                assert_eq!(dest.log.offset, before);
+                assert_eq!(dest.progress()?.height, 0);
+            }
+        }
+        // A sound digest over the wrong encoding must still be rejected.
+        for (mut bytes, packed) in [(archive.clone(), false), (legacy, true)] {
+            bytes[..archive::HEADER_LEN].copy_from_slice(&archive::header(&head, packed));
+            let digest = HEXLOWER.encode(&Sha3_256::digest(&bytes));
+            fs::write(&invalid, &bytes)?;
+            assert!(checkpoint::import(&mut dest, &f.cfg, &invalid, &digest).is_err());
+            assert_eq!(dest.log.offset, before);
+        }
+        let actual = checkpoint::import(&mut dest, &f.cfg, &path, &pin)?;
+        assert_eq!(actual.tip, head.tip);
+        drop(dest);
+        let mut replay = Journal::open(&child, 2, &f.cfg)?;
+        assert_eq!(replay.block(1)?, blocks[0]);
+        assert_eq!(replay.block(2)?, blocks[1]);
+        drop(replay);
+        for file in [path, original, invalid, child.join("votes.oth")] {
+            fs::remove_file(file)?;
+        }
+        fs::remove_dir(child)?;
+        Ok(())
+    }
+
+    #[test]
     fn signed_snapshot_transport_replays_before_writing_and_never_overwrites() -> Result<()> {
         use crate::archive;
         let f = Fixture::new()?;
@@ -1152,7 +1338,7 @@ mod tests {
         let certificate = journal.block(1)?;
         let snapshot = |block: &Value| -> Result<Vec<u8>> {
             let raw = serde_json::to_vec(block)?;
-            let mut bytes = archive::header(&head);
+            let mut bytes = archive::header(&head, false);
             bytes.extend_from_slice(&(raw.len() as u32).to_be_bytes());
             bytes.extend_from_slice(&raw);
             Ok(bytes)

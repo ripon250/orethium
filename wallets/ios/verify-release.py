@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import getpass
 import hashlib
 import json
 from pathlib import Path
@@ -10,6 +11,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import warnings
 from datetime import datetime, timedelta, timezone
 
 APPS = {
@@ -17,6 +19,8 @@ APPS = {
     "miner": ("dev.orethium.phoneminer", "OrethiumMiner"),
 }
 TEAM_KEY = "com.apple.developer.team-identifier"
+DEVICE_ID = re.compile(r"(?:[0-9A-Fa-f]{40}|[0-9A-Fa-f]{8}-[0-9A-Fa-f]{16})")
+MINER_ATS = {"NSExceptionDomains": {"127.0.0.1": {"NSExceptionAllowsInsecureHTTPLoads": True}}}
 WALLET_UI = frozenset({
     "index.html", "wallet.js", "wallet.css", "oth.png", "mark.svg",
     "plex-400.woff2", "plex-700.woff2", "OFL.txt", "THIRD-PARTY.txt",
@@ -51,15 +55,21 @@ def check_assets(kind: str, app: Path, source: Path) -> None:
 
 
 def check_policy(kind: str, team: str, pin: str, info: dict, rights: dict, profile: dict,
-                 leaf: bytes, now: datetime) -> None:
+                 leaf: bytes, now: datetime, device: str | None = None) -> None:
     bundle, program = APPS[kind]
     identity = team + "." + bundle
     expected = {
-        "CFBundleIdentifier": bundle, "CFBundleVersion": "27",
+        "CFBundleIdentifier": bundle, "CFBundleVersion": "28",
         "CFBundleShortVersionString": "0.11.0", "CFBundleExecutable": program,
         "CFBundlePackageType": "APPL", "CFBundleSupportedPlatforms": ["iPhoneOS"],
     }
     require(all(info.get(k) == v for k, v in expected.items()), "Wrong application or build")
+    require(info.get("NSAppTransportSecurity", {}) == (MINER_ATS if kind == "miner" else {}),
+            "Unexpected transport policy")
+    require(not any(info.get(key) for key in (
+        "UIBackgroundModes", "CFBundleURLTypes", "NSExtension",
+        "UIFileSharingEnabled", "LSSupportsOpeningDocumentsInPlace",
+    )), "Unexpected background execution, external entry point or file sharing")
     require(re.fullmatch(r"[A-Z0-9]{10}", team) is not None and digest(leaf) == pin,
             "Unexpected team or signing certificate")
     require(profile.get("TeamIdentifier") == [team] and
@@ -68,8 +78,15 @@ def check_policy(kind: str, team: str, pin: str, info: dict, rights: dict, profi
             leaf in profile.get("DeveloperCertificates", []), "Provisioning identity mismatch")
     require(profile["CreationDate"] <= now < profile["ExpirationDate"],
             "Provisioning validity window mismatch")
-    require(isinstance(profile.get("ProvisionedDevices"), list) and profile["ProvisionedDevices"]
-            and not profile.get("ProvisionsAllDevices", False), "Require a registered-device profile")
+    registered = profile.get("ProvisionedDevices")
+    require(isinstance(registered, list) and registered and
+            all(isinstance(i, str) and DEVICE_ID.fullmatch(i) for i in registered) and
+            len(set(i.upper() for i in registered)) == len(registered) and
+            not profile.get("ProvisionsAllDevices", False), "Require a registered-device profile")
+    if device is not None:
+        require(DEVICE_ID.fullmatch(device) is not None and
+                any(i.upper() == device.upper() for i in registered),
+                "Device missing from this provisioning profile")
     for settings in (profile["Entitlements"], rights):
         require(settings.get("application-identifier") == identity and
                 settings.get(TEAM_KEY) == team and settings.get("get-task-allow", False) is False,
@@ -85,7 +102,8 @@ def apple(*args: str) -> bytes:
                           env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"}).stdout
 
 
-def verify(kind: str, path: Path, source: Path, team: str, pin: str) -> dict:
+def verify(kind: str, path: Path, source: Path, team: str, pin: str,
+           check_device: bool = False) -> dict:
     require(sys.platform == "darwin", "Signed applications require macOS verification tools")
     require(re.fullmatch(r"[A-Z0-9]{10}", team) is not None and
             re.fullmatch(r"[0-9a-f]{64}", pin) is not None, "Invalid team or SHA-256 pin")
@@ -109,19 +127,31 @@ def verify(kind: str, path: Path, source: Path, team: str, pin: str) -> dict:
     info = plistlib.loads(payload(app / "Info.plist"))
     rights = plistlib.loads(apple(codesign, "--display", "--entitlements", "-", "--xml", str(app)))
     profile = app / "embedded.mobileprovision"
-    payload(profile)
+    profile_digest = digest(payload(profile))
+    program_digest = digest(payload(app / program, 128 << 20))
     details = plistlib.loads(apple("/usr/bin/security", "cms", "-D", "-i", str(profile)))
     with tempfile.TemporaryDirectory() as folder:
         prefix = str(Path(folder) / "leaf")
         apple(codesign, "--display", "--extract-certificates=" + prefix, str(app))
         leaf = payload(Path(prefix + "0"))
+    device = None
+    if check_device:
+        require(sys.stdin.isatty(), "Device matching requires an interactive terminal")
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", getpass.GetPassWarning)
+            device = getpass.getpass("Dedicated test device UDID (hidden): ").strip()
     check_policy(kind, team, pin, info, rights, details, leaf,
-                 datetime.now(timezone.utc).replace(tzinfo=None))
+                 datetime.now(timezone.utc).replace(tzinfo=None), device)
     check_assets(kind, app, src)
     apple(*verify_args)
-    return {"bundle": bundle, "version": "0.11.0", "build": 27,
+    require(digest(payload(profile)) == profile_digest and
+            digest(payload(app / program, 128 << 20)) == program_digest,
+            "Profile or application changed during verification")
+    return {"bundle": bundle, "version": "0.11.0", "build": 28,
             "team": team, "certificateSha256": pin, "signedBundleVerified": True,
-            "offlineAssetsMatched": True, "physicalDeviceTested": False}
+            "offlineAssetsMatched": True, "physicalDeviceTested": False,
+            "profileSha256": profile_digest, "executableSha256": program_digest,
+            "deviceMembershipChecked": check_device}
 
 
 def self_test() -> None:
@@ -140,16 +170,30 @@ def self_test() -> None:
                   "get-task-allow": False, "keychain-access-groups": [team + "." + bundle]}
         info = {"CFBundleIdentifier": bundle, "CFBundleExecutable": program,
                 "CFBundleShortVersionString": "0.11.0", "CFBundlePackageType": "APPL",
-                "CFBundleVersion": "27", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
+                "CFBundleVersion": "28", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
+        if kind == "miner":
+            info["NSAppTransportSecurity"] = MINER_ATS
+        enrolled = ["ABCD1234-0000012345ABCDEF", "4" * 40]
         profile = {"TeamIdentifier": [team], "ApplicationIdentifierPrefix": [team],
                    "Platform": ["iOS"], "DeveloperCertificates": [leaf],
-                   "ProvisionedDevices": ["test"], "CreationDate": now,
+                   "ProvisionedDevices": enrolled, "CreationDate": now,
                    "ExpirationDate": now + timedelta(days=1), "Entitlements": rights}
-        def test(i=info, r=rights, p=profile, cert=leaf):
-            check_policy(kind, team, digest(leaf), i, r, p, cert, now)
+        def test(i=info, r=rights, p=profile, cert=leaf, device=None):
+            check_policy(kind, team, digest(leaf), i, r, p, cert, now, device)
         test()
+        test(device=enrolled[0].lower())
+        test(device=enrolled[1])
+        rejected(lambda: test(device="3" * 40))
+        rejected(lambda: test(device=""))
+        rejected(lambda: test(p={**profile, "ProvisionedDevices": ["invalid"]}))
+        rejected(lambda: test(p={**profile, "ProvisionedDevices": enrolled + [enrolled[0].lower()]}))
+        rejected(lambda: test(p={**profile, "ProvisionsAllDevices": True}))
+        rejected(lambda: test(i={**info, "UIBackgroundModes": ["processing"]}))
+        rejected(lambda: test(i={**info, "CFBundleURLTypes": [{"CFBundleURLSchemes": ["oth"]}]}))
+        rejected(lambda: test(i={**info, "UIFileSharingEnabled": True}))
+        rejected(lambda: test(i={**info, "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True}}))
         rejected(lambda: test(cert=b"other"))
-        rejected(lambda: test(i={**info, "CFBundleVersion": "26"}))
+        rejected(lambda: test(i={**info, "CFBundleVersion": "27"}))
         rejected(lambda: test(i={**info, "CFBundleSupportedPlatforms": ["iPhoneSimulator"]}))
         rejected(lambda: test(r={**rights, "get-task-allow": True}))
         rejected(lambda: test(r={**rights, "keychain-access-groups": ["shared"]}))
@@ -181,17 +225,19 @@ if __name__ == "__main__":
     parser.add_argument("--assets", type=Path)
     parser.add_argument("--team")
     parser.add_argument("--certificate-sha256")
+    parser.add_argument("--check-device", action="store_true",
+                        help="Prompt privately for a lab device UDID and check profile membership")
     args = parser.parse_args()
     inputs = [args.kind, args.app, args.assets, args.team, args.certificate_sha256]
-    if args.self_test and all(x is None for x in inputs):
+    if args.self_test and not args.check_device and all(x is None for x in inputs):
         self_test()
     elif not args.self_test and all(inputs):
         try:
-            print(json.dumps(verify(*inputs), indent=2))
+            print(json.dumps(verify(*inputs, args.check_device), indent=2))
         except ValueError as exc:
             sys.exit(str(exc))
         except (AttributeError, KeyError, TypeError, OSError, subprocess.SubprocessError,
-                plistlib.InvalidFileException):
+                EOFError, getpass.GetPassWarning, plistlib.InvalidFileException):
             sys.exit("Apple signature, bundle or provisioning check failed")
     else:
         parser.error("Use --self-test alone or supply all five verification options")

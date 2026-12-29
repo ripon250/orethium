@@ -187,7 +187,7 @@ impl Block {
                 _ => {}
             }
         }
-        if payments > 4096 || (bounded && encoded_len(&self.txs)? > 3 * 1024 * 1024) {
+        if payments > 4096 || (bounded && transactions_len(&self.txs)? > 3 * 1024 * 1024) {
             return Err("Block exceeds payment count or encoded size limit".into());
         }
         Ok(())
@@ -220,6 +220,61 @@ pub(crate) fn encoded_len(value: &impl serde::Serialize) -> Result<usize> {
     let mut count = Count::default();
     serde_json::to_writer(&mut count, value)?;
     Ok(count.0)
+}
+
+// Count large transaction lists without running the JSON string escape scan
+// over an already checked Base64 alphabet. Malformed or nonstandard envelopes
+// always take the normal encoder. This is a size calculation, never approval.
+pub(crate) fn transaction_len(tx: &Value) -> Result<usize> {
+    #[cfg(feature = "node")]
+    if let Some(fields) = tx.as_object()
+        && fields.len() == 7
+        && let Some(sig) = tx["signature"].as_str()
+        && sig.len() >= 4096
+        && base64_simd::STANDARD.check(sig.as_bytes()).is_ok()
+    {
+        let mut size = 2 + fields.len() - 1;
+        for (key, item) in fields {
+            size += encoded_len(key)? + 1;
+            size += if key == "signature" {
+                sig.len() + 2
+            } else {
+                encoded_len(item)?
+            };
+        }
+        return Ok(size);
+    }
+    encoded_len(tx)
+}
+
+pub(crate) fn transactions_len(txs: &[Value]) -> Result<usize> {
+    let mut size = 2 + txs.len().saturating_sub(1);
+    for tx in txs {
+        size += transaction_len(tx)?;
+    }
+    Ok(size)
+}
+
+#[test]
+fn measured_bytes_equal_wire_with_binary_and_escaped_text() -> Result<()> {
+    let sig = BASE64.encode(&vec![4; 38974]);
+    let mut list = vec![json!(null)];
+    for text in [
+        sig.clone(),
+        sig.replace('B', "\n"),
+        format!("{}\\", sig),
+        format!("{}\"", sig),
+        "é".to_string(),
+    ] {
+        list.push(json!({"signature":text,"action":{"memo":"line 1\n\"💡\""},"id":"1","nonce":1,"from":"a","chainId":"test","publicKey":"a"}));
+    }
+    for n in 0..=list.len() {
+        assert_eq!(
+            transactions_len(&list[..n])?,
+            serde_json::to_vec(&list[..n])?.len()
+        );
+    }
+    Ok(())
 }
 
 // Numeric v1 fields are safe integers and object keys use ASCII. Usually
@@ -305,6 +360,48 @@ fn verify_ml(key: &PublicKey, data: &[u8], bytes: &[u8]) -> Result<()> {
         .map_err(|_| "Invalid ML-DSA-65 signature encoding")?;
     key.verify(data, &parsed)
         .map_err(|_| "Invalid ML-DSA-65 signature".into())
+}
+
+/// Canonical encoding is part of the envelope. Check equality after
+/// decoding even when the selected decoder permits alternate trailing bits.
+/// No secret material is processed by the accelerated wire codec.
+pub(crate) fn decode64(encoded: &str) -> Result<Vec<u8>> {
+    #[cfg(feature = "node")]
+    {
+        let codec = base64_simd::STANDARD;
+        let decoded: Vec<u8> = codec
+            .decode_to_vec(encoded.as_bytes())
+            .map_err(|_| "Invalid Base64 field")?;
+        if codec.encode_to_string(&decoded) != encoded {
+            return Err("Noncanonical Base64 field".into());
+        }
+        Ok(decoded)
+    }
+    #[cfg(not(feature = "node"))]
+    {
+        let decoded = BASE64.decode(encoded.as_bytes())?;
+        if BASE64.encode(&decoded) != encoded {
+            return Err("Noncanonical Base64 field".into());
+        }
+        Ok(decoded)
+    }
+}
+
+#[test]
+fn strict_wire_codec_matches_reference() {
+    for size in [1, 2, 3, 15, 16, 23, 32, 63, 64, 127, 2001, 38974] {
+        let bytes: Vec<u8> = (0..size).map(|n| (n % 256) as u8).collect();
+        let wire = BASE64.encode(&bytes);
+        assert_eq!(decode64(&wire).unwrap(), bytes);
+        for index in [0, wire.len() / 2, wire.len() - 1] {
+            let mut invalid = wire.clone();
+            invalid.replace_range(index..=index, "?");
+            assert!(decode64(&invalid).is_err());
+        }
+    }
+    for invalid in ["AB==", "AAB=", " AA==", "AA=\n", "AA", "AA==AA==", "-_=="] {
+        assert!(decode64(invalid).is_err());
+    }
 }
 
 fn raw_ml(raw: &[u8]) -> Result<PublicKey> {
@@ -410,21 +507,76 @@ pub(crate) fn vote_message(seat: u8, hash: &str) -> Vec<u8> {
     format!("{PREFIX}VOTE\0{seat}\0{hash}").into_bytes()
 }
 
+#[cfg(all(feature = "node", test))]
+#[test]
+fn expanded_wallet_rechecks_both_components_on_every_use() -> Result<()> {
+    let first = crate::HybridSigningKey::generate()?;
+    let key = BASE64.encode(&first.public_key());
+    let msg = b"wallet cache regression";
+    let sig = first.sign_envelope(msg)?;
+    let valid = BASE64.encode(&sig);
+    assert_eq!(verify_wallet(&key, msg, &valid)?, first.address()?);
+    for index in [1, 3310] {
+        let mut wrong = sig.clone();
+        wrong[index] ^= 1;
+        assert!(verify_wallet(&key, msg, &BASE64.encode(&wrong)).is_err());
+    }
+    assert!(verify_wallet(&key, b"different", &valid).is_err());
+    let second = crate::HybridSigningKey::generate()?;
+    let other = BASE64.encode(&second.public_key());
+    assert!(verify_wallet(&other, msg, &valid).is_err());
+    assert_eq!(
+        verify_wallet(&other, msg, &BASE64.encode(&second.sign_envelope(msg)?))?,
+        second.address()?
+    );
+    assert_eq!(verify_wallet(&key, msg, &valid)?, first.address()?);
+    Ok(())
+}
+
+#[cfg(feature = "node")]
+fn verify_fast_wallet(public: &str, raw: &[u8], message: &[u8], sig: &[u8]) -> Result<String> {
+    struct Cached {
+        wire: String,
+        ml: PublicKey,
+        slh: SecondKey,
+        address: String,
+    }
+    thread_local! {
+        static WALLET: std::cell::RefCell<Option<Box<Cached>>> = const { std::cell::RefCell::new(None) };
+    }
+    // A hit reuses only the expansion of the identical public bytes. Never
+    // retain signatures or authorization results between payments.
+    WALLET.with_borrow_mut(|slot| {
+        if let Some(key) = slot.as_ref().filter(|k| k.wire == public) {
+            verify_hybrid(&key.ml, &key.slh, message, sig)?;
+            return Ok(key.address.clone());
+        }
+        let (ml, slh) = raw[1..].split_at(ML_KEY);
+        let key = Box::new(Cached {
+            wire: public.to_owned(),
+            ml: raw_ml(ml)?,
+            slh: SecondKey::decode(4, slh)?,
+            address: crate::transfer::address_from_bytes(raw)?,
+        });
+        verify_hybrid(&key.ml, &key.slh, message, sig)?;
+        let address = key.address.clone();
+        *slot = Some(key);
+        Ok(address)
+    })
+}
+
 // Wallet identifiers include the encoding byte.
 fn verify_wallet(public: &str, message: &[u8], signature: &str) -> Result<String> {
     if public.len() > 2732 || signature.len() > MAX_SIG_B64 {
         return Err("Oversized public key or signature".into());
     }
-    let pk = BASE64.decode(public.as_bytes())?;
-    if BASE64.encode(&pk) != public {
-        return Err("Noncanonical wallet key".into());
-    }
+    let pk = decode64(public)?;
     let (&tag, raw) = pk.split_first().ok_or("Missing public key")?;
     if tag == 0x30 {
         check_signature(&parse_key(public)?, message, signature)?;
     } else {
-        let bytes = BASE64.decode(signature.as_bytes())?;
-        if BASE64.encode(&bytes) != signature || bytes.first() != Some(&tag) {
+        let bytes = decode64(signature)?;
+        if bytes.first() != Some(&tag) {
             return Err("Noncanonical or mismatched wallet signature".into());
         }
         let sig = &bytes[1..];
@@ -433,6 +585,10 @@ fn verify_wallet(public: &str, message: &[u8], signature: &str) -> Result<String
                 verify_ml(&raw_ml(raw)?, message, sig)?
             }
             2 if raw.len() == SLH_KEY && sig.len() == SLH_SIG => verify_slh(raw, message, sig)?,
+            #[cfg(feature = "node")]
+            4 if raw.len() == ML_KEY + FAST_KEY => {
+                return verify_fast_wallet(public, &pk, message, sig);
+            }
             3 | 4 if raw.len() > ML_KEY => {
                 let (ml, slh) = raw.split_at(ML_KEY);
                 let key = SecondKey::decode(tag, slh)?;
@@ -612,8 +768,8 @@ impl Ballot {
             if self.signature.len() != (1 + ML_SIG + slh.signature_size()).div_ceil(3) * 4 {
                 return Err("Expected a hybrid validator signature".into());
             }
-            let bytes = BASE64.decode(self.signature.as_bytes())?;
-            if bytes.first() != Some(&slh.tag()) || BASE64.encode(&bytes) != self.signature {
+            let bytes = decode64(&self.signature)?;
+            if bytes.first() != Some(&slh.tag()) {
                 return Err("Invalid hybrid vote encoding".into());
             }
             verify_hybrid(&key.ml, slh, message, &bytes[1..])

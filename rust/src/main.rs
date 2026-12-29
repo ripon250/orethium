@@ -11,6 +11,8 @@ use std::{
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
+  oth source ROOT [SOURCE_SHA256]   Inspect or verify the release inventory without running code
+  oth readiness ROOT SHA256 PANEL PIN GENESIS ASSETS REVIEWS TRIAL PIN BLOCK REPORTS
   oth validators apply NEW_DIRECTORY SEAT PRIVATE_IPV4 GENESIS ROSTER_PIN CHALLENGE
   oth validators review ROSTER_DIR ROSTER_PIN CHALLENGE NEW_MANIFEST APPLICATION...
   oth field SOURCE_SHA256 CONTEXT PIN BLOCK REPORTS   Check detached operator/device evidence
@@ -47,6 +49,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth node authorize-checked DIR PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Require matching quorum
   oth node adopt DIR PIN NEW_ROSTER_DIR NEW_PIN     Activate a certified retained seat in place
   oth node checkin DIR PIN                          Sign this seat's current attendance only
+  oth node snapshot-packed DIR PIN FILE  Export compact certified public history
   oth node snapshot DIR PIN FILE                    Export a public certified snapshot
   oth node bootstrap DIR PIN FILE SHA3_DIGEST       Verify and import a pinned archive
   Node keys require a private passphrase via standard input. See docs/NATIVE-23.md.
@@ -117,6 +120,10 @@ fn run() -> Result<()> {
     let command = args.first().map_or("help", String::as_str);
     let params = &args[args.len().min(1)..];
     match (command, params) {
+        #[cfg(feature = "node")]
+        ("source", args) => println!("{}", orethium_local::assurance::source(args)?),
+        #[cfg(feature = "node")]
+        ("readiness", args) => println!("{}", orethium_local::assurance::readiness(args)?),
         #[cfg(feature = "node")]
         ("reviews", args) => println!("{}", orethium_local::reviews::command(args)?),
         #[cfg(feature = "node")]

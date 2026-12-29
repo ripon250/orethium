@@ -296,7 +296,7 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(25019,"BUILD 27"),PREVIOUS(24919,"BUILD 26"),LEGACY(19749,"COMPATIBILITY");
+        CURRENT(25119,"BUILD 28"),PREVIOUS(25019,"BUILD 27"),LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
         private final int localPort;
         private final String label;

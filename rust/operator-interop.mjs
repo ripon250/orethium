@@ -9,13 +9,20 @@ import {once} from 'node:events'
 import {lstatSync,mkdirSync,mkdtempDisposableSync,readFileSync,writeFileSync} from 'node:fs'
 import {createServer} from 'node:net'
 import {tmpdir} from 'node:os'
+import {setTimeout as wait} from 'node:timers/promises'
 import {join,resolve} from 'node:path'
 import WebSocket from 'ws'
 
 if(!process.argv[2]) throw Error('Provide the compiled oth binary')
 const exe=resolve(process.argv[2])
 const flags=process.argv.slice(3)
-assert(flags.every(flag=>['--seven','--stake','--load','--soak'].includes(flag)),'Unexpected operator option')
+const windows=flags.filter(f=>/^--window=[1-9][0-9]{0,5}$/.test(f))
+const windowSeconds=windows.length?Number(windows[0].slice(9)):0
+assert(new Set(flags).size===flags.length&&windows.length<=1&&windowSeconds<=604800,'Invalid trial duration or duplicate flag')
+assert(flags.every(flag=>['--seven','--stake','--load','--soak','--founder-off',...windows].includes(flag)),'Unexpected operator option')
+assert(!windowSeconds||flags.includes('--soak'),'A paced trial requires --soak')
+const founderOff=flags.includes('--founder-off')
+assert(!founderOff||!flags.some(f=>f==='--soak'||f==='--load'),'Run the permanent outage drill separately')
 const soak=flags.includes('--soak')
 assert(!soak||!flags.includes('--load'),'Choose either --load or --soak')
 const seats=flags.includes('--seven')?7:4
@@ -35,8 +42,15 @@ const roster=(gen)=>path(gen,'roster')
 const password=(dir)=>secrets.get(dir)
 const reader=(id)=>ports.get(id)
 let watch
+const cancellation=new AbortController()
+const stopWindow=()=>cancellation.abort(Error('Paced trial cancelled'))
+if(windowSeconds){
+  process.once('SIGINT',stopWindow)
+  process.once('SIGTERM',stopWindow)
+}
 
 function run(args,{dir='',deny=false,port=19748,text=false,timeout=45000}={}){
+  cancellation.signal.throwIfAborted()
   const r=spawnSync(exe,args.map(String),{input:dir?password(dir):'',windowsHide:true,
     env:{...process.env,OTH_PORT:String(port)},timeout,encoding:'utf8'})
   if(r.error) throw r.error
@@ -89,6 +103,7 @@ function prepare(gen){
   return {manifest,list}
 }
 async function start(gen,enrollment,subset=ids){
+  cancellation.signal.throwIfAborted()
   await Promise.all(subset.map(async id=>{
     const dir=path(gen,id)
     const proc=spawn(exe,['node','serve',dir,enrollment.commitment],{windowsHide:true})
@@ -439,6 +454,80 @@ try{
     console.log(JSON.stringify({seats,epoch:2,rewardMicroOth:reward,claimed:true,unstaked:true,
       weightedLeaderCounts:orderCounts,atHeight:height}))
   }
+  if(founderOff){
+    // Seat 1 never comes back, even for recovery or replay. The surviving
+    // seats hold only their own identities. No treasury key funds this miner.
+    const {generateFastWallet,signTx}=await import('../ledger/index.mjs')
+    const {miningChallenge,validProof}=await import('../ledger/mining.mjs')
+    const miner=generateFastWallet()
+    const recipient=generateFastWallet().address
+    const survivors=ids.slice(1)
+    const anchor=(await rpc(seats,'oth_getHead')).head
+    await stop([1])
+    const stopped=readFileSync(journal(1))
+    const checkSurvivors=async()=>{
+      assert(!children.has(1))
+      for(const id of survivors){
+        const health=await rpc(id,'oth_getPeerHealth')
+        assert.deepEqual(health.synced,survivors)
+        assert.equal(health.availableForNewBatch,survivors.length)
+        assert.equal(health.quorum,quorum)
+      }
+    }
+    await checkSurvivors()
+    const {epoch,bits,emission}=await rpc(2,'oth_getMining')
+    assert(Number.isInteger(bits)&&bits>0&&bits<=24)
+    assert(Number.isSafeInteger(emission.reward)&&emission.reward>1)
+    const job=miningChallenge(old.network,miner.address,1,epoch)
+    let solution=0
+    while(solution<0xffffffff&&!validProof(job,solution,bits))solution++
+    assert(validProof(job,solution,bits))
+    const claim=signTx(miner,1,{type:'mine',epoch,solution,network:old.network})
+    const mined=await rpc(2,'oth_submit',[[claim]])
+    assert.equal(mined.height,height+1)
+    assert.equal(mined.prevHash,anchor.tip)
+    assert.deepEqual(mined.txs,[claim])
+    assert.deepEqual(mined.votes.map((v)=>v.id).sort(),survivors)
+    await rpc(seats,'oth_submit',[[claim]],true)
+    const checkMiner=async(tip,amount)=>{
+      for(const id of survivors){
+        const row=await rpc(id,'oth_getAccount',[miner.address])
+        assert.equal(row.account.mined,emission.reward)
+        assert.equal(row.account.balance,emission.reward-amount)
+        assert.equal(row.account.nonce,amount?2:1)
+        assert.equal(row.head.tip,tip)
+        assert.equal(row.head.genesis,old.genesis)
+      }
+    }
+    await checkMiner(mined.hash,0)
+    // This is a simultaneous cold restart of every remaining voter.
+    await stop(survivors)
+    await start('mixed',mixed,survivors)
+    await checkSurvivors()
+    await checkMiner(mined.hash,0)
+    const amount=Math.floor(emission.reward/2)
+    const spend=signTx(miner,2,{type:'transfer',network:old.network,to:recipient,amount})
+    const paid=await rpc(seats,'oth_submit',[[spend]])
+    assert.equal(paid.prevHash,mined.hash)
+    assert.equal(paid.height,height+2)
+    assert.deepEqual(paid.txs,[spend])
+    assert.deepEqual(paid.votes.map((v)=>v.id).sort(),survivors)
+    await rpc(2,'oth_submit',[[spend]],true)
+    await checkMiner(paid.hash,amount)
+    for(const id of survivors){
+      const received=await rpc(id,'oth_getAccount',[recipient])
+      assert.equal(received.account.balance,amount)
+      assert.equal(received.head.tip,paid.hash)
+      assert.equal(received.head.stateRoot,paid.stateRoot)
+      assert.equal(run(['validate',old.genesis],{port:reader(id)}).tip,paid.hash)
+    }
+    assert.deepEqual(readFileSync(journal(1)),stopped)
+    console.log(JSON.stringify({seats,quorum,suite:4,offlineThroughEnd:[1],survivors,
+      founderJournalUnchanged:true,coldRestarted:survivors.length,replayed:survivors.length,
+      rewardMicroOth:emission.reward,spentMicroOth:amount,claimReplayRejected:true,spendReplayRejected:true,
+      genesis:old.genesis,claimBlock:mined.hash,tip:paid.hash,stateRoot:paid.stateRoot,
+      finalHeight:paid.height,singleHost:true,physicalHosts:1,publicLaunch:false}))
+  }
   if(count){
     const {generateFastWallet,signTx,signTransfers04}=await import('../sdk/index.mjs')
     const wallet=generateFastWallet()
@@ -463,6 +552,18 @@ try{
       assert.equal(sender.account.nonce,completed*width)
     }
     const beforeLoad=performance.now()
+    let probes=0
+    // Keep a single enrollment alive across the full interval. Each probe
+    // rechecks live account state and the last certified tip during quiet time.
+    async function pace(completed,active){
+      cancellation.signal.throwIfAborted()
+      const due=beforeLoad+completed*windowSeconds*1000/(count-1)
+      while(performance.now()<due){
+        await wait(Math.min(15000,Math.max(1,due-performance.now())),undefined,{signal:cancellation.signal})
+        for(const id of active)await checkAccounts(id,completed)
+        probes++
+      }
+    }
     for(let i=0;i<count;i++){
       if(i%16===0)budget((count-i)*blockBudget,root)
       const current=interruptions.find(x=>i>=x.start&&i<x.end)
@@ -480,6 +581,7 @@ try{
         recoveries.push({...past,recoveredMs:performance.now()-startAt})
       }
       const active=ids.filter(id=>!current?.offline.includes(id))
+      if(windowSeconds)await pace(i,active)
       const id=active[i%active.length]
       const begin=performance.now()
       const txs=soak
@@ -533,10 +635,13 @@ try{
       blocks:count,transactionsPerBlock:width,signing:soak?'parallel':'serial',checkedEveryActiveTip:true,
       checkedBothBalancesAndNonce:true,offlineSeat:1,recoveredMs:recoveries[0].recoveredMs,
       recoveries,elapsedMs:elapsed,observedWallTps:rate(results,elapsed),journalGrowth,samples,
+      genesis:old.genesis,tip:block.hash,stateRoot:block.stateRoot,windowSeconds,probes,
       replayedSeats:seats,replayMs,full:summarize(results.filter(r=>r.peers===seats)),
       outage:summarize(results.filter(r=>r.peers<seats)),finalHeight:block.height}))
   }
 }finally{
+  process.off('SIGINT',stopWindow)
+  process.off('SIGTERM',stopWindow)
   watch?.terminate()
   await stop()
   tmp.remove()

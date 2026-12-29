@@ -2,11 +2,11 @@
 
 ## Group independent payments on the Rust gateway
 
-Build 27 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 25018`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
+Build 28 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 25118`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
 
 ```ts
-const gateway = new NativeGateway(genesis, 25018)
-const reader = new NativeReader(genesis, 25019)
+const gateway = new NativeGateway(genesis, 25118)
+const reader = new NativeReader(genesis, 25119)
 const result = await gateway.submitGrouped(head, signedTransfer)
 const receipt = await reader.receiptSummary(signedTransfer.id)
 if (receipt.status !== 'finalized' || receipt.block.hash !== result.head.tip ||

@@ -25,7 +25,7 @@ use std::{
 #[path = "admission.rs"]
 mod admission;
 #[path = "checkpoint.rs"]
-mod checkpoint;
+pub(crate) mod checkpoint;
 #[path = "http.rs"]
 pub(crate) mod http;
 #[path = "preflight.rs"]
@@ -100,8 +100,8 @@ fn checked_vote(vote: Value, id: u8, hash: &str, keys: &[String]) -> Result<Valu
         .as_str()
         .filter(|s| s.len() == 51_968)
         .ok_or("Missing Suite 04 vote")?;
-    let bytes = BASE64.decode(sig.as_bytes())?;
-    if bytes.first() != Some(&4) || BASE64.encode(&bytes) != sig {
+    let bytes = crate::verify::decode64(sig)?;
+    if bytes.first() != Some(&4) {
         return Err("Invalid vote encoding".into());
     }
     let public = keys.get(usize::from(id) - 1).ok_or("Unknown voter")?;
@@ -402,7 +402,10 @@ impl Seat {
         self.chain()?.propose(head, txs, handoff, now()?)
     }
     fn propose(&self, txs: Vec<Value>, forward: bool) -> Result<Value> {
-        if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
+        if txs.is_empty()
+            || txs.len() > 4096
+            || crate::verify::transactions_len(&txs)? > 3 * 1024 * 1024
+        {
             return Err("Invalid batch size".into());
         }
         self.consensus(txs, forward, None)
@@ -776,7 +779,8 @@ impl std::fmt::Display for LocalRejection {
 impl std::error::Error for LocalRejection {}
 
 pub(crate) fn check_submission(state: &Value, height: u64, txs: &[Value]) -> Result<()> {
-    if txs.is_empty() || txs.len() > 4096 || encoded_len(&txs)? > 3 * 1024 * 1024 {
+    if txs.is_empty() || txs.len() > 4096 || crate::verify::transactions_len(txs)? > 3 * 1024 * 1024
+    {
         return Err("Invalid transaction count or size".into());
     }
     crate::journal::require_transfers04(txs)?;
@@ -882,12 +886,12 @@ pub fn command(args: &[String]) -> Result<()> {
             let cfg = Enrollment::load(Path::new(roster), pin)?;
             vault::enroll(Path::new(path), &cfg, &vault::read_password()?)?
         }
-        [op, path, pin, output] if op == "snapshot" => {
+        [op, path, pin, output] if matches!(op.as_str(), "snapshot" | "snapshot-packed") => {
             let dir = Path::new(path);
             let cfg = Enrollment::load(dir, pin)?;
             let key = vault::open(dir, &cfg, &vault::read_password()?)?;
             let mut log = Journal::open(dir, key.id, &cfg)?;
-            checkpoint::export(&mut log, Path::new(output))?
+            checkpoint::export(&mut log, Path::new(output), op == "snapshot-packed")?
         }
         [op, path, pin] if op == "checkin" => {
             let dir = Path::new(path);
@@ -978,7 +982,7 @@ pub fn command(args: &[String]) -> Result<()> {
                 return serve(dir, cfg, identity);
             }
             let journal = Journal::open(dir, identity.id, &cfg)?;
-            json!({"head":journal.progress()?,"reserved":journal.pending().is_some(),"active":journal.active(&cfg)?,"handoff":journal.permit().map(|p|&p["commitment"])})
+            json!({"head":journal.progress()?,"journalPin":journal.pin()?,"reserved":journal.pending().is_some(),"active":journal.active(&cfg)?,"handoff":journal.permit().map(|p|&p["commitment"])})
         }
         [op, path, pin, sequence, to, amount] if op == "sign" => {
             let dir = Path::new(path);

@@ -23,7 +23,7 @@ fn digest(bytes: &[u8]) -> String {
     HEXLOWER.encode(&Sha256::digest(bytes))
 }
 
-fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
+pub(crate) fn read(path: &Path, max: u64) -> Result<Vec<u8>> {
     let info = fs::symlink_metadata(path)?;
     if !info.is_file() || !(1..=max).contains(&info.len()) {
         return Err("Invalid evidence file or size".into());
@@ -133,7 +133,7 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
         .as_u64()
         .ok_or("Missing trial expiry")?;
     if context["format"] != "OTH-FIELD-1"
-        || context["build"] != 27
+        || context["build"] != 28
         || context["manifestSHA256"] != manifest
         || !["challenge", "network", "prevHash"]
             .iter()
@@ -271,6 +271,10 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
 /// Pin the exact context file bytes, including any final line ending.
 /// The signed statements use the canonical digests shared with the SDK.
 pub fn command(args: &[String]) -> Result<Value> {
+    Ok(inspect(args)?.0)
+}
+
+pub(crate) fn inspect(args: &[String]) -> Result<(Value, Value, Value)> {
     let [manifest, context, pin, block, reports] = args else {
         return Err(
             "Expected MANIFEST_SHA256 CONTEXT CONTEXT_SHA256 BLOCK REPORT_DIRECTORY".into(),
@@ -283,12 +287,10 @@ pub fn command(args: &[String]) -> Result<Value> {
     if digest(&raw) != *pin {
         return Err("Trial context pin mismatch".into());
     }
-    verify_trial(
-        manifest,
-        &document(&raw)?,
-        &document(&read(Path::new(block), 1024 * 1024)?)?,
-        Path::new(reports),
-    )
+    let ctx = document(&raw)?;
+    let observed = document(&read(Path::new(block), 1024 * 1024)?)?;
+    let result = verify_trial(manifest, &ctx, &observed, Path::new(reports))?;
+    Ok((result, ctx, observed))
 }
 
 #[cfg(test)]

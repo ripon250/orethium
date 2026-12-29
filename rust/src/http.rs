@@ -141,7 +141,12 @@ struct Request {
     #[serde(default)]
     params: Vec<Value>,
 }
-fn query(node: &Seat, r: &Request) -> Result<Value> {
+fn query(node: &Seat, mut r: Request) -> Result<Value> {
+    if r.method == "oth_submit"
+        && let [Value::Array(txs)] = r.params.as_mut_slice()
+    {
+        return node.propose(std::mem::take(txs), true);
+    }
     match (r.method.as_str(), r.params.as_slice()) {
         ("oth_handoff", [Value::String(commitment)]) if crate::valid_hash(commitment) => {
             node.consensus(vec![], true, Some(commitment.clone()))
@@ -162,7 +167,7 @@ fn query(node: &Seat, r: &Request) -> Result<Value> {
         ("oth_getPeerHealth", []) => node.peer_health(),
         ("oth_recover", []) => node.consensus(vec![], true, None),
         ("oth_sync", []) => Ok(json!({"head":node.sync()?})),
-        ("oth_submit", [Value::Array(txs)]) => node.propose(txs.to_vec(), true),
+
         ("oth_getBlock", [Value::Number(n)]) if n.as_u64() == Some(0) => get(node, "/api/block/0"),
         ("oth_getBlock", [Value::Number(n)]) => {
             node.chain()?.block(n.as_u64().ok_or("Invalid height")?)
@@ -350,8 +355,12 @@ fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
         return Err("Expected JSON RPC 2.0".into());
     }
     let id = request.id;
-    let reply = match query(node, &request) {
-        Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+    let reply = match query(node, request) {
+        Ok(result) => {
+            let mut response = json!({"jsonrpc":"2.0","id":id});
+            response["result"] = result;
+            response
+        }
         Err(_) => {
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Request rejected. Check the method, signed data and synchronized quorum."}})
         }

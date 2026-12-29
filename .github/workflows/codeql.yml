@@ -68,6 +68,8 @@ jobs:
         run: |
           set -euo pipefail
           xcrun swiftc -parse-as-library -emit-object -I rust/mobile rust/mobile/OthWallet.swift -o "$RUNNER_TEMP/OthWallet.o"
+          rustup target add x86_64-apple-ios
+          cargo rustc --manifest-path rust/mobile/Cargo.toml --release --locked --target-dir rust/mobile/target --target x86_64-apple-ios --crate-type staticlib --lib
           xcodebuild -project wallets/ios/Orethium.xcodeproj -target Orethium -sdk iphonesimulator -configuration Debug ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
           xcodebuild -project miners/ios/OrethiumMiner.xcodeproj -target OrethiumMiner -sdk iphonesimulator -configuration Debug ARCHS=x86_64 CODE_SIGNING_ALLOWED=NO build
 

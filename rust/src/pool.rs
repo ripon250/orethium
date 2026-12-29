@@ -639,7 +639,9 @@ mod tests {
     #[test]
     fn mixed_targets_retries_and_exact_claim() -> Result<()> {
         let cfg = parse(fixture())?;
-        let mut round = Round::new(&cfg, &"1".repeat(64), 1, 0, 18)?;
+        // The first claim follows the empty account's last confirmed transaction.
+        let sequence = next_transaction_sequence(0)?;
+        let mut round = Round::new(&cfg, &"1".repeat(64), sequence, 0, 18)?;
         let first = round.issue(&cfg, 0)?;
         assert_eq!(first, round.issue(&cfg, 0)?);
         assert_eq!(first["format"], "OTH-POOL-1");
@@ -677,7 +679,7 @@ mod tests {
             orders[1]["action"]["payments"],
             json!([{"to":PAY,"amount":313}])
         );
-        assert_eq!(orders[1]["nonce"], 2);
+        assert_eq!(orders[1]["nonce"], next_transaction_sequence(sequence)?);
         Ok(())
     }
 
@@ -693,7 +695,8 @@ mod tests {
             json!([{"to":CLAIM,"amount":1}])
         );
         let cfg = parse(fixture())?;
-        let mut r = Round::new(&cfg, &"1".repeat(64), 1, 0, 22)?;
+        let sequence = next_transaction_sequence(0)?;
+        let mut r = Round::new(&cfg, &"1".repeat(64), sequence, 0, 22)?;
         r.next = (1u64 << 32) - u64::from(RANGE);
         let final_job = r.issue(&cfg, 0)?;
         assert_eq!(final_job["networkBits"], 22);

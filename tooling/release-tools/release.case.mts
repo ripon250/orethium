@@ -38,6 +38,9 @@ test('source records are ordered, scoped and checked against local files', () =>
   assert.equal(new Set(m.records.map(r => r.path)).size,m.records.length);
   const paths = m.records.map(r => r.path);
   for (const path of ['.github/workflows/codeql.yml','.github/workflows/local.yml',
+    'rust/src/distribution.rs',
+    'docs/BUILD-25.md',
+    'docs/ARCHIVE-25.md',
     'rust/src/archive.rs',
     'rust/src/settlements.rs',
     'rust/src/site.css',

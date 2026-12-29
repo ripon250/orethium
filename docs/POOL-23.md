@@ -1,3 +1,5 @@
+> Historical Build 23 behavior. Build 24 adds a local settlement journal and restart reconciliation. Read the [current procedure](BUILD-24.md) first.
+
 # Native mining pool · Build 23
 
 The Rust `oth` executable can run an authenticated mining pool on one computer without Node.js. It verifies a local validator's chain, assigns disjoint work to registered workers, checks submitted shares and prepares a claim and full payout for the operator's approval. It has no wallet key and cannot sign either transaction.

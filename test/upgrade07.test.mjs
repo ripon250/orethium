@@ -45,6 +45,28 @@ test('Canonical hybrid statement interoperability, file checking, domain and bot
     await assert.rejects(createProof(keys,{message:'\u202eInvalid'},context));
   }finally{wallet.secretKey.fill(0)}
 });
+test('Login waits for a local clock tick and rejects future or expired requests on both clients',async t=>{
+  const keys=generateFastWallet();
+  const {wallet}=await createWallet(randomBytes(16).toString('hex'),4);
+  const instant=Date.now();
+  const auth=identityService(()=>context,()=>instant);
+  const sdk=(await auth('/api/auth/challenge',{address:keys.address,publicKey:keys.publicKey})).challenge;
+  const browser=(await auth('/api/auth/challenge',{address:wallet.address,publicKey:wallet.publicKey})).challenge;
+  const clock=t.mock.method(Date,'now',()=>instant-1);
+  try{
+    for(const offset of [-1,-17,120000]){
+      clock.mock.mockImplementation(()=>instant+offset);
+      await assert.rejects(signLogin(keys,sdk,context),/Expired challenge/);
+      await assert.rejects(signStatement(wallet,browser,context,true),/Expired challenge/);
+    }
+    clock.mock.mockImplementation(()=>instant);
+    clock.mock.mockImplementationOnce(()=>instant-1);
+    const a=await signLogin(keys,sdk,context);
+    clock.mock.mockImplementationOnce(()=>instant-1);
+    const b=await signStatement(wallet,browser,context,true);
+    for(const proof of [a,b])assert.ok((await auth('/api/auth/verify',{proof})).session);
+  }finally{clock.mock.restore();wallet.secretKey.fill(0)}
+});
 test('One-use authentication, expiry, wrong origin, proof substitution, replay and logout',async()=>{
   const wallet=generateFastWallet();
   let clock=Date.now();

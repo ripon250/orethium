@@ -8,6 +8,14 @@ function exact(obj:object,fields:string[]){
   check(obj && Object.getPrototypeOf(obj)===Object.prototype && Object.keys(obj).length===fields.length &&
     fields.every(k=>Object.hasOwn(obj,k)));
 }
+// Local clocks may straddle one timer tick. Never authorize a future timestamp.
+export async function checkLoginTime(createdAt:number){
+  if(!Number.isSafeInteger(createdAt))throw Error('Invalid challenge time');
+  const ahead=createdAt-Date.now();
+  if(ahead>0&&ahead<=16)await new Promise<void>(resolve=>setTimeout(resolve,ahead+1));
+  const age=Date.now()-createdAt;
+  if(age<0||age>=120000)throw Error('Expired challenge');
+}
 export function proofBytes(proof:Packet,context:API.Context,login=false,signed=true){
   const fields=['format','network','origin','address','publicKey','createdAt','nonce','message','file'];
   exact(proof,signed?[...fields,'signature']:fields);

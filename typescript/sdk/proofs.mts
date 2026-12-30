@@ -1,7 +1,7 @@
 import type * as API from '../../sdk/index.mjs';
 type Template = API.Challenge | Omit<API.Proof,'signature'>;
 type Login = API.Challenge & {signature:string};
-import { proofBytes, statement, checkAttachment } from '../web/proof-format.js';
+import { checkLoginTime, proofBytes, statement, checkAttachment } from '../web/proof-format.js';
 import { addressFromPublicKey, keyVersion } from '../ledger/signatures.mjs';
 import { envelopeSigner, HybridVerifier, isHybrid } from '../ledger/envelope.mjs';
 function signer(packet:Template){
@@ -14,11 +14,12 @@ async function sign<T extends Template>(wallet:API.Wallet,packet:T,context:API.C
   const provider=envelopeSigner(signer(packet),packet.publicKey,wallet.privateKey);
   return {...packet,signature:await provider.signAsync(bytes)};
 }
-export function signLogin(wallet:API.Wallet,request:API.Challenge,context:API.Context){
+export async function signLogin(wallet:API.Wallet,request:API.Challenge,context:API.Context){
   const packet=structuredClone(request);
-  if(packet.address!==wallet.address||packet.publicKey!==wallet.publicKey||Date.now()<packet.createdAt||
-     Date.now()-packet.createdAt>=120000)throw Error('Wrong wallet or expired challenge');
-  return sign(wallet,packet,context,true);
+  const keys={...wallet},scope={...context};
+  if(packet.address!==keys.address||packet.publicKey!==keys.publicKey)throw Error('Wrong wallet');
+  await checkLoginTime(packet.createdAt);
+  return sign(keys,packet,scope,true);
 }
 export async function createProof(wallet:API.Wallet,input:Parameters<typeof API.createProof>[1],context:API.Context){
   const signer={...wallet},scope={...context};

@@ -27,7 +27,7 @@ test('local pairing rejects extra fields and requires a solo job bound to the re
     assert.throws(()=>check(patch));
 });
 test('native pairing checks an independent pin and a connected Suite 04 gateway before sending a token',()=>{
-  const pair={format:'OTH-PAIR-2',network:request.network,from:request.from,port:20032,token:'a'.repeat(64)};
+  const pair={format:'OTH-PAIR-2',network:request.network,from:request.from,port:20033,token:'a'.repeat(64)};
   assert.deepEqual(parsePair(JSON.stringify(pair)),pair);
   assert.throws(()=>parsePair(JSON.stringify({...pair,format:'OTH-PAIR-3'})));
   const pin='b'.repeat(64);

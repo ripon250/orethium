@@ -20,8 +20,24 @@ const V4: &[u8] = b"\xffOTH\x04";
 // V5 also backs Snapshot 31. These encoding parameters are part of its
 // canonical representation. Add a new version before changing them.
 const V5: &[u8] = b"\xffOTH\x05";
-// V6 is limited to live journals. Snapshot 31 retains its frozen V5 encoding.
+// V6 and V7 are limited to live journals. Snapshot 31 retains its frozen V5 encoding.
 const V6: &[u8] = b"\xffOTH\x06";
+const V7: &[u8] = b"\xffOTH\x07";
+// V7 uses two formerly unused high bits in the key marker to preserve
+// common punctuation immediately preceding a field. Never consume bytes
+// already covered by another marker, including a prior quoted reference.
+const PUNCTUATION: [&[u8]; 4] = [b"", b"{", b",", b"\","];
+const FIELD_MASK: u8 = 0x1f;
+const _: () = assert!(KEYS.len() <= 32);
+
+fn punctuation(prefix: &[u8]) -> u8 {
+    match prefix {
+        [.., b'"', b','] => 3,
+        [.., b','] => 2,
+        [.., b'{'] => 1,
+        _ => 0,
+    }
+}
 const TILES: u8 = 0xf7;
 const UPPER: u8 = 0xf8;
 const LOOKBACK: usize = 48;
@@ -95,7 +111,7 @@ pub(crate) fn snapshot31(raw: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn journal(raw: Vec<u8>) -> Result<Vec<u8>> {
-    encode::<6>(raw)
+    encode::<7>(raw)
 }
 
 // A match must contain a complete 64-byte chunk of canonical Base64.
@@ -272,6 +288,7 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
         4 => V4,
         5 => V5,
         6 => V6,
+        7 => V7,
         _ => return Err("Invalid journal format".into()),
     });
     let keys = if VERSION >= 4 { KEYS } else { &KEYS[..V3_KEYS] };
@@ -297,9 +314,12 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
             && raw.get(i + 1) == Some(&b':')
             && let Some(k) = keys.iter().position(|&key| key == part)
         {
-            out.extend_from_slice(&raw[last..begin - 1]);
-            out.extend_from_slice(&[KEY, k as u8]);
-            previous_key = Some(k as u8);
+            let prefix = &raw[last..begin - 1];
+            let mark = if VERSION >= 7 { punctuation(prefix) } else { 0 };
+            let id = k as u8 | (mark << 5);
+            out.extend_from_slice(&prefix[..prefix.len() - PUNCTUATION[mark as usize].len()]);
+            out.extend_from_slice(&[KEY, id]);
+            previous_key = Some(id);
             last = i + 2;
             continue;
         }
@@ -344,7 +364,7 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
             if part.len() == 64 && HEXLOWER.decode_mut(part, &mut digest).is_ok() {
                 out.push(HEX);
                 out.extend_from_slice(&digest);
-            } else if VERSION == 6
+            } else if VERSION >= 6
                 && part.len() == 64
                 && HEXUPPER.decode_mut(part, &mut digest).is_ok()
             {
@@ -365,7 +385,7 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
                 None
             };
             let best = tail.map_or(bytes.len() + 3, |(_, prefix)| prefix + 5);
-            if VERSION == 6 && tiles.write_if_smaller(part, &bytes, count as u16, best, &mut out) {
+            if VERSION >= 6 && tiles.write_if_smaller(part, &bytes, count as u16, best, &mut out) {
                 // Already emitted the exact smaller representation.
             } else if let Some((id, prefix)) = tail {
                 out.push(TAIL);
@@ -392,12 +412,15 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
-    let v6 = stored.starts_with(V6);
+    let v7 = stored.starts_with(V7);
+    let v6 = v7 || stored.starts_with(V6);
     let v5 = v6 || stored.starts_with(V5);
     let v4 = v5 || stored.starts_with(V4);
     let keys = if v4 { KEYS } else { &KEYS[..V3_KEYS] };
     let v3 = v4 || stored.starts_with(V3);
-    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V6) {
+    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V7) {
+        (body, true)
+    } else if let Some(body) = stored.strip_prefix(V6) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V5) {
         (body, true)
@@ -437,12 +460,18 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
             [KEY, id, rest @ ..] if v3 => {
                 let quoted = v4 && id & QUOTED_REF != 0;
                 let key_id = if quoted { id & !QUOTED_REF } else { *id };
+                let (prefix, key_id) = if v7 {
+                    (PUNCTUATION[(key_id >> 5) as usize], key_id & FIELD_MASK)
+                } else {
+                    (PUNCTUATION[0], key_id)
+                };
                 let key = keys
                     .get(usize::from(key_id))
                     .ok_or("Unknown field marker")?;
-                if key.len() + 3 > limit - start {
+                if prefix.len() + key.len() + 3 > limit - start {
                     return Err("Expanded field limit".into());
                 }
+                out.extend_from_slice(prefix);
                 out.push(b'"');
                 out.extend_from_slice(key);
                 out.extend_from_slice(b"\":");
@@ -684,7 +713,7 @@ mod tests {
         let old = pack(raw.clone())?;
         let compact = journal(raw.clone())?;
         assert!(old.starts_with(V2));
-        assert!(compact.starts_with(V6));
+        assert!(compact.starts_with(V7));
         assert!(compact.len() < old.len());
         for frame in [old, compact] {
             assert_eq!(unpack(&frame, raw.len())?.as_ref(), raw);
@@ -701,7 +730,7 @@ mod tests {
            "timestamp":1234567890123u64,"entry":false,"signature":"x".repeat(33),"proposal":{"id":1}});
         let bytes = serde_json::to_vec(&doc)?;
         let frame = journal(bytes.clone())?;
-        assert!(frame.starts_with(V6));
+        assert!(frame.starts_with(V7));
         assert_eq!(&*unpack(&frame, bytes.len())?, bytes);
         Ok(())
     }
@@ -797,7 +826,26 @@ mod tests {
     }
 
     #[test]
-    fn v6_live_transfers_preserve_all_individually_signed_payloads() -> Result<()> {
+    fn v7_field_boundaries_preserve_all_punctuation_and_v6_compatibility() -> Result<()> {
+        let raw = br#"[{"amount":1,"from":"same value","memo":"same value","to":"same value"},{ "amount":9, "memo" : "text"}]"#;
+        let packed = journal(raw.to_vec())?;
+        assert!(packed.starts_with(V7));
+        assert_eq!(unpack(&packed, raw.len())?.as_ref(), raw);
+        assert!(unpack(&packed, raw.len() - 1).is_err());
+        assert!(unpack(&[V6, &packed[V7.len()..]].concat(), raw.len()).is_err());
+        for (i, prefix) in PUNCTUATION.iter().enumerate() {
+            let sample = [V7, &[KEY, (i as u8) << 5]].concat();
+            let expected = [*prefix, b"\"amount\":"].concat();
+            assert_eq!(unpack(&sample, expected.len())?.as_ref(), expected);
+            assert!(unpack(&sample, expected.len() - 1).is_err());
+        }
+        assert!(unpack(&[V7, &[KEY, FIELD_MASK]].concat(), 128).is_err());
+        assert!(unpack(&[V7, &[KEY, QUOTED_REF | 0x60, 0]].concat(), 128).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v7_live_transfers_preserve_all_individually_signed_payloads() -> Result<()> {
         let sender = crate::HybridSigningKey::generate()?;
         let recipient = crate::HybridSigningKey::generate()?.address()?;
         let rows: Vec<_> = (1..=32)
@@ -816,16 +864,21 @@ mod tests {
         let v4 = encode::<4>(raw.clone())?;
         let v2 = pack(raw.clone())?;
         let v5 = snapshot31(raw.clone())?;
+        let v6 = encode::<6>(raw.clone())?;
         let packed = journal(raw.clone())?;
         assert!(v5.starts_with(V5));
-        assert!(packed.starts_with(V6));
+        assert!(v6.starts_with(V6));
+        assert!(packed.starts_with(V7));
+        assert!(packed.len() < v6.len());
+        assert_eq!(unpack(&v6, raw.len())?.as_ref(), raw);
         assert!(packed.len() <= v5.len());
         eprintln!(
-            "32 Suite 04 transfers, V2 {} bytes, V3 {} bytes, V4 {} bytes, V5 {} bytes, V6 {} bytes",
+            "32 Suite 04 transfers, V2 {} bytes, V3 {} bytes, V4 {} bytes, V5 {} bytes, V6 {} bytes, V7 {} bytes",
             v2.len(),
             old.len(),
             v4.len(),
             v5.len(),
+            v6.len(),
             packed.len()
         );
         assert!(packed.len() <= v4.len());
@@ -916,10 +969,10 @@ mod tests {
                 "A1".repeat(32),
             ])?;
             let prior = snapshot31(raw.clone())?;
-            let packed = journal(raw.clone())?;
+            let packed = encode::<6>(raw.clone())?;
             assert!(packed.starts_with(V6));
             assert!(packed.len() + TILE < prior.len());
-            assert_eq!(journal(raw.clone())?, packed);
+            assert_eq!(encode::<6>(raw.clone())?, packed);
             assert_eq!(unpack(&packed, raw.len())?.as_ref(), raw);
             assert_eq!(unpack(&prior, raw.len())?.as_ref(), raw);
             assert!(unpack(&packed, raw.len() - 1).is_err());

@@ -2,9 +2,11 @@
 //! references to the caller's stack enter these bounded queues.
 use crate::Result;
 use std::{
+    borrow::Cow,
     sync::{
-        LazyLock,
-        mpsc::{SyncSender, TrySendError, sync_channel},
+        Arc, LazyLock,
+        atomic::{AtomicUsize, Ordering},
+        mpsc::{SyncSender, sync_channel},
     },
     thread,
 };
@@ -19,7 +21,7 @@ static LANES: LazyLock<Vec<SyncSender<Job>>> = LazyLock::new(|| {
         .min(4);
     (1..count)
         .filter_map(|id| {
-            let (send, receive) = sync_channel::<Job>(1);
+            let (send, receive) = sync_channel::<Job>(0);
             thread::Builder::new()
                 .name(format!("oth-verify-{id}"))
                 .stack_size(4 << 20)
@@ -34,42 +36,65 @@ static LANES: LazyLock<Vec<SyncSender<Job>>> = LazyLock::new(|| {
         .collect()
 });
 
+// Every worker claims one input at a time. A busy lane cannot delay the
+// remaining batch, even when several validator processes share a machine.
+// Ordering of index claims is independent of publication of results: the
+// channel carries the latter, so the ticket counter only needs uniqueness.
+fn drain<T, U>(items: &[T], cursor: &AtomicUsize, check: fn(&T) -> U) -> Vec<(usize, U)> {
+    let mut out = Vec::new();
+    loop {
+        let index = cursor.fetch_add(1, Ordering::Relaxed);
+        let Some(item) = items.get(index) else { break };
+        out.push((index, check(item)));
+    }
+    out
+}
+
 /// One result per input, in the original order even if a later lane fails
 /// first. An interrupted check fails the whole operation, never a partial zip.
-pub(crate) fn ordered<T: Clone + Send + 'static, U: Send + 'static>(
-    items: &[T],
+/// Owned proposal bodies are shared immutably and returned without cloning.
+pub(crate) fn ordered<T: Clone + Send + Sync + 'static, U: Send + 'static>(
+    items: Cow<'_, [T]>,
     check: fn(&T) -> U,
-) -> Result<Vec<U>> {
+) -> Result<(Cow<'_, [T]>, Vec<U>)> {
     if items.len() < 2 || LANES.is_empty() {
-        return Ok(items.iter().map(check).collect());
+        let checked = items.iter().map(check).collect();
+        return Ok((items, checked));
     }
+    let items = Arc::new(items.into_owned());
+    let cursor = Arc::new(AtomicUsize::new(0));
     let width = items.len().min(LANES.len() + 1);
     let mut pending = Vec::with_capacity(width - 1);
-    for (i, lane) in LANES.iter().take(width - 1).enumerate() {
-        let slice = items[i * items.len() / width..(i + 1) * items.len() / width].to_vec();
+    for lane in LANES.iter().take(width - 1) {
+        let batch = items.clone();
+        let next = cursor.clone();
         let (send, receive) = sync_channel(1);
         let task: Job = Box::new(move || {
-            let _ = send.send(slice.iter().map(check).collect::<Vec<_>>());
+            let checked = drain(&batch, &next, check);
+            drop(batch);
+            let _ = send.send(checked);
         });
-        if let Err(TrySendError::Full(run) | TrySendError::Disconnected(run)) = lane.try_send(task)
-        {
-            run();
+        // No queuing behind a different request. All unclaimed inputs
+        // remain available to the caller and other available workers.
+        if lane.try_send(task).is_ok() {
+            pending.push(receive);
         }
-        pending.push(receive);
     }
-    let tail = items[(width - 1) * items.len() / width..]
-        .iter()
-        .map(check)
-        .collect::<Vec<_>>();
-    let mut output = Vec::with_capacity(items.len());
+    let mut output: Vec<Option<U>> = (0..items.len()).map(|_| None).collect();
+    for (index, result) in drain(&items, &cursor, check) {
+        output[index] = Some(result);
+    }
     for work in pending {
-        output.extend(work.recv().map_err(|_| "Signature verifier interrupted")?);
+        for (index, result) in work.recv().map_err(|_| "Signature verifier interrupted")? {
+            output[index] = Some(result);
+        }
     }
-    output.extend(tail);
-    if output.len() != items.len() {
-        return Err("Incomplete signature checks".into());
-    }
-    Ok(output)
+    let output = output
+        .into_iter()
+        .collect::<Option<Vec<_>>>()
+        .ok_or("Incomplete signature checks")?;
+    let items = Arc::try_unwrap(items).map_err(|_| "Unfinished signature checks")?;
+    Ok((Cow::Owned(items), output))
 }
 
 #[cfg(test)]
@@ -83,7 +108,7 @@ mod tests {
                 scope.spawn(move || {
                     for size in [0, 1, 2, 3, 4, 7, 32, 47, 48, 4096] {
                         let source: Vec<_> = (0..size).map(|n| (id, n)).collect();
-                        let actual = ordered(&source, |&(who, n)| {
+                        let (_, actual) = ordered(Cow::Borrowed(&source), |&(who, n)| {
                             if n == 0 {
                                 thread::yield_now()
                             }
@@ -95,5 +120,36 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn owned_batches_keep_their_storage_and_check_every_index_once() -> Result<()> {
+        for n in [1, 4, 7, 32, 4096] {
+            let items = (0..n)
+                .map(|i| (i, Arc::new(AtomicUsize::new(0))))
+                .collect::<Vec<_>>();
+            let allocation = items.as_ptr();
+            let (original, checked) = ordered(Cow::Owned(items), |(i, visits)| {
+                visits.fetch_add(1, Ordering::Relaxed);
+                if i % 5 == 0 {
+                    thread::yield_now()
+                }
+                if i % 7 == 0 { Err(*i) } else { Ok(*i) }
+            })?;
+            assert_eq!(original.as_ptr(), allocation);
+            assert_eq!(checked.len(), n);
+            for ((index, visits), value) in original.iter().zip(checked) {
+                assert_eq!(visits.load(Ordering::Relaxed), 1);
+                assert_eq!(
+                    value,
+                    if index % 7 == 0 {
+                        Err(*index)
+                    } else {
+                        Ok(*index)
+                    }
+                );
+            }
+        }
+        Ok(())
     }
 }

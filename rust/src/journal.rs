@@ -197,6 +197,8 @@ impl EncodedRecord {
             .into()
     }
 }
+type RawFrame = (Vec<u8>, [u8; 32]);
+
 struct Log {
     file: File,
     cold: Option<cold::Prefix>,
@@ -212,18 +214,34 @@ impl Log {
         }
     }
     fn next(&mut self) -> Result<Option<Record>> {
-        // A record is either entirely in the read-only prefix or entirely
-        // in the suffix. EOF inside the expected prefix is a hard failure.
-        let prefix = self.cold.as_mut().filter(|cold| self.offset < cold.end);
-        let (file, remaining) = match prefix {
-            Some(p) => (&mut p.file, Some(p.end - self.offset)),
-            None => (&mut self.file, None),
+        let Some((bytes, _)) = self.raw_frame()? else {
+            return Ok(None);
         };
+        let raw = frames::unpack(&bytes, MAX_ENTRY)?;
+        Ok(Some(serde_json::from_slice(&raw)?))
+    }
+
+    // Read a single exact frame from any layout. Every read, including a
+    // cold object or a maintenance copy, checks the original seat hash chain.
+    fn raw_frame(&mut self) -> Result<Option<RawFrame>> {
+        let frame = match self.cold.as_mut().filter(|p| self.offset < p.end) {
+            Some(prefix) => Some(prefix.frame(self.offset)?),
+            None => Self::read_file(&mut self.file, None)?,
+        };
+        let Some((bytes, sum)) = frame else {
+            return Ok(None);
+        };
+        if sum != self.hash(&bytes) {
+            return Err("Journal checksum mismatch".into());
+        }
+        self.checksum = sum;
+        self.offset += 36 + bytes.len() as u64;
+        Ok(Some((bytes, sum)))
+    }
+
+    fn read_file(file: &mut File, remaining: Option<u64>) -> Result<Option<RawFrame>> {
         let mut size = [0u8; 4];
         if file.read(&mut size[..1])? == 0 {
-            if remaining.is_some() {
-                return Err("Truncated cold prefix".into());
-            }
             return Ok(None);
         }
         file.read_exact(&mut size[1..])?;
@@ -235,14 +253,9 @@ impl Log {
         file.read_exact(&mut bytes)?;
         let mut sum = [0u8; 32];
         file.read_exact(&mut sum)?;
-        if sum != self.hash(&bytes) {
-            return Err("Journal checksum mismatch".into());
-        }
-        self.checksum = sum;
-        self.offset += 36 + count as u64;
-        let raw = frames::unpack(&bytes, MAX_ENTRY)?;
-        Ok(Some(serde_json::from_slice(&raw)?))
+        Ok(Some((bytes, sum)))
     }
+
     fn hash(&self, bytes: &[u8]) -> [u8; 32] {
         EncodedRecord::hash(self.checksum, bytes)
     }
@@ -602,6 +615,11 @@ impl Journal {
         self.log.offset
     }
 
+    pub(crate) fn storage_usage(&self) -> Result<Value> {
+        self.reader()?;
+        cold::usage(&self.log)
+    }
+
     pub fn pending(&self) -> Option<&Value> {
         self.pending.as_ref().map(|lock| &lock.proposal)
     }
@@ -626,7 +644,7 @@ impl Journal {
         let start = index.start;
         match &mut self.log.cold {
             Some(cold) if start.offset < cold.end => {
-                cold.file.seek(SeekFrom::Start(start.offset))?;
+                cold.seek(start.offset)?;
             }
             Some(cold) => {
                 self.log
@@ -1698,6 +1716,176 @@ mod tests {
         let block = f.certify(&proposal, vote)?;
         journal.commit(block.clone())?;
         Ok(block)
+    }
+
+    #[test]
+    fn shared_history_four_seats_32_payments_exact_signed_restoration() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let root = dir.join("shared");
+        fs::create_dir(&root)?;
+        let rows = (1..=32)
+            .map(|nonce| {
+                f.treasury.sign_transfer(
+                    f.cfg.genesis["network"].as_str().unwrap(),
+                    nonce,
+                    &f.voters[0].address()?,
+                    42,
+                    "Shared snapshot",
+                )
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let mut logs = Vec::new();
+        for id in 1..=4u8 {
+            let source = dir.join(format!("source{id}"));
+            fs::create_dir(&source)?;
+            initialize(&source, id, &f.cfg.commitment()?)?;
+            logs.push((source.clone(), Journal::open(&source, id, &f.cfg)?));
+        }
+        let head = logs[0].1.progress()?;
+        let mut block = logs[0].1.propose(&head, &rows, None, 1)?;
+        let mut votes = Vec::new();
+        for (i, (_, log)) in logs.iter_mut().enumerate() {
+            votes.push(log.vote(&f.voters[i], head.leader_order[0], LIVE, &[], &block, 1)?);
+        }
+        block["votes"] = json!(votes);
+        let (mut logical, mut added, mut markers, mut reused) = (0u64, 0u64, 0u64, 0u64);
+        for (i, (source, mut log)) in logs.into_iter().enumerate() {
+            log.commit(block.clone())?;
+            let pin = log.pin()?;
+            let bytes = log.validated_length();
+            assert_eq!(log.storage_usage()?["mode"], "full");
+            let hot = dir.join(format!("marker{i}.oth"));
+            let result = cold::prepare_shared(log, &source, &f.cfg, &pin, &hot, &root)?;
+            let mut mounted = Journal::replay(
+                &source,
+                (i + 1) as u8,
+                &f.cfg,
+                Some(&pin),
+                &hot,
+                Some(&root),
+            )?;
+            assert_eq!(mounted.block(1)?, block);
+            assert_eq!(mounted.pin()?, pin);
+            let info = mounted.storage_usage()?;
+            assert_eq!(info["mode"], "shared");
+            assert_eq!(info["logicalBytes"], bytes.to_string());
+            assert_eq!(info["hotBytes"], result["hotBytes"]);
+            let restored = dir.join(format!("restored{i}.oth"));
+            cold::prepare(mounted, &source, &f.cfg, &pin, &restored, None)?;
+            let original = source.join("votes.oth");
+            assert_eq!(fs::read(&restored)?, fs::read(&original)?);
+            logical += bytes;
+            added += result["addedBytes"].as_str().unwrap().parse::<u64>()?;
+            reused += result["objectsReused"].as_u64().unwrap();
+            markers += fs::metadata(&hot)?.len();
+            for path in [original, restored, hot] {
+                fs::remove_file(path)?;
+            }
+            fs::remove_dir(source)?;
+        }
+        let mut observed = markers;
+        for entry in fs::read_dir(&root)? {
+            let file = entry?;
+            observed += file.metadata()?.len();
+            fs::remove_file(file.path())?;
+        }
+        fs::remove_dir(root)?;
+        eprintln!(
+            "Shared history: {}",
+            json!({"payments":32,"votes":4,"seats":4,"originalBytes":logical,
+            "sharedBytes":observed,"markers":markers,"reusedObjects":reused})
+        );
+        assert_eq!(added, observed);
+        assert!(reused >= 3 && observed < logical / 2);
+        Ok(())
+    }
+
+    #[test]
+    fn shared_history_reuse_strict_pins_and_corruption() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let root = dir.join("shared");
+        fs::create_dir(&root)?;
+        let hot = dir.join("new.oth");
+        let mut journal = f.open()?;
+        let first = next_certified(&mut journal, &f)?;
+        let old = journal.pin()?;
+        let second = next_certified(&mut journal, &f)?;
+        let pin = journal.pin()?;
+
+        cold::prepare_shared(journal, &f.dir, &f.cfg, &pin, &hot, &root)?;
+        let original = fs::read(f.path())?;
+        let copy = dir.join("copy.oth");
+        assert!(cold::prepare_shared(f.open()?, &f.dir, &f.cfg, &pin, &copy, &root).is_err());
+        assert!(!copy.exists());
+        let open = |pin: Option<&str>, root: Option<&Path>| {
+            Journal::replay(&f.dir, 1, &f.cfg, pin, &hot, root)
+        };
+        assert!(open(None, Some(&root)).is_err());
+        assert!(open(Some(&old), Some(&root)).is_err());
+        assert!(open(Some(&pin), Some(&dir)).is_err());
+        assert!(open(Some(&pin), None).is_err());
+        let mut tiered = open(Some(&pin), Some(&root))?;
+        assert_eq!(tiered.block(2)?, second);
+        assert_eq!(tiered.block(1)?, first);
+        let third = next_certified(&mut tiered, &f)?;
+        let latest = tiered.pin()?;
+        assert_eq!(tiered.block(3)?, third);
+        let size = tiered.validated_length();
+        let result = cold::prepare_shared(tiered, &f.dir, &f.cfg, &latest, &copy, &root)?;
+        assert!(result["objectsReused"].as_u64().unwrap() >= 4);
+        assert!(result["objectsWritten"].as_u64().unwrap() >= 1);
+        let mut mounted = Journal::replay(&f.dir, 1, &f.cfg, Some(&latest), &copy, Some(&root))?;
+        assert_eq!(mounted.block(3)?, third);
+        assert_eq!(mounted.block(1)?, first);
+        let out = dir.join("restored.oth");
+        cold::prepare(mounted, &f.dir, &f.cfg, &latest, &out, None)?;
+        assert_eq!(fs::metadata(&out)?.len(), size);
+        assert!(fs::read(&out)?.starts_with(&original));
+        let idx = root.join(format!("{pin}.idx"));
+        let data = fs::read(&idx)?;
+        fs::write(&idx, &data[..data.len() - 1])?;
+        assert!(open(Some(&latest), Some(&root)).is_err());
+        const WIDTH: usize = 334;
+        let last = data.len() - WIDTH;
+        for at in [
+            0,
+            last,
+            last + 8,
+            last + 12,
+            last + 44,
+            last + 76,
+            last + WIDTH - 1,
+        ] {
+            let mut tamper = data.clone();
+            tamper[at] ^= 0x80;
+            fs::write(&idx, tamper)?;
+            assert!(open(Some(&latest), Some(&root)).is_err());
+        }
+        fs::write(&idx, &data)?;
+        let path = root.join(format!(
+            "{}.obj",
+            HEXLOWER.encode(&data[last + 44..last + 76])
+        ));
+        let mut bytes = fs::read(&path)?;
+        bytes[1] ^= 1;
+        fs::write(&path, &bytes)?;
+        assert!(open(Some(&latest), Some(&root)).is_err());
+        fs::remove_file(&path)?;
+        assert!(open(Some(&latest), Some(&root)).is_err());
+        bytes[1] ^= 1;
+        fs::write(&path, &bytes)?;
+        assert_eq!(open(Some(&latest), Some(&root))?.pin()?, latest);
+        assert_eq!(fs::read(f.path())?, original);
+        for path in [hot, copy, out] {
+            fs::remove_file(path)?;
+        }
+        for file in fs::read_dir(&root)? {
+            fs::remove_file(file?.path())?;
+        }
+        fs::remove_dir(root)?;
+        Ok(())
     }
 
     #[test]

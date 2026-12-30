@@ -15,18 +15,18 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 32 candidate · Test assets only**
+**Experimental Devnet · 0.11.0, Build 33 candidate · Test assets only**
 
-Build 32 starts native Rust services from the Windows launchers or the portable `oth local` command. Use `oth capacity` on a stopped seat to estimate journal storage from verified history. It can show an independently pinned local seven-validator pilot from the four-validator homepage. The reader and signed gateway use the full committee. The V6 journal retains every signature. Use `oth cluster monitor` to check per-seat replay, `oth trial verify` for externally pinned trial records and `oth storage stage` to move a verified prefix to a separate volume. Read the [recovery guide](docs/JOURNAL-32.md) before changing storage. The cold volume must stay available. Back up the previous directory before any upgrade. The compatibility lab, TypeScript clients and operating-system bindings remain separate.
+Build 33 starts native Rust services from the Windows launchers or the portable `oth local` command. Use `oth capacity` on a stopped seat to estimate journal storage from verified history. It can show an independently pinned local seven-validator pilot from the four-validator homepage. The reader and signed gateway use the full committee. The V7 journal retains every signature. Operators can submit pre-signed batches through `oth cluster stream` and record verified observations with `oth cluster observe`. Co-managed archives can reuse identical signed objects using `oth storage share`. Make independent restorable backups before relying on any shared device. Use `oth cluster monitor` to check per-seat replay, `oth trial verify` for externally pinned trial records and `oth storage stage` to move a verified prefix to a separate volume. Read the [recovery guide](docs/JOURNAL-33.md) before changing storage. The cold volume must stay available. Back up the previous directory before any upgrade. The compatibility lab, TypeScript clients and operating-system bindings remain separate.
 
 
-[Build 32 installation and operations](docs/BUILD-32.md) · [Signed API guide](API.md) · [Incremental public snapshots](docs/ARCHIVE-25.md)
+[Build 33 installation and operations](docs/BUILD-33.md) · [Signed API guide](API.md) · [Incremental public snapshots](docs/ARCHIVE-25.md)
 
-The native Rust server hosts the full Devnet website and replays pinned history. The browser verifies validator changes from genesis. Windows users can start an isolated network at http://127.0.0.1:20032/ with PowerShell 7.4 and the verified Windows kit. The wallet exposes forms for all 47 supported signed action types. Check the exact intent, verify the simulation and reconcile the original receipt after any interruption. The native explorer exposes 13 collections with cursors that expire on a tip change. The Windows ZIP runs without Node.js. The broader compatibility website, SDK tests and build tools still use Node.js.
+The native Rust server hosts the full Devnet website and replays pinned history. The browser verifies validator changes from genesis. Windows users can start an isolated network at http://127.0.0.1:20033/ with PowerShell 7.4 and the verified Windows kit. The wallet exposes forms for all 47 supported signed action types. Check the exact intent, verify the simulation and reconcile the original receipt after any interruption. The native explorer exposes 13 collections with cursors that expire on a tip change. The Windows ZIP runs without Node.js. The broader compatibility website, SDK tests and build tools still use Node.js.
 
 Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 payments and votes. A prepared state can be reused only for an identical complete proposal including the wallet signatures. A second vote is never authorized by that cache. A new validator can submit a network-bound application, but activating a seat still requires the governed handoff. A development pool can opt into payout-wallet-signed worker registrations. No public listener or mainnet authority is enabled.
 
-The Rust release mirror checks both catalog signatures and every file against a pinned manifest. Build 32 moves the startup of the site, committee, reader and signed gateway into a common Rust supervisor. During recovery each node may fetch one subsequent block while verifying the current certificate. It still commits in order. The build retains lossless [packed snapshots and journal checkpoints](docs/JOURNAL-32.md), a [founder outage and long-duration trial](docs/OPERATORS-32.md), and native source and readiness checks. The Rust verification path reuses expanded public keys only on exact matches and checks both signatures on every payment. Independently signed wallets can opt in to sharing one block. The [operator trial](LOCAL-NETWORK.md#measure-storage-and-failover) measures per-node growth and tests two outages. The node also supports verified incremental archive exports. Keep their full base. Never prune an active journal. Keep complete backups before opening older records. Earlier readers cannot decode new V3 live frames. Keep your original data and test upgrades on separate enrollments. See the [storage guide](docs/BUILD-24.md).
+The Rust release mirror checks both catalog signatures and every file against a pinned manifest. Build 33 moves the startup of the site, committee, reader and signed gateway into a common Rust supervisor. During recovery each node may fetch one subsequent block while verifying the current certificate. It still commits in order. The build retains lossless [packed snapshots and journal checkpoints](docs/JOURNAL-33.md), a [founder outage and long-duration trial](docs/OPERATORS-33.md), and native source and readiness checks. The Rust verification path reuses expanded public keys only on exact matches and checks both signatures on every payment. Independently signed wallets can opt in to sharing one block. The [operator trial](LOCAL-NETWORK.md#measure-storage-and-failover) measures per-node growth and tests two outages. The node also supports verified incremental archive exports. Keep their full base. Never prune an active journal. Keep complete backups before opening older records. Earlier readers cannot decode new V3 live frames. Keep your original data and test upgrades on separate enrollments. See the [storage guide](docs/BUILD-24.md).
 
 ## Previous release and compatibility network
 
@@ -54,7 +54,7 @@ The project explores a specific question. **What would it take to require two di
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone --branch rust-devnet-32 https://github.com/ripon250/orethium.git
+git clone --branch rust-devnet-33 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```
@@ -67,7 +67,7 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 32 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 33 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe

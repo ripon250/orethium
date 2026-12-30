@@ -6,10 +6,11 @@ use super::{
     Block, Client, Committee, DAY, MAX_SAFE, Result, ValidatorKey, digest, quorum_for,
     valid_address, valid_hash, validator_keys, verify_votes,
 };
-use crate::execution::{apply_candidate, leader_order, state_root, validate_state};
+use crate::execution::{apply_batch, leader_order, state_root, validate_state};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    borrow::Cow,
     collections::BTreeSet,
     io::{self, BufRead, Read, Write},
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -342,10 +343,10 @@ impl Replica {
         Ok(())
     }
 
-    fn execute(&self, block: &Block) -> Result<Value> {
-        let next = apply_candidate(
+    fn execute(&self, mut block: Block) -> Result<(Value, Block)> {
+        let (next, transactions) = apply_batch(
             &self.state,
-            &block.txs,
+            Cow::Owned(block.txs),
             block.height,
             block.timestamp,
             block.handoff.as_ref(),
@@ -353,7 +354,8 @@ impl Replica {
         if state_root(&next)? != block.state_root {
             return Err("Native execution disagrees with proposed state root".into());
         }
-        Ok(next)
+        block.txs = transactions.into_owned();
+        Ok((next, block))
     }
 
     /// Check a live proposal before its host acquires the persistent vote lock.
@@ -368,7 +370,7 @@ impl Replica {
         now: u64,
     ) -> Result<(String, String)> {
         let (block, _) = self.inspect(proposer, eligible, locks, body, now)?;
-        self.execute(&block)?;
+        let (_, block) = self.execute(block)?;
         Ok((block.hash, block.state_root))
     }
 
@@ -455,7 +457,7 @@ impl Replica {
         // Journal packing and signature checks already run concurrently.
         // Check the body before spending CPU on the transaction list.
         Self::check_commitment(&block)?;
-        let next = self.execute(&block)?;
+        let (next, block) = self.execute(block)?;
         self.prepared = Prepared::ordinary(block, next);
         Ok(result)
     }
@@ -477,11 +479,17 @@ impl Replica {
         let height = head.height.checked_add(1).ok_or("Height overflow")?;
         let timestamp = now.max(self.timestamp.saturating_add(1));
         let transition = handoff.cloned().map(serde_json::from_value).transpose()?;
-        let next = apply_candidate(&self.state, txs, height, timestamp, transition.as_ref())?;
+        let (next, transactions) = apply_batch(
+            &self.state,
+            Cow::Borrowed(txs),
+            height,
+            timestamp,
+            transition.as_ref(),
+        )?;
         let mut block = Block {
             height,
             timestamp,
-            txs: txs.to_vec(),
+            txs: transactions.into_owned(),
             prev_hash: head.tip.clone(),
             hash: String::new(),
             state_root: state_root(&next)?,
@@ -555,9 +563,9 @@ impl Replica {
         let checked = self.check_header(&block)?;
         verify_votes(&block, &self.keys)?;
         let prepared = self.prepared.take();
-        let next = match checked {
-            CheckedBody::ExactPrepared => prepared.ok_or("Missing prepared state")?.next,
-            CheckedBody::Fresh => self.execute(&block)?,
+        let (next, block) = match checked {
+            CheckedBody::ExactPrepared => (prepared.ok_or("Missing prepared state")?.next, block),
+            CheckedBody::Fresh => self.execute(block)?,
         };
         self.finish_commit(block, next, checked, persist)
     }

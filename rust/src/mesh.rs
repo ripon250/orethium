@@ -30,7 +30,7 @@ use serde_json::Value;
 use sha3::{Digest, Sha3_256};
 use std::{
     collections::BTreeSet,
-    io::{self, Read, Write},
+    io::{self, BufReader, IoSlice, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
     sync::{Arc, Mutex},
     time::{Duration, Instant},
@@ -225,7 +225,7 @@ impl ClientCertVerifier for Pins {
 /// Absolute deadlines apply across all fragments of a handshake or frame.
 /// A peer sending one byte per timeout cannot reserve a worker indefinitely.
 struct Deadline {
-    stream: TcpStream,
+    stream: BufReader<TcpStream>,
     end: Instant,
 }
 
@@ -239,7 +239,9 @@ impl Deadline {
         stream.set_nonblocking(false)?;
         stream.set_nodelay(true)?;
         Ok(Self {
-            stream,
+            // Stage at most 64 KiB of ciphertext per admitted TLS socket.
+            // A read may cover several records. Only rustls receives them.
+            stream: BufReader::with_capacity(64 * 1024, stream),
             end: Instant::now() + AUTH_DEADLINE,
         })
     }
@@ -254,18 +256,31 @@ impl Deadline {
 
 impl Read for Deadline {
     fn read(&mut self, bytes: &mut [u8]) -> io::Result<usize> {
-        self.stream.set_read_timeout(Some(self.remaining()?))?;
+        let remaining = self.remaining()?;
+        if self.stream.buffer().is_empty() {
+            self.stream.get_ref().set_read_timeout(Some(remaining))?;
+        }
         self.stream.read(bytes)
     }
 }
 
 impl Write for Deadline {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.stream.set_write_timeout(Some(self.remaining()?))?;
-        self.stream.write(bytes)
+        self.stream
+            .get_ref()
+            .set_write_timeout(Some(self.remaining()?))?;
+        self.stream.get_mut().write(bytes)
+    }
+    // Forward rustls' record list as a single vectored write. A partial
+    // write is reported verbatim so rustls retains the unsent records.
+    fn write_vectored(&mut self, chunks: &[IoSlice<'_>]) -> io::Result<usize> {
+        self.stream
+            .get_ref()
+            .set_write_timeout(Some(self.remaining()?))?;
+        self.stream.get_mut().write_vectored(chunks)
     }
     fn flush(&mut self) -> io::Result<()> {
-        self.stream.flush()
+        self.stream.get_mut().flush()
     }
 }
 
@@ -604,7 +619,7 @@ impl Mesh {
             && Arc::ptr_eq(&channel.owner, &self.owner)
             && since.elapsed() < MAX_IDLE
             && channel.opened.elapsed() < MAX_LIFETIME
-            && link.sock.stream.peer_addr().ok()? == SocketAddr::from((host, port)))
+            && link.sock.stream.get_ref().peer_addr().ok()? == SocketAddr::from((host, port)))
         .then_some(channel)
     }
 
@@ -981,6 +996,45 @@ mod tests {
             assert!(a.connect(port, 2).is_err());
             assert!(worker.join().unwrap().is_err());
         }
+    }
+
+    #[test]
+    fn gathered_records_and_buffered_reads_still_obey_one_absolute_deadline() -> Result<()> {
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let mut sender = Deadline::new(TcpStream::connect(listener.local_addr()?)?)?;
+        let mut receiver = Deadline::new(listener.accept()?.0)?;
+        let mut segments = [
+            IoSlice::new(b"first"),
+            IoSlice::new(b"second"),
+            IoSlice::new(b"third"),
+        ];
+        let mut remaining = &mut segments[..];
+        while !remaining.is_empty() {
+            let n = sender.write_vectored(remaining)?;
+            assert!(n > 0);
+            IoSlice::advance_slices(&mut remaining, n);
+        }
+        let mut first = [0; 5];
+        receiver.read_exact(&mut first)?;
+        assert_eq!(&first, b"first");
+        // Ensure the test covers the in-memory path even if TCP delivered
+        // the three ranges in separate packets.
+        use std::io::BufRead;
+        assert!(!receiver.stream.fill_buf()?.is_empty());
+        receiver.end = Instant::now();
+        assert_eq!(
+            receiver.read(&mut first).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        assert_eq!(
+            receiver.write_vectored(&segments).unwrap_err().kind(),
+            io::ErrorKind::TimedOut
+        );
+        receiver.end = Instant::now() + IO_DEADLINE;
+        let mut tail = [0; 11];
+        receiver.read_exact(&mut tail)?;
+        assert_eq!(&tail, b"secondthird");
+        Ok(())
     }
 
     #[test]

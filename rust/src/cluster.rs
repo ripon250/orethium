@@ -308,7 +308,7 @@ pub fn capacity(args: &[String]) -> Result<()> {
         json!({
             "format":"OTH-CAPACITY-1", "suite":4, "publicLaunch":false,
             "seat":seat, "head":head, "journalPin":log.pin()?,
-            "journalBytes":bytes.to_string(), "tps":rate, "days":days,
+            "placement":log.storage_usage()?, "journalBytes":bytes.to_string(), "tps":rate, "days":days,
             "estimatedBytes":projected.map(|n|n.to_string()),
             "scope":"single seat journal including header, excludes other files"
         })
@@ -318,6 +318,22 @@ pub fn capacity(args: &[String]) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     match args {
+        [op, path, pin] if op == "stream" => crate::monitor::stream(&local(Path::new(path), pin)?),
+        [op, path, pin, count, delay, file] if op == "observe" => {
+            let count = quantity(count, 604_800)?;
+            let delay = quantity(delay, 3_600_000)?;
+            if delay < 250 || (count - 1) * delay > 604_800_000 {
+                return Err(
+                    "Limit polling to every 250 ms or slower and a seven-day window".into(),
+                );
+            }
+            crate::watch::record(&local(Path::new(path), pin)?, count, delay, Path::new(file))
+        }
+        [op, path, pin, file, anchor] if op == "inspect" => {
+            let cfg = local(Path::new(path), pin)?;
+            println!("{}", crate::watch::inspect(&cfg, Path::new(file), anchor)?);
+            Ok(())
+        }
         [op, path, pin, count, delay] if op == "monitor" => {
             let count = quantity(count, 604_800)?;
             let delay = quantity(delay, 3_600_000)?;

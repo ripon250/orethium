@@ -126,12 +126,14 @@ docs/BUILD-29.md
 docs/BUILD-30.md
 docs/BUILD-31.md
 docs/BUILD-32.md
+docs/BUILD-33.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
 docs/JOURNAL-30.md
 docs/JOURNAL-31.md
 docs/JOURNAL-32.md
+docs/JOURNAL-33.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -148,6 +150,7 @@ docs/OPERATORS-29.md
 docs/OPERATORS-30.md
 docs/OPERATORS-31.md
 docs/OPERATORS-32.md
+docs/OPERATORS-33.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -363,6 +366,7 @@ rust/src/review-files.txt
 rust/src/reviews.rs
 rust/src/rpc.rs
 rust/src/settlements.rs
+rust/src/shared_history.rs
 rust/src/shield.rs
 rust/src/site-downloads.json
 rust/src/site-openapi.json
@@ -378,6 +382,7 @@ rust/src/verify.rs
 rust/src/verify_workers.rs
 rust/src/views.rs
 rust/src/wallet.rs
+rust/src/watch.rs
 rust/src/web_auth.rs
 rust/src/web_community.rs
 rust/src/web_explorer.rs

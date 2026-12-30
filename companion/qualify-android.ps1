@@ -27,7 +27,7 @@ if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK digest
 if($LASTEXITCODE -ne 0){throw 'Invalid APK alignment'}
 $metadata=& "$BuildTools/aapt.exe" dump badging $apkPath
 if($LASTEXITCODE -ne 0 -or
-   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='32' versionName='0\.11\.0' ")) -or
+   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='33' versionName='0\.11\.0' ")) -or
    !($metadata -ceq "sdkVersion:'28'") -or !($metadata -ceq "targetSdkVersion:'36'") -or
    ($metadata -match '^application-(debuggable|testOnly)')){throw 'Unexpected APK identity, SDK or flags'}
 $permission=if($Name -eq 'localwallet'){'USE_BIOMETRIC'}else{'INTERNET'}
@@ -63,8 +63,24 @@ if(!($metadata -cmatch ("^launchable-activity: name='"+[regex]::Escape("$package
 }
 if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK changed during verification'}
 
+# A serial can reappear after an unplug. Bind commands to the selected
+# transport and refuse to resume an interrupted or ambiguous session.
+function Get-SelectedTransport {
+    $listing=& $adbTool -H localhost -P $Port devices -l 2>$null
+    if($LASTEXITCODE -ne 0){throw 'Cannot inspect the local ADB transport'}
+    $rows=@($listing -cmatch ('^'+[regex]::Escape($Serial)+'\s'))
+    if($rows.Count -ne 1 -or $rows[0] -cnotmatch '^\S+\s+device\s+'){
+        throw 'Select one authorized device'
+    }
+    $ids=@(($rows[0] -split '\s+') -cmatch '^transport_id:')
+    if($ids.Count -ne 1 -or $ids[0] -cnotmatch '^transport_id:([1-9][0-9]{0,18})$'){
+        throw 'Require ADB with a unique transport ID'
+    }
+    return $Matches[1]
+}
+$transport=Get-SelectedTransport
 function Invoke-Device([string[]]$Arguments) {
-    $output=& $adbTool -H localhost -P $Port -s $Serial @Arguments 2>$null
+    $output=& $adbTool -H localhost -P $Port -t $transport @Arguments 2>$null
     if($LASTEXITCODE -ne 0){throw 'Could not verify the selected device'}
     return $output
 }
@@ -73,7 +89,13 @@ function Read-Property([string]$Property){
     if($lines.Count -gt 1){throw 'Invalid system property'}
     return ([string]($lines -join '')).Trim()
 }
-if((Invoke-Device @('get-state')) -cne 'device'){throw 'Device is not authorized'}
+function Confirm-Transport {
+    $names=@(Invoke-Device @('get-serialno'))
+    $states=@(Invoke-Device @('get-state'))
+    if($names.Count -ne 1 -or $names[0] -cne $Serial -or $states.Count -ne 1 -or $states[0] -cne 'device' -or
+       (Get-SelectedTransport) -cne $transport){throw 'Device or ADB transport changed during qualification'}
+}
+Confirm-Transport
 function Read-BootId {
     $boot=@(Invoke-Device @('shell','cat','/proc/sys/kernel/random/boot_id'))
     if($boot.Count -ne 1 -or $boot[0] -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'){
@@ -128,12 +150,13 @@ if($Mode -eq 'Physical' -and $Name -eq 'localwallet'){
     $hardware='operator-confirmed-round-trip'
 }
 Confirm-Installation
+Confirm-Transport
 if((Read-BootId) -cne $bootId){throw 'Device restarted or changed during qualification'}
 if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK changed during qualification'}
 [pscustomobject]@{
-    Build=32; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
+    Build=33; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
     InstalledApkSha256=$InputSha256; CertificateSha256=$CertificateSha256
     DevelopmentCertificate=$development; HardwareCheck=$hardware
-    BootContinuityChecked=$true; InstalledApkRechecked=$true; ManifestPolicyChecked=$true
+    BootContinuityChecked=$true; TransportContinuityChecked=$true; InstalledApkRechecked=$true; ManifestPolicyChecked=$true
     SecurityPatch=$patchDate; RemoteAttestation=$false; CheckedUtc=[datetime]::UtcNow.ToString('o')
 }

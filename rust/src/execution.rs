@@ -15,6 +15,7 @@ use data_encoding::{BASE64, HEXLOWER};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use sha3::{Digest, Sha3_256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[path = "accounts.rs"]
@@ -472,6 +473,19 @@ pub(crate) fn apply_candidate(
     timestamp: u64,
     handoff: Option<&Handoff>,
 ) -> Result<Value> {
+    Ok(apply_batch(previous, Cow::Borrowed(txs), height, timestamp, handoff)?.0)
+}
+
+/// Return the original, unmodified transactions alongside the private
+/// successor. Live validators pass ownership so workers can share the one
+/// allocation already needed for the durably reserved proposal.
+pub(crate) fn apply_batch<'a>(
+    previous: &Value,
+    txs: Cow<'a, [Value]>,
+    height: u64,
+    timestamp: u64,
+    handoff: Option<&Handoff>,
+) -> Result<(Value, Cow<'a, [Value]>)> {
     if let Some(roster) = handoff {
         check(txs.is_empty(), "Handoff requires a dedicated block")?;
         let mut state = State::read(previous)?;
@@ -482,9 +496,9 @@ pub(crate) fn apply_candidate(
             roster: roster.clone(),
         });
         state.finish()?;
-        Ok(serde_json::to_value(state)?)
+        Ok((serde_json::to_value(state)?, txs))
     } else {
-        apply_block(previous, txs, height, timestamp)
+        apply_transactions(previous, txs, height, timestamp)
     }
 }
 
@@ -1548,25 +1562,31 @@ fn check_list(txs: &[Value]) -> Result<()> {
     Ok(())
 }
 
-// Only signature checks are independent. Replay their results in input order
-// so a later bad signature never masks an earlier rejected state transition.
-fn verify_all(txs: &[Value]) -> Result<Vec<Result<String>>> {
-    crate::verify::ordered(txs, authenticated_signer)
-}
-
 /// Validate and execute one proposed block atomically against its authenticated
 /// parent. This function never mutates the parent or skips a rejected action.
 pub fn apply_block(previous: &Value, txs: &[Value], height: u64, timestamp: u64) -> Result<Value> {
-    check_list(txs)?;
+    apply_candidate(previous, txs, height, timestamp, None)
+}
+
+fn apply_transactions<'a>(
+    previous: &Value,
+    txs: Cow<'a, [Value]>,
+    height: u64,
+    timestamp: u64,
+) -> Result<(Value, Cow<'a, [Value]>)> {
+    check_list(&txs)?;
     let mut state = State::read(previous)?;
     let epoch = state.economy.epoch;
     state.begin(height, timestamp)?;
     state.refresh_grants();
-    for (tx, signer) in txs.iter().zip(verify_all(txs)?) {
+    // Only signature checks are independent. Replay their results in input
+    // order so a later bad signature cannot mask an earlier invalid action.
+    let (txs, signers) = crate::verify::ordered(txs, authenticated_signer)?;
+    for (tx, signer) in txs.iter().zip(signers) {
         state.execute(tx, epoch, signer?)?;
     }
     state.finish()?;
-    Ok(serde_json::to_value(state)?)
+    Ok((serde_json::to_value(state)?, txs))
 }
 
 #[cfg(test)]

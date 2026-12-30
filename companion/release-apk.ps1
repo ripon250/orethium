@@ -130,7 +130,7 @@ function Confirm-Apk([string]$Path){
     $launcher=if($Name -eq 'phoneminer'){'MinerActivity'}else{'MainActivity'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='28' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='29' versionName='0\.11\.0' ") -or
         !($details -cmatch "^launchable-activity: name='dev\.orethium\.$Name\.$launcher' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
@@ -168,7 +168,7 @@ try {
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        [pscustomobject]@{Package="dev.orethium.$Name";Build=28;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
+        [pscustomobject]@{Package="dev.orethium.$Name";Build=29;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
         return
     }
     & $keytool -exportcert -alias $Alias -keystore $store -storepass:env OTH_PUBLISH_STORE_PASS -file $certificate
@@ -201,7 +201,7 @@ try {
     }
     $hash=(Get-FileHash -LiteralPath $signed).Hash
     [IO.File]::Move($signed,$dest)
-    [pscustomobject]@{Package="dev.orethium.$Name";Build=28;Sha256=$hash;CertificateSha256=$PublisherSha256;Entries=$output.Count;PayloadVerified=$true}
+    [pscustomobject]@{Package="dev.orethium.$Name";Build=29;Sha256=$hash;CertificateSha256=$PublisherSha256;Entries=$output.Count;PayloadVerified=$true}
 } finally {
     foreach($path in $copy,$certificate,$signed){
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}

@@ -22,7 +22,7 @@ export const guides:M.Guide[] = [
     sections:[
       {
         title:'Check the runtime',
-        text:'Open a terminal in the folder containing server.mjs and package.json. Build 28 starts a native Rust committee with npm start. The wallet and explorer use a separate web Devnet with Rust vote checks. Each network has its own genesis, keys and balances.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
+        text:'Open a terminal in the folder containing server.mjs and package.json. Build 29 starts a native Rust committee with npm start. The wallet and explorer use a separate web Devnet with Rust vote checks. Each network has its own genesis, keys and balances.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
         lang:'Shell',
         code:`node --version
 node -e "for (const key of ['ml-dsa-65','slh-dsa-sha2-192f']) console.log(require('node:crypto').generateKeyPairSync(key).publicKey.asymmetricKeyType)"
@@ -31,7 +31,7 @@ node -e "console.log(typeof require('node:sqlite').DatabaseSync)"`,
       },
       {
         title:'Install the verified Rust executable',
-        text:'On Windows x64, extract the Build 28 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
+        text:'On Windows x64, extract the Build 29 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
         code:'npm run install:native -- "C:\\path\\to\\oth.exe"', lang:'PowerShell',
         note:'Keep the binary in rust/target/release. A missing binary or a different digest stops startup. See docs/BUILD-23.md for native node settings.'
       },
@@ -809,7 +809,7 @@ node rust/node-interop.mjs rust/target/release/oth.exe`,
       },
       {
         title:'Require agreement before signing',
-        text:'For the standalone Windows kit, run Start-Rust.ps1 with your original data directory. The default site uses port 20028. Save a journal pin separately before restoring a validator. Compare the certified tip and state root after recovery. The Build 28 web launcher requires a Rust execution check before each local validator vote. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
+        text:'For the standalone Windows kit, run Start-Rust.ps1 with your original data directory. The default site uses port 20029. Save a journal pin separately before restoring a validator. Compare the certified tip and state root after recovery. The Build 29 web launcher requires a Rust execution check before each local validator vote. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
         lang:'PowerShell',code:`$bin = Resolve-Path rust/target/release/oth.exe
 $env:OTH_RUST_SHA256 = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
 $env:OTH_DATA = Join-Path $PWD 'data-local-native18'

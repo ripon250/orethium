@@ -119,6 +119,10 @@ class Process {
  */
 export async function openMesh({dir,genesis,vault,hybridValidators=false,validatorCount=4,history:requested}:{dir:string,genesis:DevState|((keys:string[])=>DevState|Promise<DevState>),vault?:{derive:(role:string)=>Buffer},hybridValidators?:boolean|number,validatorCount?:number,history?:{hotBlocks?:number,pruneEvery?:number}}) {
   const ids=committeeIds(validatorCount),threshold=quorumFor(validatorCount);
+  if(process.env.OTH_RUST_VALIDATOR!==undefined) {
+    check(process.env.OTH_RUST_VALIDATOR==='1','Rust validators require OTH_RUST_VALIDATOR=1');
+    check(hybridValidators===FAST && vault,'Native verification requires an encrypted suite 04 committee');
+  }
   check(validatorCount===4 || hybridValidators===FAST,'Seven validators require hybrid suite 04');
   const settings=historyOptions(requested);
   // Every voting quorum contains at least one archive, even with the

@@ -34,7 +34,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const block = {...body,votes};
     const artifact = randomBytes(140000);
     const artifactSHA256 = createHash('sha256').update(artifact).digest('hex');
-    const context = {format:'OTH-FIELD-1',build:28,manifestSHA256:manifest().sha256,
+    const context = {format:'OTH-FIELD-1',build:29,manifestSHA256:manifest().sha256,
       challenge:randomBytes(32).toString('hex'),expiresAt:Date.now()+600000,
       network, prevHash:parent.hash, height:5, transaction:tx.id, committee:peers.map(pair=>pair.publicKey),
       reviewers:testers.map(({publicKey},i)=>({id:'r0'+i,role:i===2?'android':'host',publicKey,artifactSHA256}))};

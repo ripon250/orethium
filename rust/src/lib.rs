@@ -11,6 +11,8 @@ pub fn validator_applications(args: &[String]) -> Result<serde_json::Value> {
     vault::applications(args)
 }
 #[cfg(feature = "node")]
+pub mod devnet;
+#[cfg(feature = "node")]
 pub mod distribution;
 pub mod execution;
 #[cfg(feature = "node")]

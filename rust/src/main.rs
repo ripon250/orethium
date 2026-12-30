@@ -48,6 +48,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth node preflight ROSTER PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Verify readiness
   oth node authorize-checked DIR PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Require matching quorum
   oth node adopt DIR PIN NEW_ROSTER_DIR NEW_PIN     Activate a certified retained seat in place
+  oth devnet DIR COMMITMENT GENESIS BASE SEATS SITE READER GATEWAY FAUCET_FLAG --supervised
   oth node checkin DIR PIN                          Sign this seat's current attendance only
   oth node snapshot-packed DIR PIN FILE  Export compact certified public history
   oth node snapshot DIR PIN FILE                    Export a public certified snapshot
@@ -146,6 +147,8 @@ fn run() -> Result<()> {
         ("portal", args) => orethium_local::rpc::portal(args)?,
         #[cfg(feature = "node")]
         ("pool", args) => orethium_local::pool::command(args)?,
+        #[cfg(feature = "node")]
+        ("devnet", args) => orethium_local::devnet::command(args)?,
         #[cfg(feature = "node")]
         ("cluster", args) => orethium_local::cluster::command(args)?,
         #[cfg(feature = "node")]

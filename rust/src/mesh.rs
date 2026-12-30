@@ -498,8 +498,9 @@ impl Mesh {
         })
     }
 
-    // Only the proposer returns outgoing channels after verified finality
-    // and a matching commit acknowledgement. Never cache a head or any vote.
+    // A proposer needs a matching commit acknowledgement. A forwarding
+    // validator needs the participant's vote in its locally verified receipt.
+    // Retain only the authenticated stream, never a head or a vote.
     pub(crate) fn park(&self, channel: Channel) {
         if !Arc::ptr_eq(&channel.owner, &self.owner)
             || channel.sent >= REUSE_REQUESTS

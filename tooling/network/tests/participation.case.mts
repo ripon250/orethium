@@ -5,7 +5,7 @@ import {generateFastWallet, applyBlock, signTx} from '../../ledger/index.mjs';
 import {committee, stateRoot, verifyCertificate} from '../protocol.mjs';
 
 test('three opted-in servers finalize check-ins and replay with the fourth seat offline',async()=>{
-  const drill=standaloneDrill({participating:[1,2,3]});
+  const drill=standaloneDrill({nativeReplica:process.env.OTH_RUST_VALIDATOR==='1',participating:[1,2,3]});
   const treasury=generateFastWallet();
   const recipient=generateFastWallet();
   const live:typeof drill.peers=drill.peers.slice(0,3);
@@ -31,6 +31,10 @@ test('three opted-in servers finalize check-ins and replay with the fourth seat 
       assert.equal(block.txs[0].action.type,receipt?'participate':'transfer');
       state=applyBlock(state,block.txs,h,block.timestamp);
       assert.equal(stateRoot(state),block.stateRoot);
+    }
+    if(process.env.OTH_RUST_VALIDATOR==='1') {
+      const statuses=await Promise.all(live.map(p=>drill.query(p,'/status')));
+      assert(statuses.every(v=>v.traffic.nativeChecks===20));
     }
     assert.equal(state.economy.validators[3].rewards,6_250_000);
     assert.equal(state.economy.validators[0].rewards,12_500_000);

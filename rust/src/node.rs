@@ -82,6 +82,9 @@ fn ask(channel: &mut Channel, job: Value) -> Result<Value> {
     channel.send(&job)?;
     reply(channel)
 }
+fn fetch_block(channel: &mut Channel, height: u64) -> Result<Value> {
+    ask(channel, json!({"op":"block","height":height}))
+}
 fn reply(channel: &mut Channel) -> Result<Value> {
     let mut answer = channel.receive()?;
     if answer.get("result").is_none() {
@@ -138,6 +141,32 @@ fn proposal_frame(candidate: &Value, eligible: &[u8]) -> Result<PeerFrame> {
         eligible,
         op: "vote",
     })
+}
+
+fn forward_frame(txs: &[Value]) -> Result<PeerFrame> {
+    #[derive(Serialize)]
+    struct Request<'a> {
+        op: &'static str,
+        txs: &'a [Value],
+    }
+    PeerFrame::encode(&Request { op: "forward", txs })
+}
+
+// A forwarded proposal is complete only after the local journal has verified
+// the exact receipt. Keep just the transport for participants whose signatures
+// are present in that local certificate. Never carry their head into a new round.
+fn participated(info: &Info, id: u8, receipt: &Value) -> bool {
+    info.held.is_none()
+        && info.permit.is_none()
+        && receipt.get("handoff").is_none()
+        && receipt["prevHash"] == info.tip
+        && info
+            .height
+            .checked_add(1)
+            .is_some_and(|h| receipt["height"] == h)
+        && receipt["votes"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|vote| vote["id"] == id))
 }
 
 fn seal_frame(block: &Value) -> Result<PeerFrame> {
@@ -199,6 +228,34 @@ fn send_certificate(
         return Ok(report);
     }
     post(&PeerFrame::encode(&json!({"op":"commit","block":block}))?)
+}
+
+// Probe independent higher ranks together. Every voter still performs its
+// own authenticated checks, regardless of what the proposed roster says.
+// A worker failure cannot be interpreted as evidence of an absent seat.
+fn higher_available(ids: &[u8], probe: impl Fn(u8) -> bool + Sync) -> Result<bool> {
+    let Some((&first, rest)) = ids.split_first() else {
+        return Ok(false);
+    };
+    if rest.is_empty() {
+        return Ok(probe(first));
+    }
+    thread::scope(|scope| {
+        let probe = &probe;
+        let mut workers = Vec::with_capacity(rest.len());
+        for &id in rest {
+            workers.push(
+                thread::Builder::new()
+                    .stack_size(8 << 20)
+                    .spawn_scoped(scope, move || probe(id))?,
+            );
+        }
+        let mut available = probe(first);
+        for worker in workers {
+            available |= worker.join().map_err(|_| "Priority check interrupted")?;
+        }
+        Ok(available)
+    })
 }
 
 impl Seat {
@@ -281,23 +338,56 @@ impl Seat {
         let mut budget = 128;
         for s in peers.iter_mut() {
             let target = s.info.height;
-            while budget > 0 {
+            let mut staged = None;
+            loop {
                 let h = self.chain()?.progress()?.height;
                 if h >= target {
                     break;
                 }
-                budget -= 1;
-                let Ok(block) = ask(&mut s.channel, json!({"op":"block","height":h+1})) else {
-                    break;
+                let next = h + 1;
+                let block = match staged.take() {
+                    Some((height, block)) if height == next => block,
+                    _ if budget == 0 => break,
+                    _ => {
+                        budget -= 1;
+                        let Ok(block) = fetch_block(&mut s.channel, next) else {
+                            break;
+                        };
+                        block
+                    }
                 };
-                if block["height"] != h + 1 || (target == h + 1 && block["hash"] != s.info.tip) {
+                if block["height"] != next || (target == next && block["hash"] != s.info.tip) {
                     break;
                 }
-                let mut c = self.chain()?;
-                if c.progress()?.height != h {
-                    continue;
+                // Overlap the serving peer's archive read with local validation.
+                // The worker owns only the channel, reads at most one successor
+                // and never mutates state. A speculative read counts against
+                // the same round budget even when racing with another commit.
+                let (accepted, following) = thread::scope(|scope| -> Result<_> {
+                    let worker = if next < target && budget > 0 {
+                        thread::Builder::new()
+                            .stack_size(8 << 20)
+                            .spawn_scoped(scope, || fetch_block(&mut s.channel, next + 1))
+                            .ok()
+                    } else {
+                        None
+                    };
+                    let accepted = {
+                        let mut c = self.chain()?;
+                        c.progress()?.height != h || c.commit(block).is_ok()
+                    };
+                    let following = worker
+                        .map(|job| job.join())
+                        .transpose()
+                        .map_err(|_| "History transfer interrupted")?;
+                    Ok((accepted, following))
+                })?;
+                if let Some(result) = following {
+                    budget -= 1;
+                    let Ok(block) = result else { break };
+                    staged = Some((next + 1, block));
                 }
-                if c.commit(block).is_err() {
+                if !accepted {
                     break;
                 }
             }
@@ -345,10 +435,26 @@ impl Seat {
             return Err("Empty or invalid candidate".into());
         }
         let head = self.chain()?.progress()?;
-        for &higher in head.leader_order.iter().take_while(|&&id| id != proposer) {
-            if higher == self.id || self.probe(higher).is_ok_and(|p| p.info.tip == head.tip) {
-                return Err("A higher-priority validator is available".into());
-            }
+        let rank = head
+            .leader_order
+            .iter()
+            .position(|&id| id == proposer)
+            .ok_or("Unknown proposer")?;
+        // An eligible quorum led by this proposer cannot include any
+        // higher rank. Reject an impossible request before opening sockets.
+        // This caps concurrent probes at one for four seats or two for seven.
+        let higher = &head.leader_order[..rank];
+        if head.leader_order.len() - rank < self.quorum()?
+            || higher.iter().any(|id| eligible.contains(id))
+            || !eligible.contains(&self.id)
+            || !eligible.contains(&proposer)
+        {
+            return Err("Proposer cannot lead the specified committee".into());
+        }
+        if higher_available(higher, |id| {
+            self.probe(id).is_ok_and(|p| p.info.tip == head.tip)
+        })? {
+            return Err("A higher-priority validator is available".into());
         }
         let locks = self.locks(candidate)?;
         let mut journal = self.chain()?;
@@ -391,7 +497,11 @@ impl Seat {
         for _ in 0..crate::mesh::MAX_REQUESTS {
             let request = link.receive()?;
             let reply = match self.dispatch(link.peer(), serde_json::from_value(request)?) {
-                Ok(result) => json!({"result":result}),
+                Ok(result) => {
+                    let mut reply = serde_json::Map::new();
+                    reply.insert("result".into(), result);
+                    Value::Object(reply)
+                }
                 Err(_) => json!({"error":"request rejected"}),
             };
             link.send(&reply)?;
@@ -477,14 +587,16 @@ impl Seat {
                 .find(|s| s.channel.peer() == proposer)
                 .ok_or("Lead unavailable")?;
             let job = if let Some(pin) = &target {
-                json!({"op":"handoff","commitment":pin})
+                PeerFrame::encode(&json!({"op":"handoff","commitment":pin}))?
             } else if recovering {
-                json!({"op":"recover"})
+                PeerFrame::encode(&json!({"op":"recover"}))?
             } else {
-                json!({"op":"forward","txs":txs})
+                forward_frame(&txs)?
             };
-            let certificate = ask(&mut lead.channel, job)?;
-            if (!recovering && certificate["txs"] != json!(txs))
+            lead.channel.send_frame(&job)?;
+            drop(job);
+            let certificate = reply(&mut lead.channel)?;
+            if (!recovering && certificate["txs"].as_array() != Some(&txs))
                 || target
                     .as_ref()
                     .is_some_and(|pin| certificate["handoff"]["commitment"] != *pin)
@@ -505,6 +617,14 @@ impl Seat {
                 || archived.get("handoff") != certificate.get("handoff")
             {
                 return Err("Receipt is not on the local chain".into());
+            }
+            drop(chain);
+            if warm.is_some() {
+                for session in peers {
+                    if participated(&session.info, session.channel.peer(), &archived) {
+                        self.mesh.park(session.channel);
+                    }
+                }
             }
             return Ok(archived);
         }
@@ -550,7 +670,7 @@ impl Seat {
                 }
             }
             let Some(body) = body else { continue };
-            if (!recovering && body["txs"] != json!(txs))
+            if (!recovering && body["txs"].as_array() != Some(&txs))
                 || body.get("handoff").and_then(|h| h["commitment"].as_str()) != pin.as_deref()
             {
                 continue;
@@ -1058,6 +1178,64 @@ mod compact_tests {
             invalid["signature"] = json!(BASE64.encode(&edited));
             assert!(checked_vote(invalid, 1, &hash, &keys).is_err());
         }
+        Ok(())
+    }
+
+    #[test]
+    fn forwarded_frames_and_session_retention_are_bound_to_local_finality() -> Result<()> {
+        let txs = vec![json!({"signature":"A".repeat(51968)}), json!({"nonce":123})];
+        assert_eq!(
+            forward_frame(&txs)?,
+            PeerFrame::encode(&json!({"op":"forward","txs":txs}))?
+        );
+        let mut info = Info {
+            height: 11,
+            tip: "a".repeat(64),
+            held: None,
+            permit: None,
+        };
+        let receipt = json!({"height":12,"prevHash":info.tip,"votes":[{"id":2},{"id":3},{"id":4}]});
+        assert!(participated(&info, 2, &receipt));
+        assert!(!participated(&info, 1, &receipt));
+        let mut changed = receipt.clone();
+        changed["handoff"] = json!({});
+        assert!(!participated(&info, 2, &changed));
+        changed = receipt.clone();
+        changed["prevHash"] = json!("b".repeat(64));
+        assert!(!participated(&info, 2, &changed));
+        info.held = Some("c".repeat(64));
+        assert!(!participated(&info, 2, &receipt));
+        info.held = None;
+        info.permit = Some("d".repeat(64));
+        assert!(!participated(&info, 2, &receipt));
+        info.permit = None;
+        info.height = u64::MAX;
+        assert!(!participated(&info, 2, &receipt));
+        Ok(())
+    }
+
+    #[test]
+    fn every_priority_probe_counts_and_an_interruption_fails_closed() -> Result<()> {
+        assert!(!higher_available(&[], |_| panic!("unexpected probe"))?);
+        assert!(higher_available(&[1], |id| id == 1)?);
+        assert!(!higher_available(&[1, 2], |_| false)?);
+        for rank in 1..=3 {
+            let seen = Mutex::new(vec![]);
+            assert!(higher_available(&[1, 2, 3], |id| {
+                seen.lock().unwrap().push(id);
+                id == rank
+            })?);
+            let mut checked = seen.into_inner().unwrap();
+            checked.sort_unstable();
+            assert_eq!(checked, [1, 2, 3]);
+        }
+        assert!(
+            higher_available(&[1, 2], |id| {
+                assert_eq!(id, 1);
+                false
+            })
+            .is_err()
+        );
         Ok(())
     }
 

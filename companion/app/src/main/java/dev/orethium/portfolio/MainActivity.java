@@ -8,6 +8,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -16,6 +18,8 @@ import android.widget.*;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
 import java.math.BigDecimal;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
@@ -296,7 +300,7 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(25119,"BUILD 28"),PREVIOUS(25019,"BUILD 27"),LEGACY(19749,"COMPATIBILITY");
+        CURRENT(25219,"BUILD 29"),PREVIOUS(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
         private final int localPort;
         private final String label;
@@ -330,8 +334,47 @@ public final class MainActivity extends Activity {
                         buf.write(chunk,0,n);
                     }
                 }
-                return new JSONObject(new String(buf.toByteArray(),StandardCharsets.UTF_8));
+                // Decode strictly before checking the network pin. Ignore no trailing bytes.
+                String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(buf.toByteArray())).toString();
+                try(JsonReader input=new JsonReader(new StringReader(text))){
+                    input.setLenient(false);
+                    check(input.peek()==JsonToken.BEGIN_OBJECT,WRONG);
+                    JSONObject data=(JSONObject)readValue(input,0);
+                    check(input.peek()==JsonToken.END_DOCUMENT,WRONG);
+                    return data;
+                }
             } finally {c.disconnect();}
+        }
+        // The reader API uses integer amounts. Refuse duplicate names and ambiguous amounts
+        // before any API field can be consulted or the watched account can be disclosed.
+        private static Object readValue(JsonReader input,int depth)throws Exception{
+            check(depth<=16&&!Thread.currentThread().isInterrupted(),WRONG);
+            switch(input.peek()){
+                case BEGIN_OBJECT:
+                    JSONObject object=new JSONObject();
+                    input.beginObject();
+                    while(input.hasNext()){
+                        String key=input.nextName();
+                        check(!object.has(key),WRONG);
+                        object.put(key,readValue(input,depth+1));
+                    }
+                    input.endObject();
+                    return object;
+                case BEGIN_ARRAY:
+                    JSONArray array=new JSONArray();
+                    input.beginArray();
+                    while(input.hasNext())array.put(readValue(input,depth+1));
+                    input.endArray();
+                    return array;
+                case NUMBER:
+                    String raw=input.nextString();
+                    check(raw.length()<=17&&raw.matches("0|-?[1-9][0-9]*"),WRONG);
+                    return Long.valueOf(raw);
+                case STRING:return input.nextString();
+                case BOOLEAN:return input.nextBoolean();
+                case NULL:input.nextNull();return JSONObject.NULL;
+                default:throw new Rejected(WRONG);
+            }
         }
         private static long number(JSONObject o,String field)throws Exception{
             Object n=o.get(field);

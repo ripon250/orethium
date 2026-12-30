@@ -99,3 +99,27 @@ The archived v0.5 ML-DSA-65 [throughput report](../evidence/throughput.json) com
 The legacy ML-only [benchmark](../tools/benchmark.mjs) creates four wallets on a fresh mesh and measures successive batches of distinct signed transfers. Each wallet pays the next one in a ring. This single connected account group uses concurrent signing and signature checks while balance changes stay ordered. The end-to-end timer includes transaction signing, any peer forwarding, execution, voting, persistence and the supervisor’s read update. Commit-only timing begins when a signed batch is proposed. With `--pipeline`, signing the following batch can overlap that interval. Only one proposal is in flight. Both measurements exclude initial TLS setup, the browser, HTTP and wide-area networks. The standalone parallel executor benchmark measures a different workload and excludes consensus entirely.
 
 This is a local experiment with a fixed enrollment list, one process supervisor, a shared host clock and trusted bootstrap configuration. It has no public discovery, independent operator custody, autonomous view-change protocol or guarantee of progress during conflicting locks. A supervisor failure shuts down its workers. No public deployment, production fault-tolerance claim or independent security audit follows from these tests.
+
+## Native verification with a bounded local journal
+
+For the supervised compatibility mesh, set OTH_RUST_VALIDATOR to 1 and pin the
+trusted executable digest in OTH_RUST_SHA256. Use an encrypted Suite 04 enrollment.
+A missing executable, digest mismatch or incompatible enrollment prevents startup.
+The first two validators of a four-seat mesh and the first three of a seven-seat
+mesh retain complete archives. Every remaining validator can use the configured
+pruning interval after all archives verify the certified segment.
+
+On restart a pruned validator reopens the archives read-only and compares each
+discarded height against its own retained hash. It checks the complete block body
+and votes from every archive. The pinned Rust replica executes the full chain from
+genesis through the signed anchor and local tail before opening peer transport.
+A missing archive or mismatched hash prevents startup. The nativeReplayed counter
+reports this startup work separately from the local checkpoint replay count.
+This design trades cold-start time for local disk space in the supervised mesh.
+It does not prune the standalone Rust validator journal.
+
+The default isolated operator drill forbids subprocesses. The separate native
+test profile starts a digest-pinned Rust replica for the enrolled genesis and
+revokes subprocess creation before reading credentials. Each server verifies
+revocation again when attaching the replica. Run these tests only on a trusted
+checkout using a runtime with revocable child-process permission.

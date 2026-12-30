@@ -126,7 +126,7 @@ test('seat seven earns its bond share, accepts delegations, rotates and can be p
 });
 
 test('independent testnet servers keep finalizing after founder loss and stop below five', {timeout:180000}, async()=>{
-  const report=await runCommitteePilot();
+  const report=await runCommitteePilot({nativeReplica:process.env.OTH_RUST_VALIDATOR==='1'});
   assert.equal(report.enrollment.authenticatedLinks,21);
   assert.equal(report.outage.founderRecovered,3);
   assert.deepEqual(report.votes.map(block=>block.signers.length),[7,6,5,5,7]);

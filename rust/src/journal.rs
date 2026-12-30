@@ -164,7 +164,7 @@ impl EncodedRecord {
         if bytes.len() > MAX_ENTRY {
             return Err("Journal limit exceeded".into());
         }
-        let bytes = frames::pack(bytes)?;
+        let bytes = frames::journal(bytes)?;
         let sum = Self::hash(previous, &bytes);
         Ok(Self {
             previous,

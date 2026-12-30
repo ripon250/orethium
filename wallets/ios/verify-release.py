@@ -59,7 +59,7 @@ def check_policy(kind: str, team: str, pin: str, info: dict, rights: dict, profi
     bundle, program = APPS[kind]
     identity = team + "." + bundle
     expected = {
-        "CFBundleIdentifier": bundle, "CFBundleVersion": "28",
+        "CFBundleIdentifier": bundle, "CFBundleVersion": "29",
         "CFBundleShortVersionString": "0.11.0", "CFBundleExecutable": program,
         "CFBundlePackageType": "APPL", "CFBundleSupportedPlatforms": ["iPhoneOS"],
     }
@@ -72,10 +72,13 @@ def check_policy(kind: str, team: str, pin: str, info: dict, rights: dict, profi
     )), "Unexpected background execution, external entry point or file sharing")
     require(re.fullmatch(r"[A-Z0-9]{10}", team) is not None and digest(leaf) == pin,
             "Unexpected team or signing certificate")
+    platforms = profile.get("Platform")
+    certificates = profile.get("DeveloperCertificates")
     require(profile.get("TeamIdentifier") == [team] and
             profile.get("ApplicationIdentifierPrefix") == [team] and
-            "iOS" in profile.get("Platform", []) and
-            leaf in profile.get("DeveloperCertificates", []), "Provisioning identity mismatch")
+            isinstance(platforms, list) and "iOS" in platforms and
+            isinstance(certificates, list) and all(isinstance(c, bytes) and c for c in certificates) and
+            isinstance(leaf, bytes) and leaf and leaf in certificates, "Provisioning identity mismatch")
     require(profile["CreationDate"] <= now < profile["ExpirationDate"],
             "Provisioning validity window mismatch")
     registered = profile.get("ProvisionedDevices")
@@ -147,7 +150,7 @@ def verify(kind: str, path: Path, source: Path, team: str, pin: str,
     require(digest(payload(profile)) == profile_digest and
             digest(payload(app / program, 128 << 20)) == program_digest,
             "Profile or application changed during verification")
-    return {"bundle": bundle, "version": "0.11.0", "build": 28,
+    return {"bundle": bundle, "version": "0.11.0", "build": 29,
             "team": team, "certificateSha256": pin, "signedBundleVerified": True,
             "offlineAssetsMatched": True, "physicalDeviceTested": False,
             "profileSha256": profile_digest, "executableSha256": program_digest,
@@ -170,7 +173,7 @@ def self_test() -> None:
                   "get-task-allow": False, "keychain-access-groups": [team + "." + bundle]}
         info = {"CFBundleIdentifier": bundle, "CFBundleExecutable": program,
                 "CFBundleShortVersionString": "0.11.0", "CFBundlePackageType": "APPL",
-                "CFBundleVersion": "28", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
+                "CFBundleVersion": "29", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
         if kind == "miner":
             info["NSAppTransportSecurity"] = MINER_ATS
         enrolled = ["ABCD1234-0000012345ABCDEF", "4" * 40]
@@ -188,12 +191,17 @@ def self_test() -> None:
         rejected(lambda: test(p={**profile, "ProvisionedDevices": ["invalid"]}))
         rejected(lambda: test(p={**profile, "ProvisionedDevices": enrolled + [enrolled[0].lower()]}))
         rejected(lambda: test(p={**profile, "ProvisionsAllDevices": True}))
+        rejected(lambda: test(p={**profile, "Platform": "iOS"}))
+        rejected(lambda: test(p={**profile, "DeveloperCertificates": leaf}))
+        rejected(lambda: test(p={**profile, "DeveloperCertificates": [leaf, "invalid"]}))
+        rejected(lambda: test(p={**profile, "CreationDate": now + timedelta(hours=1)}))
+        rejected(lambda: test(p={**profile, "Entitlements": {**rights, "get-task-allow": True}}))
         rejected(lambda: test(i={**info, "UIBackgroundModes": ["processing"]}))
         rejected(lambda: test(i={**info, "CFBundleURLTypes": [{"CFBundleURLSchemes": ["oth"]}]}))
         rejected(lambda: test(i={**info, "UIFileSharingEnabled": True}))
         rejected(lambda: test(i={**info, "NSAppTransportSecurity": {"NSAllowsArbitraryLoads": True}}))
         rejected(lambda: test(cert=b"other"))
-        rejected(lambda: test(i={**info, "CFBundleVersion": "27"}))
+        rejected(lambda: test(i={**info, "CFBundleVersion": "28"}))
         rejected(lambda: test(i={**info, "CFBundleSupportedPlatforms": ["iPhoneSimulator"]}))
         rejected(lambda: test(r={**rights, "get-task-allow": True}))
         rejected(lambda: test(r={**rights, "keychain-access-groups": ["shared"]}))

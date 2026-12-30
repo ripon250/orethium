@@ -9,10 +9,12 @@ import assert from 'node:assert/strict';
 import {mkdtempDisposableSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
-import {applyBlock, applyBlockAsync, checkSupply, createDevGenesis, generateWallet,
+import {applyBlock, applyBlockAsync, checkSupply, createDevGenesis, generateFastWallet, generateWallet,
   quoteDetails, signTx, UNIT, verifyTx, PREMINE} from './index.mjs';
 import {creatorFeeMilliPct, CREATOR_TIERS} from '../web/tiers.js';
 import {openTransferExecutor} from './parallel.mjs';
+import {openVault} from '../services/vault.mjs';
+import {randomBytes} from 'node:crypto';
 import {openMesh} from '../network/mesh.mjs';
 
 const [bank,creator,buyer,alice,bob,charity] = Array.from({length:6},generateWallet);
@@ -204,9 +206,11 @@ test('a signed tier cap protects both directions, including rate changes within 
 
 test('four validators replay tiered split receipts and reject a missing price guard before commitment',async t=>{
   const tmp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-routes-'));
-  const opts={dir:tmp.path,genesis:(keys:string[])=>createDevGenesis(bank.address,keys)};
+  const bank=generateFastWallet(),creator=generateFastWallet(),buyer=generateFastWallet();
+  const vault=openVault(tmp.path,randomBytes(32).toString('hex'));
+  const opts={vault,hybridValidators:4,dir:tmp.path,genesis:(keys:string[])=>createDevGenesis(bank.address,keys)};
   let net:Awaited<ReturnType<typeof openMesh>>|undefined;
-  t.after(async()=>{await net?.close();tmp.remove();});
+  t.after(async()=>{await net?.close();vault.close();tmp.remove();});
   net=await openMesh(opts);
   const launch={...issue,feePolicy:split(recipient(alice,7500),recipient(bob,2500)),tiered:true};
   const actions=[transfer(creator,500*UNIT),transfer(buyer,500*UNIT)];

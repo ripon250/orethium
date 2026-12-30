@@ -21,7 +21,7 @@ test('testnet bridge requires a numeric port and can be disabled',async()=>{
 });
 
 test('main wallet uses a pinned disposable pilot, with independent sessions and ledgers',async()=>{
-  const net=standaloneDrill({count:7,privateMode:true});
+  const net=standaloneDrill({count:7,privateMode:true,nativeReplica:process.env.OTH_RUST_VALIDATOR==='1'});
   let app,pilot,replacement;
   try{
     const treasury=generateFastWallet(),demoWallet=generateFastWallet(),owner=generateFastWallet();

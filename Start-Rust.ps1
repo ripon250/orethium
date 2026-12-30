@@ -2,12 +2,12 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=25100,
-    [ValidateRange(1024,65535)][int]$SitePort=20028,
+    [ValidateRange(1024,65519)][int]$BasePort=25200,
+    [ValidateRange(1024,65535)][int]$SitePort=20029,
     [ValidateRange(0,65535)][int]$ReaderPort=0,
     [ValidateRange(0,65535)][int]$GatewayPort=0,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-28'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-29'),
     [string]$Downloads,
     [string]$ManifestSHA256,
     [string]$Fund,
@@ -46,9 +46,9 @@ function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
     $info.RedirectStandardOutput=$true
     $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
     foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256','OTH_SITE_DATA','OTH_MARKET_ARCHIVE')) { [void]$info.Environment.Remove($variable) }
-    if ($Arguments[0] -eq 'site') { $info.Environment['OTH_SITE_DATA']=$dir }
-    if ($Arguments[0] -eq 'site' -and $EnableMarketArchive) { $info.Environment['OTH_MARKET_ARCHIVE']='1' }
-    if ($Arguments[0] -eq 'site' -and $Downloads) {
+    if ($Arguments[0] -eq 'devnet') { $info.Environment['OTH_SITE_DATA']=$dir }
+    if ($Arguments[0] -eq 'devnet' -and $EnableMarketArchive) { $info.Environment['OTH_MARKET_ARCHIVE']='1' }
+    if ($Arguments[0] -eq 'devnet' -and $Downloads) {
         $info.Environment['OTH_SITE_DOWNLOADS']=$Downloads
         $info.Environment['OTH_SITE_CATALOG_SHA256']=$ManifestSHA256
     }
@@ -64,7 +64,7 @@ function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
         }
         if ('--supervised' -notin $Arguments) { $process.StandardInput.Close() }
         $first=$process.StandardOutput.ReadLineAsync()
-        if (-not $first.Wait(120000) -or -not $first.Result) { throw 'Startup failed. Check ports, storage and enrollment.' }
+        if (-not $first.Wait(450000) -or -not $first.Result) { throw 'Startup failed. Check ports, storage and enrollment.' }
         $message=$first.Result|ConvertFrom-Json
         if ('--supervised' -notin $Arguments) {
             if (-not $process.WaitForExit(60000) -or $process.ExitCode -ne 0) { throw 'Command incomplete. Reconcile before retrying.' }
@@ -90,38 +90,18 @@ if ($Fund) {
     (Start-OrethiumNativeProcess @('cluster','fund',$homeDir,$roster.commitment,$Fund,"$Sequence") $true).Message | ConvertTo-Json -Depth 6
     return
 }
-$group=$null
-$site=$null
-$reader=$null
-$gateway=$null
+$network=$null
 try {
-    $group=Start-OrethiumNativeProcess @('cluster','serve',$homeDir,$roster.commitment,'--supervised') $true
-    if ($group.Message.genesis -cne $roster.genesis -or -not $group.Message.ready -or $group.Message.seats -ne $Seats -or $group.Message.rpcPort -ne ($BasePort+10)) {throw 'Enrollment mismatch.'}
-    $ports=(0..($Seats-1) | ForEach-Object { $BasePort+10+$_ }) -join ','
-    $argsForSite=@('site',$roster.genesis,$ports,"$SitePort")
-    if ($EnableLocalFaucet) { $argsForSite+=@('--local-faucet',$homeDir,$roster.commitment) }
-    $site=Start-OrethiumNativeProcess ($argsForSite+@('--supervised')) ([bool]$EnableLocalFaucet)
-    if ($site.Message.genesis -cne $roster.genesis -or $site.Message.suite -ne 4 -or $site.Message.publicLaunch -ne $false) {throw 'Unexpected site policy.'}
-    # Each listener owns a separate pinned replica. Limit its upstreams to
-    # four even on a seven-seat committee. The site follows all seven seats.
-    $sources=(0..3 | ForEach-Object { $BasePort+10+$_ }) -join ','
-    if ($ReaderPort) {
-        $reader=Start-OrethiumNativeProcess @('reader',$roster.genesis,$sources,"$ReaderPort",'--supervised') $false
-        if ($reader.Message.genesis -cne $roster.genesis -or $reader.Message.port -ne $ReaderPort -or $reader.Message.writable) {throw 'Unexpected reader policy.'}
-        Write-Output "Read-only replica http://127.0.0.1:$ReaderPort/api/status"
-    }
-    if ($GatewayPort) {
-        $gateway=Start-OrethiumNativeProcess @('gateway',$roster.genesis,$sources,"$GatewayPort",'--supervised') $false
-        if ($gateway.Message.genesis -cne $roster.genesis -or $gateway.Message.port -ne $GatewayPort -or $gateway.Message.writable -ne $true) {throw 'Unexpected gateway policy.'}
-        Write-Output "Signed payment gateway http://127.0.0.1:$GatewayPort/rpc"
-    }
+    $policy=if($EnableLocalFaucet){'--local-faucet'}else{'--no-faucet'}
+    $network=Start-OrethiumNativeProcess @('devnet',$homeDir,$roster.commitment,$roster.genesis,"$BasePort","$Seats","$SitePort","$ReaderPort","$GatewayPort",$policy,'--supervised') $true
+    $hello=$network.Message
+    if ($hello.genesis -cne $roster.genesis -or $hello.ready -ne $true -or $hello.suite -ne 4 -or $hello.publicLaunch -ne $false -or $hello.seats -ne $Seats -or $hello.port -ne $SitePort -or $hello.reader -ne $ReaderPort -or $hello.gateway -ne $GatewayPort -or $hello.faucet -ne ([bool]$EnableLocalFaucet)) {throw 'Unexpected native network policy.'}
+    if ($ReaderPort) {Write-Output "Read-only replica http://127.0.0.1:$ReaderPort/api/status"}
+    if ($GatewayPort) {Write-Output "Signed payment gateway http://127.0.0.1:$GatewayPort/rpc"}
     Write-Output "Orethium local Devnet http://127.0.0.1:$SitePort/"
     Write-Output "Genesis $($roster.genesis)"
-    while (-not $group.Process.HasExited -and -not $site.Process.HasExited -and
-           (!$reader -or !$reader.Process.HasExited) -and (!$gateway -or !$gateway.Process.HasExited)) { Start-Sleep -Milliseconds 500 }
-    throw 'A supervised service exited. Check the logs before restarting.'
+    while (-not $network.Process.HasExited) { Start-Sleep -Milliseconds 500 }
+    throw 'The native supervisor exited. Check service logs before restarting.'
 } finally {
-    foreach ($service in @($gateway,$reader,$site,$group)) {
-        if ($service) { $service.Process.StandardInput.Close(); [void]$service.Process.WaitForExit(5000); $service.Process.Dispose() }
-    }
+    if ($network) { $network.Process.StandardInput.Close(); [void]$network.Process.WaitForExit(10000); $network.Process.Dispose() }
 }

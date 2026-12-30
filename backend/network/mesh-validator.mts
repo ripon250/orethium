@@ -59,6 +59,7 @@ type PeerChannel = Omit<Mesh,'request'> & {
 };
 let id:number, privateKey:SigningKey, publicKey:string, db:Journal, blocks:Block[], state:DevState, keys:Committee;
 let transport:PeerChannel, executor:ReturnType<typeof import('../ledger/parallel.mjs').openTransferExecutor>|undefined, staged:Stage|null;
+let supervisedDir:string|undefined;
 let threshold:number, checkpointHeight=0, replayedBlocks=0, settings=historyOptions(), allowCheckpoint=false;
 let shuttingDown = false,
   proposing = false,
@@ -77,6 +78,7 @@ const traffic = {
   pulled: 0,
   parallel: 0,
   nativeChecks: 0,
+  nativeReplayed: 0,
 };
 const tip = () => blocks.at(-1)!;
 const SKEW_MS = 30_000;
@@ -104,6 +106,7 @@ function notify():void {
 function identify({ dir, index, enroll, box, hybridValidators,validatorCount=4,prunable=false }:Enrollment) {
   check(!id && committeeIds(validatorCount).includes(index), 'Invalid validator index');
   id = index;
+  supervisedDir = dir;
   const role = 'validator-' + id,
     path = join(dir, role + (box ? '.oth' : '.pk8'));
   const wrappingKey = box ? Buffer.from(box, 'base64') : null;
@@ -168,13 +171,40 @@ async function init({ genesis, publicKeys, secrets, port = 0, qkd, history=undef
   check(blocks.length<=settings.hotBlocks+1,'Journal exceeded the hot block limit');
   let verifierLost = false;
   if (process.env.OTH_RUST_VALIDATOR !== undefined) {
-    check(process.env.OTH_RUST_VALIDATOR==='1' && !checkpointHeight && !settings.pruneEvery,
-      'Rust validators require OTH_RUST_VALIDATOR=1 and an unpruned archive');
-    native=await nativeValidator(genesis,blocks[0],readBlock,tip(),()=>{
-      // A validator without its required verifier must leave the live roster.
-      verifierLost = true;
-      if (transport && !shuttingDown) void shutdown();
-    });
+    check(process.env.OTH_RUST_VALIDATOR==='1','Rust validators require OTH_RUST_VALIDATOR=1');
+    // The native replica starts at genesis and checks every certificate
+    // and transition. It never imports a checkpoint as trusted state.
+    const archives:Journal[]=[];
+    try {
+      if (checkpointHeight>1) {
+        const count=publicKeys.length-threshold+1;
+        check(supervisedDir && allowCheckpoint && id>count,'Missing supervised archive enrollment');
+        for(let seat=1;seat<=count;seat++) {
+          archives.push(new Journal(join(supervisedDir,'validator-'+seat+'.sqlite'),{readOnly:true}));
+        }
+      }
+      function fromGenesis(height:number):Block {
+        if(height>=checkpointHeight)return readBlock(height);
+        const pinned=db.prunedHash(height);
+        let result:Block|undefined;
+        for(const archive of archives) {
+          const block=archive.block(height);
+          check(block && block.hash===pinned,'Missing or divergent native replay archive');
+          verifyBlockBody(block);
+          verifyCertificate(keys,block);
+          result??=block;
+        }
+        check(result,'Absent native replay archive');
+        return result;
+      }
+      native=await nativeValidator(genesis,blocks[0],fromGenesis,tip(),()=>{
+        verifierLost = true;
+        if (transport && !shuttingDown) void shutdown();
+      });
+      traffic.nativeReplayed=tip().height;
+    } finally {
+      for (const reader of archives) reader.close();
+    }
   }
   transport = await listenMesh({
     id,

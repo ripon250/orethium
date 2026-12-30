@@ -8,6 +8,41 @@ use std::{borrow::Cow, collections::HashMap};
 
 const V1: &[u8] = b"\xffOTH\x01";
 const V2: &[u8] = b"\xffOTH\x02";
+// V3 is local to live journals. Snapshot 28 always emits V2 so old
+// independently pinned snapshot digests continue to verify. Never reorder.
+const V3: &[u8] = b"\xffOTH\x03";
+const KEY: u8 = 0xfa;
+const SHORT_REF: u8 = 0xfb;
+const KEYS: &[&[u8]] = &[
+    b"amount",
+    b"from",
+    b"to",
+    b"id",
+    b"nonce",
+    b"publicKey",
+    b"signature",
+    b"network",
+    b"type",
+    b"version",
+    b"fee",
+    b"memo",
+    b"hash",
+    b"height",
+    b"timestamp",
+    b"validator",
+    b"validatorId",
+    b"chainId",
+    b"transactions",
+    b"stateRoot",
+    b"votes",
+    b"entry",
+    b"proposal",
+    b"proposer",
+    b"eligible",
+    b"block",
+    b"reservation",
+    b"previousHash",
+];
 const BLOB: u8 = 0xff;
 const REF: u8 = 0xfe;
 const TEXT: u8 = 0xfd;
@@ -32,11 +67,19 @@ fn binary(part: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn pack(raw: Vec<u8>) -> Result<Vec<u8>> {
+    encode::<false>(raw)
+}
+
+pub(crate) fn journal(raw: Vec<u8>) -> Result<Vec<u8>> {
+    encode::<true>(raw)
+}
+
+fn encode<const COMPACT: bool>(raw: Vec<u8>) -> Result<Vec<u8>> {
     // Reserved tag bytes cannot occur in UTF-8. Quote boundaries are just
     // cheap candidate ranges, including when a quote is escaped.
     let text = std::str::from_utf8(&raw)?;
     let mut out = Vec::with_capacity(raw.len());
-    out.extend_from_slice(V2);
+    out.extend_from_slice(if COMPACT { V3 } else { V2 });
     let mut fields = HashMap::new();
     let mut count = 0usize;
     let mut last = 0;
@@ -45,6 +88,21 @@ pub(crate) fn pack(raw: Vec<u8>) -> Result<Vec<u8>> {
         let part = &raw[start..i];
         let begin = start;
         start = i + 1;
+        // A marker consumes the colon after a closing quote. The next
+        // range can include that colon plus a number or nested structure.
+        if begin < last {
+            continue;
+        }
+        if COMPACT
+            && begin > last
+            && raw.get(i + 1) == Some(&b':')
+            && let Some(k) = KEYS.iter().position(|&key| key == part)
+        {
+            out.extend_from_slice(&raw[last..begin - 1]);
+            out.extend_from_slice(&[KEY, k as u8]);
+            last = i + 2;
+            continue;
+        }
         if part.len() < 5 || count == MAX_REFS {
             continue;
         }
@@ -59,8 +117,12 @@ pub(crate) fn pack(raw: Vec<u8>) -> Result<Vec<u8>> {
             && prior == part
         {
             out.extend_from_slice(&raw[last..begin]);
-            out.push(REF);
-            out.extend_from_slice(&u16::to_be_bytes(id));
+            if COMPACT && id <= 255 {
+                out.extend_from_slice(&[SHORT_REF, id as u8]);
+            } else {
+                out.push(REF);
+                out.extend_from_slice(&u16::to_be_bytes(id));
+            }
             last = i;
             continue;
         }
@@ -94,7 +156,10 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
-    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V2) {
+    let v3 = stored.starts_with(V3);
+    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V3) {
+        (body, true)
+    } else if let Some(body) = stored.strip_prefix(V2) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V1) {
         (body, false)
@@ -105,8 +170,9 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     };
     let mut out = Vec::with_capacity(stored.len().saturating_mul(4).div_ceil(3).min(limit));
     let mut refs = Vec::<std::ops::Range<usize>>::new();
+    let mut has_key = false;
     while !input.is_empty() {
-        let i = input.iter().position(|&v| v >= HEX).unwrap_or(input.len());
+        let i = input.iter().position(|&v| v >= KEY).unwrap_or(input.len());
         if i > limit - out.len() {
             return Err("Expanded journal limit".into());
         }
@@ -117,6 +183,30 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
         }
         let start = out.len();
         match input {
+            [KEY, id, rest @ ..] if v3 => {
+                let key = KEYS.get(usize::from(*id)).ok_or("Unknown field marker")?;
+                if key.len() + 3 > limit - start {
+                    return Err("Expanded field limit".into());
+                }
+                out.push(b'"');
+                out.extend_from_slice(key);
+                out.extend_from_slice(b"\":");
+                has_key = true;
+                input = rest;
+                continue;
+            }
+            [SHORT_REF, id, rest @ ..] if v3 => {
+                let range = refs
+                    .get(usize::from(*id))
+                    .ok_or("Unknown short reference")?
+                    .clone();
+                if range.len() > limit - start {
+                    return Err("Expanded journal limit".into());
+                }
+                out.extend_from_within(range);
+                input = rest;
+                continue;
+            }
             [REF, hi, lo, rest @ ..] => {
                 let id = u16::from_be_bytes([*hi, *lo]) as usize;
                 let range = refs.get(id).ok_or("Unknown binary reference")?.clone();
@@ -158,7 +248,7 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
         }
         refs.push(start..out.len());
     }
-    if refs.is_empty() {
+    if refs.is_empty() && !has_key {
         return Err("Empty packed frame".into());
     }
     Ok(Cow::Owned(out))
@@ -277,6 +367,47 @@ mod tests {
             assert!(unpack(&[V1, suffix].concat(), 4096).is_err());
         }
         assert!(unpack(b"\xffOTH\x03", 4096).is_err());
+    }
+    #[test]
+    fn journal_keys_preserve_pinned_archive_and_escape_boundaries() -> Result<()> {
+        let parts = serde_json::json!({"from":"OTHxyzSomeKey","amount":99,"signature":BASE64.encode(&[0xfb;38974]),"memo":"escaped \"from\": 💡","to":"OTHxyzSomeKey","type":"transfer","nonce":1});
+        let raw = serde_json::to_vec(&vec![parts; 32])?;
+        let old = pack(raw.clone())?;
+        let compact = journal(raw.clone())?;
+        assert!(old.starts_with(V2));
+        assert!(compact.starts_with(V3));
+        assert!(compact.len() < old.len());
+        for frame in [old, compact] {
+            assert_eq!(unpack(&frame, raw.len())?.as_ref(), raw);
+            assert!(unpack(&frame, raw.len() - 1).is_err());
+        }
+        let many: Vec<_> = (0..300).map(|i| format!("value{i:05}")).collect();
+        let raw = serde_json::to_vec(&[&many, &many])?;
+        assert_eq!(unpack(&journal(raw.clone())?, raw.len())?.as_ref(), raw);
+        Ok(())
+    }
+    #[test]
+    fn key_marker_before_long_scalar_keeps_literal_colon_unique() -> Result<()> {
+        let doc = serde_json::json!({"nonce":12937292,"amount":99999999999u64,"hash":null,
+           "timestamp":1234567890123u64,"entry":false,"signature":"x".repeat(33),"proposal":{"id":1}});
+        let bytes = serde_json::to_vec(&doc)?;
+        let frame = journal(bytes.clone())?;
+        assert!(frame.starts_with(V3));
+        assert_eq!(&*unpack(&frame, bytes.len())?, bytes);
+        Ok(())
+    }
+    #[test]
+    fn v3_keys_and_ranges_fail_closed() {
+        for marker in [KEY, SHORT_REF] {
+            for header in [V1, V2] {
+                assert!(unpack(&[header, &[marker, 0]].concat(), 1024).is_err());
+            }
+            assert!(unpack(&[V3, &[marker]].concat(), 1024).is_err());
+            assert!(unpack(&[V3, &[marker, 255]].concat(), 1024).is_err());
+        }
+        let repeated = [V3, &[KEY, 0].repeat(50)].concat();
+        assert!(unpack(&repeated, 449).is_err());
+        assert_eq!(unpack(&repeated, 450).unwrap().len(), 450);
     }
     #[test]
     fn non_binary_records_keep_the_original_encoding() -> Result<()> {

@@ -207,7 +207,7 @@ pub fn readiness(args: &[String]) -> Result<Value> {
         return Err("Evidence expired during cross-check".into());
     }
     Ok(
-        json!({"build":33,"suite":4,"source":source,"genesis":genesis_pin,"distinctSigners":distinct,
+        json!({"build":34,"suite":4,"source":source,"genesis":genesis_pin,"distinctSigners":distinct,
         "verifiedFiles":review["verifiedFiles"],"field":field,
         "unresolvedRoles":review["unresolvedRoles"],"verifiedReviews":review["verifiedReports"],
         "independenceVerified":false,"platformSigningVerified":false,"trialHistoryReplayed":false,

@@ -1,7 +1,8 @@
 // Native-only process lifecycle. Only disposable isolated local journals.
 import assert from 'node:assert/strict';
 import {spawn,spawnSync,type ChildProcessWithoutNullStreams} from 'node:child_process';
-import {randomBytes,randomInt} from 'node:crypto';
+import {labPorts,helloLine} from './lab-ports.mts';
+import {randomBytes} from 'node:crypto';
 import {mkdtempDisposableSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -44,7 +45,7 @@ async function check(count:number){
     const child=spawn(executable,[...args,'--supervised'],{windowsHide:true});
     children.push(child);
     if(secret)child.stdin.write(secret+'\n');
-    const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(95000)});
+    const data=await helloLine(child,95000);
     return {child,hello:JSON.parse(data.toString())};
   };
   const stop=async(child:ChildProcessWithoutNullStreams,abrupt=false)=>{
@@ -55,7 +56,7 @@ async function check(count:number){
     if(!abrupt)assert.equal(code,0);
   };
   try{
-    const base=randomInt(24000,39000);
+    const base=await labPorts(count);
     const {commitment,genesis,rpcPort}=invoke(['node','init',dir,String(count),String(base)]);
     const serve=['cluster','serve',dir,commitment];
     const audit=['cluster','audit',dir,commitment];

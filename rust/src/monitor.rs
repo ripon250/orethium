@@ -12,6 +12,9 @@ use std::{
     time::Duration,
 };
 
+#[path = "payqueue.rs"]
+pub(crate) mod payqueue;
+
 struct Source {
     port: u16,
     replay: Replica,
@@ -317,6 +320,10 @@ fn present_memo<'de, D: serde::Deserializer<'de>>(
 fn batch(line: &[u8], network: &str) -> Result<Vec<serde_json::Value>> {
     let rows: Vec<Payment> = serde_json::from_slice(line)
         .map_err(|_| "Expected an array of signed transfers with no extra fields")?;
+    validated(rows, network)
+}
+
+fn validated(rows: Vec<Payment>, network: &str) -> Result<Vec<serde_json::Value>> {
     if rows.is_empty() || rows.len() > 48 {
         return Err("Expected 1 to 48 signed payments".into());
     }
@@ -365,37 +372,46 @@ pub(crate) fn stream(cfg: &Enrollment) -> Result<()> {
             return Err("Incomplete or oversized payment line".into());
         }
         let txs = batch(&line, network)?;
-        let ids: Vec<String> = txs
-            .iter()
-            .map(|t| t["id"].as_str().unwrap_or_default().to_owned())
-            .collect();
-        let (head, matching) = select(&collect(&mut members)?, previous.as_ref())?;
-        // Prefer the leader when available. All local seats can relay.
-        let chosen = matching
-            .iter()
-            .copied()
-            .find(|id| Some(&((*id + 1) as u8)) == head.leader_order.first())
-            .unwrap_or(matching[0]);
-        let seat = &mut members[chosen];
         index = index.checked_add(1).ok_or("Stream index overflow")?;
-        eprintln!(
-            "Batch {index}. Reconcile these IDs before retrying: {}",
-            ids.join(",")
-        );
-        // submit_verified checks both signatures, simulates the ordered batch
-        // and validates the complete returned certificate against this replica.
-        let committed = crate::node::submit_verified(&mut seat.replay, seat.port, txs)?;
-        let (confirmed, agree) = select(&collect(&mut members)?, Some(&committed))?;
-        if !same(&confirmed, &committed) {
-            return Err("Head changed after submission. Reconcile the listed IDs".into());
-        }
-        let row = json!({"format":"OTH-RECEIPT-33","batch":index,"ids":ids,"confirmed":confirmed,
-            "matching":agree.iter().map(|id|id+1).collect::<Vec<_>>(),"suite":4,"publicLaunch":false});
-        let mut out = io::stdout().lock();
-        writeln!(out, "{row}")?;
-        out.flush()?;
-        previous = Some(confirmed);
+        previous = Some(submit(&mut members, previous.as_ref(), index, txs)?);
     }
+}
+
+fn submit(
+    members: &mut [Source],
+    previous: Option<&Progress>,
+    index: u64,
+    txs: Vec<serde_json::Value>,
+) -> Result<Progress> {
+    let ids: Vec<String> = txs
+        .iter()
+        .map(|t| t["id"].as_str().unwrap_or_default().to_owned())
+        .collect();
+    let (head, matching) = select(&collect(members)?, previous)?;
+    // Prefer the leader when available. All local seats can relay.
+    let chosen = matching
+        .iter()
+        .copied()
+        .find(|id| Some(&((*id + 1) as u8)) == head.leader_order.first())
+        .unwrap_or(matching[0]);
+    let seat = &mut members[chosen];
+    eprintln!(
+        "Batch {index}. Reconcile these IDs before retrying: {}",
+        ids.join(",")
+    );
+    // submit_verified checks both signatures, simulates the ordered batch
+    // and validates the complete returned certificate against this replica.
+    let committed = crate::node::submit_verified(&mut seat.replay, seat.port, txs)?;
+    let (confirmed, agree) = select(&collect(members)?, Some(&committed))?;
+    if !same(&confirmed, &committed) {
+        return Err("Head changed after submission. Reconcile the listed IDs".into());
+    }
+    let row = json!({"format":"OTH-RECEIPT-33","batch":index,"ids":ids,"confirmed":confirmed,
+            "matching":agree.iter().map(|id|id+1).collect::<Vec<_>>(),"suite":4,"publicLaunch":false});
+    let mut out = io::stdout().lock();
+    writeln!(out, "{row}")?;
+    out.flush()?;
+    Ok(confirmed)
 }
 
 #[cfg(test)]

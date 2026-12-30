@@ -1,15 +1,15 @@
 # Orethium local API changes in 0.11
 
-## Build 33 native APIs
+## Build 34 native APIs
 
-GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-33.md#build-30-native-services).
+GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-34.md#build-30-native-services).
 
 
 The native CLI works offline for source and evidence review. Run `oth source ROOT` to compute the local review digest. Pass an independent 64-character lowercase SHA-256 digest as the last argument to require a match. Only the compiled inventory is read. Verify the source ZIP digest separately.
 
-The [readiness procedure](docs/BUILD-33.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-33.md).
+The [readiness procedure](docs/BUILD-34.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-34.md).
 
-The [native guide](docs/BUILD-33.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-34.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|
@@ -412,3 +412,9 @@ Use a pinned native reader port for these calls. The application server and raw 
 The standalone reader and signed gateway also serve GET requests from local programs. The routes are /api/head, /api/validators, /api/supply, /api/mining, /api/blocks, /api/tokens, /api/account/ADDRESS, /api/portfolio/ADDRESS and /api/receipt/ID. Each result includes its verified head. Block and token pages contain up to 25 entries. Use JSON-RPC for cursors. A missing verified source produces HTTP 503. These routes do not unlock a wallet, create sessions or allow browser origins.
 
 Call oth_reconcileTransfers with positional parameters containing one array of 1 to 28 distinct uppercase 64-digit hexadecimal IDs. The reader returns head, oldest and ordered receipts. A finalized row has id, block and summary. An outsideRecentIndex row has id and a null summary. Absence cannot prove nonpayment. Check the original signed transaction and a full archive before deciding to issue anything again.
+
+## Rust payment queue and status checks
+
+The local `oth cluster queue DIRECTORY COMMITMENT WAIT_MS` command receives one signed Suite 04 payment per line. It builds groups of at most 48 payments. Only the Rust process reads the local enrollment. Keep keys inside the wallet. Record each ID before dispatch.
+
+To check uncertain receipts, pass one JSON array of 1 to 48 unique uppercase IDs on stdin to `oth cluster reconcile DIRECTORY COMMITMENT`. Check the exit code first. The `OTH-RECONCILE-34` response carries the verified head, matching seat numbers, a finalized count and ordered receipts. Check each ID and status. Missing indexed results can refer to older confirmed payments. Check verified history before taking further action. The existing gateway method and its shorter independent queue retain their own limits.

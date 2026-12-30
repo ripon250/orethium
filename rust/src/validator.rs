@@ -176,14 +176,19 @@ enum CheckedBody {
 // The ordinary block is already a sorted sequence of five fields. Avoid
 // building an extra Value with megabytes of cloned signatures. Keep the
 // general canonicalizer for operator changes and preserve_order builds.
-fn write_body(block: &Block, mut out: impl Write) -> Result<()> {
+fn write_body(block: &Block, rows: &[Value], mut out: impl Write) -> Result<()> {
+    let general = || {
+        let mut body = block.body();
+        body["txs"] = Value::Array(rows.to_vec());
+        super::canonical(&body)
+    };
     if block.handoff.is_some() || block.height > MAX_SAFE || block.timestamp > MAX_SAFE {
-        out.write_all(&super::canonical(&block.body())?)?;
+        out.write_all(&general()?)?;
         return Ok(());
     }
-    for tx in &block.txs {
+    for tx in rows {
         if !super::canonical_order(tx)? {
-            out.write_all(&super::canonical(&block.body())?)?;
+            out.write_all(&general()?)?;
             return Ok(());
         }
     }
@@ -198,18 +203,22 @@ fn write_body(block: &Block, mut out: impl Write) -> Result<()> {
     out.write_all(br#","timestamp":"#)?;
     serde_json::to_writer(&mut out, &block.timestamp)?;
     out.write_all(br#","txs":"#)?;
-    super::write_array(&mut out, &block.txs)?;
+    super::write_array(&mut out, rows)?;
     out.write_all(b"}")?;
     Ok(())
 }
 
 fn body_hash(block: &Block) -> Result<String> {
+    rows_hash(block, &block.txs)
+}
+
+fn rows_hash(block: &Block, rows: &[Value]) -> Result<String> {
     use sha3::Digest;
     // Feed the exact canonical bytes directly into RustCrypto. The public
     // commitment and all size limits stay identical, without a block-sized
     // scratch copy on each validator or historical replay.
     let mut hash = super::domain_hasher("BLOCK");
-    write_body(block, &mut hash)?;
+    write_body(block, rows, &mut hash)?;
     Ok(data_encoding::HEXLOWER.encode(&hash.finalize()))
 }
 
@@ -344,17 +353,53 @@ impl Replica {
     }
 
     fn execute(&self, mut block: Block) -> Result<(Value, Block)> {
+        let rows = Cow::Owned(std::mem::take(&mut block.txs));
         let (next, transactions) = apply_batch(
             &self.state,
-            Cow::Owned(block.txs),
+            rows,
             block.height,
             block.timestamp,
             block.handoff.as_ref(),
         )?;
+        block.txs = transactions.into_owned();
+        Self::checked_successor(next, block)
+    }
+
+    // Only a bounded batch of ordinary transfers can overlap hashing with
+    // verification. Both see the same immutable transactions. Application
+    // waits for the commitment check, then uses each signature in order.
+    fn execute_live(&self, mut block: Block) -> Result<(Value, Block)> {
+        if block.handoff.is_some()
+            || !(8..=64).contains(&block.txs.len())
+            || block
+                .txs
+                .iter()
+                .any(|tx| tx["action"]["type"] != "transfer")
+        {
+            Self::check_commitment(&block)?;
+            return self.execute(block);
+        }
+        let rows = Cow::Owned(std::mem::take(&mut block.txs));
+        let (next, transactions) = crate::execution::apply_transactions(
+            &self.state,
+            rows,
+            block.height,
+            block.timestamp,
+            |txs| {
+                if rows_hash(&block, txs)? != block.hash {
+                    return Err("Invalid block link, height, timestamp or commitment".into());
+                }
+                Ok(())
+            },
+        )?;
+        block.txs = transactions.into_owned();
+        Self::checked_successor(next, block)
+    }
+
+    fn checked_successor(next: Value, block: Block) -> Result<(Value, Block)> {
         if state_root(&next)? != block.state_root {
             return Err("Native execution disagrees with proposed state root".into());
         }
-        block.txs = transactions.into_owned();
         Ok((next, block))
     }
 
@@ -454,10 +499,7 @@ impl Replica {
             return Ok(result);
         }
         block.check_limits(4)?;
-        // Journal packing and signature checks already run concurrently.
-        // Check the body before spending CPU on the transaction list.
-        Self::check_commitment(&block)?;
-        let (next, block) = self.execute(block)?;
+        let (next, block) = self.execute_live(block)?;
         self.prepared = Prepared::ordinary(block, next);
         Ok(result)
     }
@@ -806,7 +848,7 @@ mod tests {
         ] {
             block.txs.push(tx);
             let mut bytes = Vec::new();
-            write_body(&block, &mut bytes)?;
+            write_body(&block, &block.txs, &mut bytes)?;
             let original = json!({
                 "height": block.height, "prevHash": block.prev_hash,
                 "timestamp": block.timestamp, "stateRoot": block.state_root, "txs": block.txs
@@ -1003,6 +1045,13 @@ mod tests {
             changed["hash"] = json!("f".repeat(64));
             assert!(prepare(&mut follower, changed).is_err());
             assert!(follower.prepared.is_none());
+            let mut wrong_root = candidate.clone();
+            wrong_root["stateRoot"] = json!("a".repeat(64));
+            wrong_root.as_object_mut().unwrap().remove("hash");
+            wrong_root["hash"] = json!(digest("BLOCK", &wrong_root)?);
+            assert!(prepare(&mut follower, wrong_root).is_err());
+            assert!(follower.prepared.is_none());
+            assert_eq!(follower.state(), replica.state());
             for offset in [1, 3310] {
                 let mut changed = candidate.clone();
                 let mut bytes =

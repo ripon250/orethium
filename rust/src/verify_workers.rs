@@ -57,7 +57,18 @@ pub(crate) fn ordered<T: Clone + Send + Sync + 'static, U: Send + 'static>(
     items: Cow<'_, [T]>,
     check: fn(&T) -> U,
 ) -> Result<(Cow<'_, [T]>, Vec<U>)> {
+    ordered_during(items, check, |_| Ok(()))
+}
+
+// The caller can validate the exact same immutable batch while the existing
+// lanes check individual signatures. No extra threads or detached results.
+pub(crate) fn ordered_during<'a, T: Clone + Send + Sync + 'static, U: Send + 'static>(
+    items: Cow<'a, [T]>,
+    check: fn(&T) -> U,
+    validate: impl FnOnce(&[T]) -> Result<()>,
+) -> Result<(Cow<'a, [T]>, Vec<U>)> {
     if items.len() < 2 || LANES.is_empty() {
+        validate(&items)?;
         let checked = items.iter().map(check).collect();
         return Ok((items, checked));
     }
@@ -79,6 +90,15 @@ pub(crate) fn ordered<T: Clone + Send + Sync + 'static, U: Send + 'static>(
         if lane.try_send(task).is_ok() {
             pending.push(receive);
         }
+    }
+    if let Err(error) = validate(&items) {
+        // Cancel unclaimed work and wait for every active lane to release
+        // this batch. Rejection never publishes a partial signature result.
+        cursor.fetch_max(items.len(), Ordering::Relaxed);
+        for work in pending {
+            let _ = work.recv();
+        }
+        return Err(error);
     }
     let mut output: Vec<Option<U>> = (0..items.len()).map(|_| None).collect();
     for (index, result) in drain(&items, &cursor, check) {
@@ -120,6 +140,28 @@ mod tests {
                 });
             }
         });
+    }
+
+    #[test]
+    fn failed_batch_validation_is_synchronous_and_releases_all_lanes() -> Result<()> {
+        let ticket = Arc::new(7);
+        for len in [0, 1, 7, 32, 4096] {
+            let items = vec![ticket.clone(); len];
+            let allocation = items.as_ptr();
+            let rejected = ordered_during(
+                Cow::Owned(items),
+                |v| **v,
+                |batch| {
+                    assert_eq!(batch.as_ptr(), allocation);
+                    Err("Invalid commitment".into())
+                },
+            );
+            assert_eq!(rejected.unwrap_err().to_string(), "Invalid commitment");
+            assert_eq!(Arc::strong_count(&ticket), 1);
+            let (_, verified) = ordered(Cow::Owned(vec![7; len]), |n| *n)?;
+            assert_eq!(verified, vec![7; len]);
+        }
+        Ok(())
     }
 
     #[test]

@@ -1,4 +1,4 @@
-//! Offline verifier for the OTH-TRIAL-28 operator driver. The externally
+//! Offline recorder and verifier for the OTH-TRIAL-28 operator driver. The externally
 //! recorded SHA-256 anchor binds the complete ordered byte stream. These
 //! measurements are advisory, never signatures or evidence of independence.
 use crate::{Result, field, valid_hash};
@@ -209,6 +209,135 @@ fn count(dir: &Path) -> Result<usize> {
         .checked_sub(1)
         .ok_or_else(|| "Missing trial plan".into())
 }
+fn binary_pin() -> Result<String> {
+    let mut file = fs::File::open(std::env::current_exe()?)?;
+    let mut h = Sha256::new();
+    use std::io::Read;
+    let mut buffer = [0u8; 16 * 1024];
+    loop {
+        let len = file.read(&mut buffer)?;
+        if len == 0 {
+            break;
+        }
+        h.update(&buffer[..len]);
+    }
+    Ok(HEXLOWER.encode(&h.finalize()))
+}
+
+fn number(raw: &str, max: u64) -> Result<u64> {
+    let n = raw.parse::<u64>()?;
+    if !(1..=max).contains(&n) || raw != n.to_string() {
+        return Err("Invalid trial parameter".into());
+    }
+    Ok(n)
+}
+
+// Interrupted writes deliberately leave an incomplete trial. Never overwrite
+// evidence or advance the caller's anchor after a failed persistence step.
+fn persist(dir: &Path, name: &str, bytes: &[u8]) -> Result<String> {
+    use std::io::Write;
+    let mut options = fs::OpenOptions::new();
+    options.create_new(true).write(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let mut file = options.open(dir.join(name))?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    drop(file);
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    Ok(hash(bytes))
+}
+
+fn begin(dir: &Path, seconds: u64, seats: u64, runner: &str) -> Result<Value> {
+    use rand::{TryRng, rngs::SysRng};
+    if !pin(runner) || !matches!(seats, 4 | 7) || !(1..=604_800).contains(&seconds) {
+        return Err("Expected 4 or 7 seats, duration and an independently pinned runner".into());
+    }
+    let mut challenge = [0; 32];
+    SysRng
+        .try_fill_bytes(&mut challenge)
+        .map_err(|_| "No operating system entropy")?;
+    let plan = json!({"format":"OTH-TRIAL-28","challenge":HEXLOWER.encode(&challenge),
+        "executable":binary_pin()?,"runner":runner,"seconds":seconds,"seats":seats});
+    let bytes = serde_json::to_vec(&plan)?;
+    let create = fs::DirBuilder::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        let mut create = create;
+        create.mode(0o700).create(dir)?;
+    }
+    #[cfg(not(unix))]
+    create.create(dir)?;
+    let anchor = persist(dir, "plan.json", &bytes)?;
+    inspect(dir, &anchor)
+}
+
+// Input is one JSON array of the four original stage reports. Validate the
+// measurement as a typed round before publishing any file. Preserve its wire
+// numbers for readers that calculate the anchor over the original JSON.
+fn append(
+    dir: &Path,
+    previous: &str,
+    runner: &str,
+    ms: u64,
+    input: impl std::io::Read,
+) -> Result<Value> {
+    use std::io::Read;
+    let status = inspect(dir, previous)?;
+    let plan: Plan = serde_json::from_slice(&field::read(&dir.join("plan.json"), 8192)?)?;
+    let rounds = status["rounds"].as_u64().ok_or("Missing trial count")?;
+    let elapsed = status["measuredMs"].as_u64().ok_or("Missing trial time")?;
+    if status["complete"] != false
+        || rounds >= MAX_ROUNDS as u64
+        || ms == 0
+        || elapsed
+            .checked_add(ms)
+            .is_none_or(|total| total > MAX_EXACT)
+        || runner != plan.runner
+        || binary_pin()? != plan.executable
+    {
+        return Err("Trial complete, invalid duration or different trial inputs".into());
+    }
+    let mut rows = String::new();
+    input.take(8193).read_to_string(&mut rows)?;
+    let index = rounds + 1;
+    let line = format!(
+        r#"{{"previous":"{previous}","index":{index},"elapsedMs":{ms},"rows":{}}}"#,
+        rows.trim()
+    );
+    if rows.len() > 8192 || line.len() > 8192 || !rows.trim().starts_with('[') {
+        return Err("Expected one bounded array of stage reports".into());
+    }
+    let round: Round = serde_json::from_str(&line)?;
+    round.check(plan.seats)?;
+    let anchor = persist(dir, &format!("{index:05}.json"), line.as_bytes())?;
+    inspect(dir, &anchor)
+}
+
+pub fn command(args: &[String]) -> Result<Value> {
+    match args {
+        [op, dir, seconds, seats, runner] if op == "begin" => begin(
+            Path::new(dir),
+            number(seconds, 604800)?,
+            number(seats, 7)?,
+            runner,
+        ),
+        [op, dir, anchor, runner, elapsed] if op == "append" => append(
+            Path::new(dir),
+            anchor,
+            runner,
+            number(elapsed, MAX_EXACT)?,
+            std::io::stdin().lock(),
+        ),
+        _ => verify(args),
+    }
+}
+
 pub fn verify(args: &[String]) -> Result<Value> {
     let [action, path, anchor] = args else {
         return Err("Expected trial verify DIRECTORY EXTERNAL_ANCHOR".into());
@@ -216,7 +345,13 @@ pub fn verify(args: &[String]) -> Result<Value> {
     if action != "verify" || !pin(anchor) {
         return Err("Expected verify and an external trial pin".into());
     }
-    let dir = Path::new(path);
+    inspect(Path::new(path), anchor)
+}
+
+fn inspect(dir: &Path, anchor: &str) -> Result<Value> {
+    if !pin(anchor) {
+        return Err("Invalid external anchor".into());
+    }
     let n = count(dir)?;
     let raw = field::read(&dir.join("plan.json"), 8192)?;
     let plan: Plan = serde_json::from_slice(&raw)?;
@@ -250,7 +385,7 @@ pub fn verify(args: &[String]) -> Result<Value> {
         load += round.rows.3.elapsed_ms;
         previous = hash(&bytes);
     }
-    if previous != *anchor || count(dir)? != n {
+    if previous != anchor || count(dir)? != n {
         return Err("Trial changed or anchor mismatch".into());
     }
     let transfers = n * 4096;
@@ -264,6 +399,16 @@ pub fn verify(args: &[String]) -> Result<Value> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rejects_invalid_duration_and_seat_numbers() {
+        for bad in ["0", "-1", "01", "604801", "+8", "1.0"] {
+            assert!(number(bad, 604800).is_err());
+        }
+        assert_eq!(number("604800", 604800).unwrap(), 604800);
+        assert!(number("8", 7).is_err());
+        assert!(pin(&binary_pin().unwrap()));
+    }
+
     #[test]
     fn rejects_inconsistent_bytes_and_outage_members() {
         let mut g = Growth {

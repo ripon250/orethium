@@ -127,6 +127,7 @@ docs/BUILD-30.md
 docs/BUILD-31.md
 docs/BUILD-32.md
 docs/BUILD-33.md
+docs/BUILD-34.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
@@ -134,6 +135,7 @@ docs/JOURNAL-30.md
 docs/JOURNAL-31.md
 docs/JOURNAL-32.md
 docs/JOURNAL-33.md
+docs/JOURNAL-34.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -151,6 +153,7 @@ docs/OPERATORS-30.md
 docs/OPERATORS-31.md
 docs/OPERATORS-32.md
 docs/OPERATORS-33.md
+docs/OPERATORS-34.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -338,6 +341,7 @@ rust/src/evidence.rs
 rust/src/execution.rs
 rust/src/explorer.rs
 rust/src/field.rs
+rust/src/frame_delta.rs
 rust/src/frames.rs
 rust/src/gpu.rs
 rust/src/grouping.rs
@@ -349,6 +353,7 @@ rust/src/mesh.rs
 rust/src/miner.rs
 rust/src/monitor.rs
 rust/src/node.rs
+rust/src/payqueue.rs
 rust/src/pool.rs
 rust/src/portal.css
 rust/src/portal.html
@@ -667,6 +672,7 @@ tools/hybrid-ui.mjs
 tools/icons.mjs
 tools/identity-ui.mjs
 tools/install-native.mts
+tools/lab-ports.mts
 tools/layout-check.mjs
 tools/light10.mjs
 tools/lint-assets.mjs

@@ -23,6 +23,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{Read, Seek, SeekFrom, Write},
     path::Path,
+    sync::Arc,
 };
 
 const MAX_ENTRY: usize = 4 * 1024 * 1024;
@@ -97,14 +98,53 @@ struct Reservation {
     digest: [u8; 32],
     proposal: Value,
 }
-// Only one or two adjacent records are needed for any height. Pin the end as
-// well as the start, so even a rewritten frame with a fresh checksum cannot
-// replace a block verified at startup or committed by this process.
+// A V8 record may reference exactly one earlier independent frame. Its
+// location and verified ending checksum come from the locked local replay,
+// never an offset supplied by an untrusted archive or wire transaction.
+// Rotating the source bounds reuse and limits the lifetime of stale keys.
+const WINDOW: u8 = 16;
+struct Location {
+    start: Cursor,
+    digest: [u8; 32],
+}
+struct History {
+    location: Arc<Location>,
+    values: Arc<frames::Dictionary>,
+    age: u8,
+}
+enum Update {
+    Keep,
+    Replace(Option<frames::Dictionary>),
+    Use,
+}
+
+// Only one or two adjacent records plus one independent frame are needed
+// for any height. Pin the end and the start so that even a rewritten frame
+// with a fresh checksum cannot replace an already verified block.
 struct BlockIndex {
+    source: Option<Arc<Location>>,
     start: Cursor,
     digest: [u8; 32],
 }
 impl Record {
+    fn rows(&self) -> Option<&[Value]> {
+        let body = match self {
+            Self::Reserve { proposal, .. } => proposal,
+            Self::Finalize { block } => block,
+            _ => return None,
+        };
+        body.get("txs")?.as_array().map(Vec::as_slice)
+    }
+
+    fn update(&self, compressed: bool) -> Result<Update> {
+        match (self.rows(), compressed) {
+            (Some([_, ..]), true) => Ok(Update::Use),
+            (_, true) => Err("Invalid V8 record type".into()),
+            (Some(rows), false) => Ok(Update::Replace(frames::Dictionary::from_rows(rows))),
+            (None, false) => Ok(Update::Keep),
+        }
+    }
+
     fn finalization(
         block: &Value,
         pending: Option<&Reservation>,
@@ -171,19 +211,32 @@ impl Record {
 // A worker may pack a prospective final record and compute its checksum.
 // It has no journal handle and cannot append or advance the durable head.
 struct EncodedRecord {
+    update: Update,
     previous: [u8; 32],
     bytes: Vec<u8>,
     sum: [u8; 32],
 }
 impl EncodedRecord {
     fn new(record: &Record, previous: [u8; 32]) -> Result<Self> {
+        Self::prepare(record, previous, None)
+    }
+    fn prepare(
+        record: &Record,
+        previous: [u8; 32],
+        source: Option<&frames::Dictionary>,
+    ) -> Result<Self> {
         let bytes = serde_json::to_vec(record)?;
         if bytes.len() > MAX_ENTRY {
             return Err("Journal limit exceeded".into());
         }
-        let bytes = frames::journal(bytes)?;
+        let bytes = match (source, record.rows()) {
+            (Some(dict), Some([_, ..])) => frames::delta(bytes, dict)?,
+            _ => frames::journal(bytes)?,
+        };
+        let update = record.update(frames::needs_source(&bytes))?;
         let sum = Self::hash(previous, &bytes);
         Ok(Self {
+            update,
             previous,
             bytes,
             sum,
@@ -200,6 +253,7 @@ impl EncodedRecord {
 type RawFrame = (Vec<u8>, [u8; 32]);
 
 struct Log {
+    history: Option<History>,
     file: File,
     cold: Option<cold::Prefix>,
     checksum: [u8; 32],
@@ -213,12 +267,106 @@ impl Log {
             checksum: self.checksum,
         }
     }
+    fn source(&self) -> Option<Arc<frames::Dictionary>> {
+        self.history
+            .as_ref()
+            .filter(|h| h.age < WINDOW)
+            .map(|h| h.values.clone())
+    }
+
+    fn location(&self) -> Option<Arc<Location>> {
+        self.history
+            .as_ref()
+            .filter(|h| h.age != 0)
+            .map(|h| h.location.clone())
+    }
+
+    fn install(&mut self, update: Update, start: Cursor) -> Result<()> {
+        match update {
+            Update::Keep => (),
+            Update::Use => {
+                let h = self
+                    .history
+                    .as_mut()
+                    .filter(|h| h.age < WINDOW)
+                    .ok_or("Missing or expired V8 source")?;
+                h.age += 1;
+            }
+            Update::Replace(dict) => {
+                self.history = dict.map(|values| History {
+                    location: Arc::new(Location {
+                        start,
+                        digest: self.checksum,
+                    }),
+                    values: Arc::new(values),
+                    age: 0,
+                });
+            }
+        }
+        Ok(())
+    }
+
     fn next(&mut self) -> Result<Option<Record>> {
+        let start = self.cursor();
         let Some((bytes, _)) = self.raw_frame()? else {
             return Ok(None);
         };
+        let source = self.source();
+        let raw = frames::unpack_with(&bytes, MAX_ENTRY, source.as_deref())?;
+        let entry: Record = serde_json::from_slice(&raw)?;
+        self.install(entry.update(frames::needs_source(&bytes))?, start)?;
+        Ok(Some(entry))
+    }
+
+    fn seek_to(&mut self, start: Cursor) -> Result<()> {
+        match &mut self.cold {
+            Some(cold) if start.offset < cold.end => {
+                cold.seek(start.offset)?;
+            }
+            Some(cold) => {
+                self.file
+                    .seek(SeekFrom::Start(cold.hot_offset(start.offset)?))?;
+            }
+            None => {
+                self.file.seek(SeekFrom::Start(start.offset))?;
+            }
+        }
+        self.offset = start.offset;
+        self.checksum = start.checksum;
+        Ok(())
+    }
+
+    // Random reads are separate from append state. Re-read and authenticate
+    // the exact source even if its dictionary is still present in memory.
+    fn independent(&mut self, location: &Arc<Location>) -> Result<Arc<frames::Dictionary>> {
+        self.seek_to(location.start)?;
+        let (bytes, sum) = self.raw_frame()?.ok_or("Missing V8 source frame")?;
+        if sum != location.digest {
+            return Err("Changed V8 source".into());
+        }
+        if let Some(active) = &self.history
+            && Arc::ptr_eq(&active.location, location)
+        {
+            // Only reuse the immutable decoded dictionary after re-reading
+            // the source and comparing the original pinned frame checksum.
+            return Ok(active.values.clone());
+        }
         let raw = frames::unpack(&bytes, MAX_ENTRY)?;
-        Ok(Some(serde_json::from_slice(&raw)?))
+        let entry: Record = serde_json::from_slice(&raw)?;
+        entry
+            .rows()
+            .and_then(frames::Dictionary::from_rows)
+            .map(Arc::new)
+            .ok_or_else(|| "Invalid independent V8 source".into())
+    }
+
+    fn detached(&mut self, source: Option<&frames::Dictionary>) -> Result<Record> {
+        let (bytes, _) = self.raw_frame()?.ok_or("Missing historical frame")?;
+        if frames::needs_source(&bytes) != source.is_some() {
+            return Err("Archive dictionary mismatch".into());
+        }
+        let raw = frames::unpack_with(&bytes, MAX_ENTRY, source)?;
+        Ok(serde_json::from_slice(&raw)?)
     }
 
     // Read a single exact frame from any layout. Every read, including a
@@ -260,18 +408,26 @@ impl Log {
         EncodedRecord::hash(self.checksum, bytes)
     }
     fn append(&mut self, record: &Record) -> Result<()> {
-        let frame = EncodedRecord::new(record, self.checksum)?;
+        let frame = match self.source() {
+            Some(source) => EncodedRecord::prepare(record, self.checksum, Some(&source))?,
+            None => EncodedRecord::new(record, self.checksum)?,
+        };
         self.append_encoded(frame)
     }
     fn append_encoded(&mut self, frame: EncodedRecord) -> Result<()> {
         let EncodedRecord {
+            update,
             previous,
-            bytes,
+            mut bytes,
             sum,
         } = frame;
         if self.fault || previous != self.checksum {
             return Err("Unhealthy storage or changed journal head".into());
         }
+        if matches!(update, Update::Use) && self.source().is_none() {
+            return Err("Expired V8 source".into());
+        }
+        let cursor = self.cursor();
         let start = self.offset;
         self.fault = true;
         let physical = match &self.cold {
@@ -281,12 +437,21 @@ impl Log {
         if self.file.seek(SeekFrom::End(0))? != physical {
             return Err("Unexpected journal length".into());
         }
-        self.file.write_all(&(bytes.len() as u32).to_be_bytes())?;
-        self.file.write_all(&bytes)?;
-        self.file.write_all(&sum)?;
+        let count = bytes.len();
+        self.file.write_all(&(count as u32).to_be_bytes())?;
+        // Packed vectors normally retain ample spare capacity from JSON.
+        // Coalesce the trailing checksum without reallocating the payload.
+        if bytes.capacity() - count >= sum.len() {
+            bytes.extend_from_slice(&sum);
+            self.file.write_all(&bytes)?;
+        } else {
+            self.file.write_all(&bytes)?;
+            self.file.write_all(&sum)?;
+        }
         self.file.sync_all()?;
-        self.offset += 36 + bytes.len() as u64;
+        self.offset += 36 + count as u64;
         self.checksum = sum;
+        self.install(update, cursor)?;
         self.fault = false;
         Ok(())
     }
@@ -434,6 +599,7 @@ impl Journal {
             .map(|root| cold::Prefix::load(root, &mut file, &expected))
             .transpose()?;
         let mut log = Log {
+            history: None,
             file,
             cold,
             offset: first.len() as u64,
@@ -502,6 +668,7 @@ impl Journal {
                     remember(&mut recent, &block);
                     replica.commit(block)?;
                     blocks.push(BlockIndex {
+                        source: log.location(),
                         start,
                         digest: log.checksum,
                     });
@@ -642,22 +809,13 @@ impl Journal {
         let (offset, checksum) = (self.log.offset, self.log.checksum);
         self.log.fault = true;
         let start = index.start;
-        match &mut self.log.cold {
-            Some(cold) if start.offset < cold.end => {
-                cold.seek(start.offset)?;
-            }
-            Some(cold) => {
-                self.log
-                    .file
-                    .seek(SeekFrom::Start(cold.hot_offset(start.offset)?))?;
-            }
-            None => {
-                self.log.file.seek(SeekFrom::Start(start.offset))?;
-            }
-        }
-        self.log.offset = start.offset;
-        self.log.checksum = start.checksum;
-        let entry = self.log.next()?.ok_or("Invalid archive index")?;
+        let source = index
+            .source
+            .as_ref()
+            .map(|slot| self.log.independent(slot))
+            .transpose()?;
+        self.log.seek_to(start)?;
+        let entry = self.log.detached(source.as_deref())?;
         let block = match entry {
             Record::Reserve { proposal, .. } => {
                 let head = self.log.cursor();
@@ -666,7 +824,7 @@ impl Journal {
                     digest: head.checksum,
                     proposal,
                 };
-                let Some(seal @ Record::FinalizeReservedV1 { .. }) = self.log.next()? else {
+                let seal @ Record::FinalizeReservedV1 { .. } = self.log.detached(None)? else {
                     return Err("Missing archive seal".into());
                 };
                 seal.restore(Some(lock), head)?.1
@@ -732,6 +890,7 @@ impl Journal {
         // Only compute bytes on the worker. It never receives a file handle,
         // authority to vote, a private key or the ability to publish state.
         // The journal remains exclusively held throughout this scope.
+        let source = self.log.source();
         let (hash, frame) = std::thread::scope(|scope| -> Result<_> {
             let encoder = row
                 .as_ref()
@@ -743,7 +902,9 @@ impl Journal {
                 .and_then(|record| {
                     std::thread::Builder::new()
                         .stack_size(4 << 20)
-                        .spawn_scoped(scope, move || EncodedRecord::new(record, start.checksum))
+                        .spawn_scoped(scope, move || {
+                            EncodedRecord::prepare(record, start.checksum, source.as_deref())
+                        })
                         .ok()
                 });
             let result = verify();
@@ -791,6 +952,7 @@ impl Journal {
         require_suite04(&block)?;
         self.reader()?;
         let previous = self.log.checksum;
+        let source = self.log.source();
         let (start, record) =
             Record::finalization(&block, self.pending.as_ref(), self.log.cursor())?;
         let index = &mut self.blocks;
@@ -802,7 +964,9 @@ impl Journal {
             let worker = if block["txs"].as_array().is_some_and(|rows| rows.len() >= 8) {
                 std::thread::Builder::new()
                     .stack_size(4 << 20)
-                    .spawn_scoped(scope, || EncodedRecord::new(&record, previous))
+                    .spawn_scoped(scope, || {
+                        EncodedRecord::prepare(&record, previous, source.as_deref())
+                    })
                     .ok()
             } else {
                 None
@@ -814,6 +978,7 @@ impl Journal {
                     None => log.append(&record)?,
                 };
                 index.push(BlockIndex {
+                    source: log.location(),
                     start,
                     digest: log.checksum,
                 });
@@ -1716,6 +1881,204 @@ mod tests {
         let block = f.certify(&proposal, vote)?;
         journal.commit(block.clone())?;
         Ok(block)
+    }
+
+    #[test]
+    fn v8_interleaves_independent_and_dependent_full_certificates() -> Result<()> {
+        let f = Fixture::new()?;
+        let mut source = f.open()?;
+        let other = f.dir.join("peer");
+        fs::create_dir(&other)?;
+        initialize(&other, 2, &f.cfg.commitment()?)?;
+        let mut peer = Journal::open(&other, 2, &f.cfg)?;
+        let mut expected = Vec::new();
+        for i in 0..4 {
+            let block = next_certified(&mut source, &f)?;
+            let entry = Record::Finalize {
+                block: block.clone(),
+            };
+            if i % 2 == 0 {
+                // An older independent V7 import resets the source even
+                // when a newer receipt could reference a previous frame.
+                let independent = EncodedRecord::new(&entry, peer.log.checksum)?;
+                assert!(!frames::needs_source(&independent.bytes));
+                peer.log.append_encoded(independent)?;
+            } else {
+                peer.log.append(&entry)?;
+            }
+            drop(peer);
+            peer = Journal::open(&other, 2, &f.cfg)?;
+            assert_eq!(peer.blocks[i].source.is_some(), i % 2 != 0);
+            expected.push(block);
+        }
+        for i in [3, 1, 4, 2] {
+            assert_eq!(peer.block(i)?, expected[i as usize - 1]);
+        }
+        let pin = peer.pin()?;
+        drop(peer);
+        // A forged V8 frame with a fresh rolling checksum still undergoes
+        // ordinary signature, block and certificate verification at replay.
+        let next = next_certified(&mut source, &f)?;
+        for at in [1, 38973] {
+            let mut bad = next.clone();
+            mutate_signature(&mut bad["txs"][0], at)?;
+            let mut peer = Journal::open_pinned(&other, 2, &f.cfg, Some(&pin))?;
+            let length = peer.validated_length();
+            peer.log.append(&Record::Finalize { block: bad })?;
+            drop(peer);
+            assert!(Journal::open(&other, 2, &f.cfg).is_err());
+            // Return only the isolated fixture to the pre-tamper state.
+            OpenOptions::new()
+                .write(true)
+                .open(other.join("votes.oth"))?
+                .set_len(length)?;
+        }
+        fs::remove_file(other.join("votes.oth"))?;
+        fs::remove_dir(other)?;
+        Ok(())
+    }
+
+    #[test]
+    fn v8_measures_complete_live_records_on_the_same_signed_batches() -> Result<()> {
+        for size in [32u64, 48] {
+            let f = Fixture::new()?;
+            let mut log = f.open()?;
+            let mut blocks = Vec::new();
+            let mut v7_total = log.validated_length();
+            let mut previous = log.log.checksum;
+            for height in 1..=3 {
+                let rows = (1..=size)
+                    .map(|n| {
+                        f.treasury.sign_transfer(
+                            f.cfg.genesis["network"].as_str().unwrap(),
+                            (height - 1) * size + n,
+                            &f.voters[0].address()?,
+                            42,
+                            "Measured journal",
+                        )
+                    })
+                    .collect::<Result<Vec<_>>>()?;
+                let head = log.progress()?;
+                let proposal = log.propose(&head, &rows, None, height)?;
+                let start = log.log.cursor();
+                let record = Record::Reserve {
+                    proposal: proposal.clone(),
+                    proposer: head.leader_order[0],
+                    eligible: LIVE.to_vec(),
+                };
+                let baseline = EncodedRecord::new(&record, previous)?;
+                let vote = log.vote(
+                    &f.voters[0],
+                    head.leader_order[0],
+                    LIVE,
+                    &[],
+                    &proposal,
+                    height,
+                )?;
+                let reservation = log.log.cursor();
+                let block = f.certify(&proposal, vote)?;
+                let mut seal = Record::finalization(&block, log.pending.as_ref(), reservation)?.1;
+                let Record::FinalizeReservedV1 {
+                    reservation: sum, ..
+                } = &mut seal
+                else {
+                    panic!("missing compact seal");
+                };
+                *sum = baseline.sum;
+                let v7_seal = EncodedRecord::new(&seal, baseline.sum)?;
+                previous = v7_seal.sum;
+                let old_bytes = (baseline.bytes.len() + v7_seal.bytes.len() + 72) as u64;
+                v7_total += old_bytes;
+                log.commit(block.clone())?;
+                let new_bytes = log.validated_length() - start.offset;
+                blocks.push(block);
+                if height == 1 {
+                    assert_eq!(new_bytes, old_bytes);
+                } else {
+                    assert!(new_bytes < old_bytes);
+                }
+                eprintln!(
+                    "Live record: {}",
+                    json!({
+                        "payments":size,"height":height,"votes":3,"v7Bytes":old_bytes,
+                        "v8Bytes":new_bytes,"v7Cumulative":v7_total,"v8Cumulative":log.validated_length()
+                    })
+                );
+            }
+            let pin = log.pin()?;
+            drop(log);
+            let mut replay = Journal::open_pinned(&f.dir, 1, &f.cfg, Some(&pin))?;
+            assert_eq!(replay.pin()?, pin);
+            for n in [3, 1, 2, 3] {
+                assert_eq!(replay.block(n)?, blocks[n as usize - 1]);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn v8_bounded_sources_survive_reservation_restart_and_random_access() -> Result<()> {
+        let f = Fixture::new()?;
+        let mut j = f.open()?;
+        let mut blocks = Vec::new();
+        for i in 0..=WINDOW + 2 {
+            let block = next_certified(&mut j, &f)?;
+            let age = i % (WINDOW + 1);
+            let context = j.log.history.as_ref().unwrap();
+            assert_eq!(context.age, age);
+            assert_eq!(j.blocks.last().unwrap().source.is_some(), age != 0);
+            blocks.push(block);
+        }
+        let head = j.progress()?;
+        let n = head.height + 1;
+        let row = f.treasury.sign_transfer(
+            f.cfg.genesis["network"].as_str().unwrap(),
+            n,
+            &f.voters[0].address()?,
+            27,
+            "After rotation",
+        )?;
+        let proposal = j.propose(&head, &[row], None, n)?;
+        let _vote = j.vote(&f.voters[0], head.leader_order[0], LIVE, &[], &proposal, n)?;
+        let reserved = j.pin()?;
+        drop(j);
+        let mut log = Journal::open_pinned(&f.dir, 1, &f.cfg, Some(&reserved))?;
+        assert_eq!(log.pending(), Some(&proposal));
+        let local = log.vote(&f.voters[0], head.leader_order[0], LIVE, &[], &proposal, n)?;
+        assert_eq!(log.pin()?, reserved);
+        let block = f.certify(&proposal, local)?;
+        log.commit(block.clone())?;
+        blocks.push(block);
+        for (i, block) in blocks.iter().enumerate().rev() {
+            assert_eq!(log.block(i as u64 + 1)?, *block);
+        }
+        let follow = next_certified(&mut log, &f)?;
+        drop(log);
+        assert_eq!(f.open()?.block(n + 1)?, follow);
+        Ok(())
+    }
+
+    #[test]
+    fn v8_corrupt_source_fails_closed_even_with_memory_cache() -> Result<()> {
+        let f = Fixture::new()?;
+        let mut log = f.open()?;
+        next_certified(&mut log, &f)?;
+        let second = next_certified(&mut log, &f)?;
+        assert_eq!(log.block(2)?, second);
+        let location = log.blocks[1].source.as_ref().unwrap();
+        let start = location.start;
+        log.log.file.seek(SeekFrom::Start(start.offset))?;
+        let (mut bytes, _) = Log::read_file(&mut log.log.file, None)?.unwrap();
+        bytes[9] ^= 1;
+        let replaced = EncodedRecord::hash(start.checksum, &bytes);
+        log.log.file.seek(SeekFrom::Start(start.offset + 4))?;
+        log.log.file.write_all(&bytes)?;
+        log.log.file.write_all(&replaced)?;
+        assert!(log.block(2).is_err());
+        assert!(log.progress().is_err());
+        drop(log);
+        assert!(f.open().is_err());
+        Ok(())
     }
 
     #[test]

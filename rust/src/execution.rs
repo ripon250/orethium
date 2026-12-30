@@ -21,8 +21,21 @@ use std::collections::{BTreeMap, BTreeSet};
 mod accounts;
 #[path = "assets.rs"]
 mod assets;
+
+/// Apply the ledger's whole-OTH fee thresholds to public market quotes.
+#[cfg(feature = "node")]
+pub(crate) fn web_tier_rate(fdv: u128) -> u64 {
+    assets::TIERS
+        .iter()
+        .rev()
+        .find(|(bound, _)| fdv >= *bound)
+        .map_or(300, |(_, rate)| *rate)
+}
+
 #[path = "contracts.rs"]
 mod contracts;
+#[cfg(feature = "node")]
+pub(crate) use contracts::inspect_contract;
 #[path = "evidence.rs"]
 mod evidence;
 #[path = "registry.rs"]
@@ -520,20 +533,30 @@ pub fn state_root(value: &Value) -> Result<String> {
     fn stream(hash: &mut Sha3_256, value: &Value) -> Result<()> {
         match value {
             Value::Object(map) => {
-                let mut keys: Vec<_> = map.keys().collect();
-                if keys.iter().any(|s| !s.is_ascii()) {
-                    keys.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-                } else {
-                    keys.sort_unstable();
-                }
+                // The default serde_json map already orders ASCII keys.
+                // Preserve UTF-16 ordering for Unicode and insertion-ordered
+                // maps without allocating a sorted key list for every account.
+                let already_sorted = map.keys().all(|k| k.is_ascii()) && map.keys().is_sorted();
                 hash.update(b"{");
-                for (i, key) in keys.into_iter().enumerate() {
+                let mut field = |i, (key, child): (&String, &Value)| -> Result<()> {
                     if i > 0 {
                         hash.update(b",");
                     }
                     hash.update(serde_json::to_vec(key)?);
                     hash.update(b":");
-                    stream(hash, &map[key])?;
+                    stream(hash, child)
+                };
+                if already_sorted {
+                    for (i, entry) in map.iter().enumerate() {
+                        field(i, entry)?;
+                    }
+                } else {
+                    let mut entries: Vec<_> = map.iter().collect();
+                    entries
+                        .sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+                    for (i, entry) in entries.into_iter().enumerate() {
+                        field(i, entry)?;
+                    }
                 }
                 hash.update(b"}");
             }
@@ -1503,7 +1526,7 @@ fn check_list(txs: &[Value]) -> Result<()> {
     let mut bytes = 2;
     let (mut payouts, mut settlements, mut claims) = (0usize, 0, 0);
     for (i, tx) in txs.iter().enumerate() {
-        bytes += usize::from(i > 0) + serde_json::to_vec(tx)?.len();
+        bytes += usize::from(i > 0) + crate::verify::transaction_len(tx)?;
         check(bytes <= MAX_BLOCK_BYTES, "Proposal exceeds 3 MiB")?;
         let a = &tx["action"];
         if a["type"] == "mine" {
@@ -1528,33 +1551,7 @@ fn check_list(txs: &[Value]) -> Result<()> {
 // Only signature checks are independent. Replay their results in input order
 // so a later bad signature never masks an earlier rejected state transition.
 fn verify_all(txs: &[Value]) -> Result<Vec<Result<String>>> {
-    let workers = std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4)
-        .min(txs.len());
-    let verify = |batch: &[Value]| batch.iter().map(authenticated_signer).collect::<Vec<_>>();
-    if workers < 2 {
-        return Ok(verify(txs));
-    }
-    std::thread::scope(|scope| {
-        let mut handles = Vec::new();
-        for batch in txs.chunks(txs.len().div_ceil(workers)) {
-            handles.push(
-                std::thread::Builder::new()
-                    .stack_size(4 * 1024 * 1024)
-                    .spawn_scoped(scope, move || verify(batch))?,
-            );
-        }
-        let mut signers = Vec::with_capacity(txs.len());
-        for handle in handles {
-            signers.extend(
-                handle
-                    .join()
-                    .map_err(|_| "Transaction verifier interrupted")?,
-            );
-        }
-        Ok(signers)
-    })
+    crate::verify::ordered(txs, authenticated_signer)
 }
 
 /// Validate and execute one proposed block atomically against its authenticated
@@ -1578,6 +1575,19 @@ mod tests {
     use crate::HybridSigningKey;
 
     #[test]
+    fn state_commitment_keeps_utf16_order_and_nested_escapes() -> Result<()> {
+        let state = json!({"z":[{"\u{e000}":2,"😀":1}],"a":{"x":"line\n","a":false}});
+        let canonical = "{\"a\":{\"a\":false,\"x\":\"line\\n\"},\"z\":[{\"😀\":1,\"\u{e000}\":2}]}";
+        let expected = Sha3_256::new()
+            .chain_update(b"ORETHIUM/LOCAL-QUORUM/1/STATE\0")
+            .chain_update(canonical.as_bytes())
+            .finalize();
+        assert_eq!(state_root(&state)?, HEXLOWER.encode(&expected));
+        assert!(state_root(&json!({"a":0.5})).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn genesis_and_signed_payments_fail_closed() -> Result<()> {
         let payer = HybridSigningKey::generate()?;
         let treasury = payer.address()?;
@@ -1590,6 +1600,11 @@ mod tests {
             .unwrap();
         let network = initial["network"].as_str().unwrap();
         let payment = payer.sign_transfer(network, 1, destination, 42, "Native transfer")?;
+        let later = payer.sign_transfer(network, 3, destination, 42, "Later nonce")?;
+        let mut damaged = payment.clone();
+        damaged["signature"] = json!("invalid");
+        let reason = apply_block(&initial, &[later, damaged], 1, 1).unwrap_err();
+        assert_eq!(reason.to_string(), "Nonce mismatch or signature downgrade");
         let before = state_root(&initial)?;
         assert_eq!(leader_order(&initial)?, [1, 2, 3, 4]);
         assert!(apply_block(&initial, &[], 2, 1).is_err());

@@ -116,7 +116,8 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     let claimant = HybridSigningKey::generate()?;
     let from = claimant.address()?;
     let payout = HybridSigningKey::generate()?.address()?;
-    let cfg = json!({"format":"OTH-NATIVE-POOL-1","genesis":pin,"from":from,"operatorSha256":digest(&operator),
+    let enrollment_id = random()?;
+    let cfg = json!({"enrollment":enrollment_id.as_str(),"format":"OTH-NATIVE-POOL-1","genesis":pin,"from":from,"operatorSha256":digest(&operator),
         "workers":[{"name":"cpu","tokenSha256":digest(&worker),"payout":payout,"shareBits":14}]});
     fs::write(dir.0.join("pool.json"), serde_json::to_vec(&cfg)?)?;
     let mut pool = launch(
@@ -131,7 +132,24 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
         ],
         None,
     )?;
-    let port = ready(&mut pool)?["port"].as_u64().unwrap();
+    let port = std::cell::Cell::new(ready(&mut pool)?["port"].as_u64().unwrap());
+    let restart = |old: Server| -> Result<Server> {
+        drop(old);
+        let mut fresh = launch(
+            &dir,
+            &[
+                "pool",
+                "serve",
+                pin,
+                &(base + 10).to_string(),
+                "0",
+                "pool.json",
+            ],
+            None,
+        )?;
+        port.set(ready(&mut fresh)?["port"].as_u64().unwrap());
+        Ok(fresh)
+    };
     let agent = ureq::Agent::config_builder()
         .proxy(None)
         .max_redirects(0)
@@ -141,7 +159,7 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
         .new_agent();
     let call = |key: &str, req: Value, status: u16| -> Result<Value> {
         let mut response = agent
-            .post(format!("http://127.0.0.1:{port}/rpc"))
+            .post(format!("http://127.0.0.1:{}/rpc", port.get()))
             .header("Authorization", format!("Bearer {key}"))
             .header("Content-Type", "application/json")
             .send(serde_json::to_vec(&req)?)
@@ -163,6 +181,33 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     call(random()?.as_str(), json!({"method":"status"}), 403)?;
     call(&worker, json!({"method":"orders"}), 400)?;
     call(&operator, json!({"method":"job"}), 400)?;
+    let first = call(&worker, json!({"method":"job"}), 200)?;
+    let new_key = HybridSigningKey::generate()?;
+    let credential = random()?;
+    let join = orethium_local::pool::worker_registration(
+        &new_key,
+        pin,
+        &from,
+        &enrollment_id,
+        &digest(&credential),
+        13,
+    )?;
+    call(&random()?[..], join.clone(), 403)?;
+    let mut modified = join.clone();
+    modified["registration"]["shareBits"] = json!(16);
+    call(&credential, modified, 403)?;
+    let membership = call(&credential, join.clone(), 200)?;
+    assert_eq!(membership["payout"], new_key.address()?);
+    call(&credential, join, 400)?;
+    call(&credential, json!({"method":"orders"}), 400)?;
+    let independent = call(&credential, json!({"method":"job"}), 200)?;
+    assert_ne!(independent["start"], first["start"]);
+    pool = restart(pool)?;
+    assert_eq!(
+        independent,
+        call(&credential, json!({"method":"job"}), 200)?
+    );
+    assert_eq!(first, call(&worker, json!({"method":"job"}), 200)?);
     let mut solved = false;
     for _ in 0..128 {
         let job = call(&worker, json!({"method":"job"}), 200)?;
@@ -178,6 +223,7 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
         }
     }
     assert!(solved);
+    pool = restart(pool)?;
     let review = call(&operator, json!({"method":"orders"}), 200)?;
     let mut transactions = Vec::new();
     for order in review["orders"].as_array().unwrap() {
@@ -194,6 +240,11 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     assert_eq!(receipt["confirmed"], true);
     assert_eq!(receipt["claim"], transactions[0]["id"]);
     assert_eq!(receipt["payout"], transactions[1]["id"]);
+    pool = restart(pool)?;
+    assert_eq!(
+        receipt,
+        call(&operator, json!({"method":"status"}), 200)?["lastSettlement"]
+    );
     call(&operator, submit, 400)?;
     for seat in 0..4 {
         let client = Client::new(base + 10 + seat);

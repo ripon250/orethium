@@ -3,20 +3,25 @@ import assert from 'node:assert/strict'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes, randomInt } from 'node:crypto'
 import { once } from 'node:events'
-import { mkdtempDisposableSync, statSync } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { statSync } from 'node:fs'
+import { budget, disposable } from './build-space.mjs'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
 import { generateFastWallet, signTx, signTransfers04 } from '../sdk/index.mjs'
-const serial=process.argv[4]==='--serial'
-if(process.argv.length>5||process.argv[4]&&!serial) throw Error('Optional fourth argument must be --serial')
-
-
+const flags=process.argv.slice(4)
+const soak=flags.includes('--soak')
+const serial=flags.includes('--serial')
+const pipeline=flags.includes('--pipeline')
+const multi=flags.includes('--multi')
+const size=Number(flags.find(v=>v.startsWith('--size='))?.split('=')[1]??32)
+assert(!flags.some(v=>!['--soak','--serial','--pipeline','--multi','--size=8','--size=16','--size=32','--size=48','--four','--seven'].includes(v)))
+assert(!(flags.includes('--four')&&flags.includes('--seven')) && !(serial && pipeline))
 if (!process.argv[2]) throw Error('Pass the compiled oth path')
 const name=resolve(process.argv[2])
 const binary=process.platform==='win32'&&!name.endsWith('.exe')?name+'.exe':name
 const trials=Number(process.argv[3]??20)
-assert(Number.isSafeInteger(trials)&&trials>0&&trials<=256,'Select 1 to 256 measured blocks')
+if(soak) assert([600,1800].includes(trials) && !pipeline && (flags.includes('--four')||flags.includes('--seven')),'Soak takes 600 or 1800 seconds, a fixed committee and no pipeline')
+assert(Number.isSafeInteger(trials)&&trials>0&&trials<=8192,'Select 1 to 8192 measured blocks')
 const percentile=(values,p)=>values.toSorted((a,b)=>a-b)[Math.ceil(values.length*p)-1]
 const secret = () => randomBytes(32).toString('hex') + '\n'
 async function choosePorts(count) {
@@ -40,14 +45,15 @@ async function choosePorts(count) {
   throw Error('No local port range available')
 }
 async function test(count) {
-  const tmp=mkdtempDisposableSync(join(tmpdir(),'oth-seats-'))
+  const reserve=(trials+2)*count*(size*100*1024+384*1024)
+  const tmp=disposable(reserve)
   const pass=secret()
   const dir=join(tmp.path,'chain')
   const seat=(id)=>join(dir,'seat-'+id)
-  const base=await choosePorts(count)
+  const base=await choosePorts(count).catch(e=>{tmp.remove();throw e})
   const port=(id)=>base+9+id
   const command=(args,deny=false,input=pass,id=1)=>{
-    const proc=spawnSync(binary,args.map(String),{input,windowsHide:true,encoding:'utf8',timeout:45000,
+    const proc=spawnSync(binary,args.map(String),{input,windowsHide:true,encoding:'utf8',timeout:Math.max(45000, trials*1000),
       env:{...process.env,OTH_PORT:String(port(id))}})
     if (proc.error) throw proc.error
     assert.equal(proc.status,deny?1:0,args[0]+' '+args[1]+' '+proc.stderr)
@@ -102,21 +108,44 @@ async function test(count) {
     const all=Array.from({length:count},(_,i)=>i+1)
     await Promise.all(all.map(start))
     command(inspect,true)
-    const wallet=generateFastWallet()
-    const {address}=wallet
-    const tx=node('sign',join(dir,'treasury'),commitment,1,address,100000000)
-    let receipt=await request(1,'oth_submit',[[tx]])
+    const wallets=Array.from({length:multi?4:1},()=>generateFastWallet())
     const dest=generateFastWallet().address
-    const size=32, runs=[],rate=(ms)=>Math.round(size*100000/ms)/100
+    for (const [index,wallet] of wallets.entries()) {
+      const tx=node('sign',join(dir,'treasury'),commitment,index+1,wallet.address,1_000_000_000)
+      const funded=await request((await head(1)).leaderOrder[0],'oth_submit',[[tx]])
+      assert.equal(funded.height,index+1)
+    }
+    const runs=[],rate=(ms)=>Math.round(size*100000/ms)/100
     const usage=()=>all.map(id=>statSync(join(seat(id),'votes.oth')).size)
-    let initial=usage()
+    const prepare=async(i)=>{
+      const at=performance.now()
+      const wallet=wallets[i%wallets.length]
+      const nonce=Math.floor(i/wallets.length)*size+1
+      const batch=serial?Array.from({length:size},(_,k)=>signTx(wallet,nonce+k,{type:'transfer',to:dest,amount:1000,network}))
+        :await signTransfers04(wallet,network,nonce,Array.from({length:size},()=>({to:dest,amount:1000})))
+      return {batch,signingMs:performance.now()-at}
+    }
+    let initial=usage(),wallStart=0,wallEnd=0,lastTip=''
+    let nextSample=600_000
+    let prepared
     for(let i=0;i<=trials;i++){
+      if(soak && i>0){
+        // One bounded batch per second. Duration covers wall time, including
+        // network stalls. There is never a catch-up burst after a slow block.
+        const delay=1000-(performance.now()-wallEnd)
+        if(delay>0)await new Promise(resolve=>setTimeout(resolve,delay))
+      }
+      if(i%32===0) budget(Math.floor(reserve*(trials+1-i)/(trials+2)),tmp.path)
       const first=(await head(1)).leaderOrder[0]
       const begin=performance.now()
-      const batch=serial?Array.from({length:size},(_,k)=>signTx(wallet,i*size+k+1,{type:'transfer',to:dest,amount:1000,network}))
-        :await signTransfers04(wallet,network,i*size+1,Array.from({length:size},()=>({to:dest,amount:1000})))
+      const {batch,signingMs}=await (prepared??prepare(i))
       const signed=performance.now()
-      receipt=await request(first,'oth_submit',[batch])
+      // Only synthetic wallets. At most one speculative batch. Never send
+      // until all seats have confirmed the previous block and balance.
+      prepared=pipeline&&i>0&&i<trials?prepare(i+1):undefined
+      prepared?.catch(()=>{}) // A failed submit abandons the speculative work.
+      const receipt=await request(first,'oth_submit',[batch])
+      lastTip=receipt.hash
       const done=performance.now()
       assert.equal(new Set(batch.map(tx=>tx.id)).size,size)
       for(const tx of batch){
@@ -125,20 +154,29 @@ async function test(count) {
       }
       assert.equal(receipt.votes.length,count)
       assert.deepEqual(receipt.txs,batch)
-      assert.equal(receipt.height,i+2)
+      assert.equal(receipt.height,i+1+wallets.length)
       assert.equal(new Set(receipt.votes.map((v)=>v.id)).size,count)
       for(const id of all) {
         const row=await request(id,'oth_getAccount',[dest])
         assert.equal(row.head.tip,receipt.hash)
         assert.equal(row.account.balance,(i+1)*size*1000)
       }
-      if(!i) initial=usage()
-      if(i) runs.push({height:i+2,leader:first,bytes:Buffer.byteLength(JSON.stringify(receipt)),signingMs:signed-begin,receiptMs:done-signed,totalMs:done-begin,finalizedTps:rate(done-begin),presignedTps:rate(done-signed)})
+      if(!i){ initial=usage();wallStart=performance.now() }
+      wallEnd=performance.now()
+      if(i) runs.push({height:receipt.height,leader:first,bytes:Buffer.byteLength(JSON.stringify(receipt)),signingMs,receiptMs:done-signed,totalMs:done-begin,finalizedTps:rate(done-begin),presignedTps:rate(done-signed)})
+      if(soak&&i&&wallEnd-wallStart>=nextSample){
+        console.error(JSON.stringify({durationMs:wallEnd-wallStart,seats:count,blocks:i,transactions:i*size,intervalTargetMs:1000,journalBytes:usage().map((n,j)=>n-initial[j])}))
+        nextSample+=600_000
+      }
+      if(soak&&i&&wallEnd-wallStart>=1000*trials)break
     }
-    for(const id of all) assert.equal(JSON.parse(command(['validate',genesis],false,'',id)).tip,receipt.hash)
+    const wallMs=wallEnd-wallStart
+    const replayStart=performance.now()
+    for(const id of all) assert.equal(JSON.parse(command(['validate',genesis],false,'',id)).tip,lastTip)
+    const replayMs=performance.now()-replayStart
     const median=(field)=>percentile(runs.map(r=>r[field]),0.5)
     const journalBytes=usage().map((n,i)=>n-initial[i])
-    const stats={transactions:trials*size,medianSigningMs:median('signingMs'),p95ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.95),
+    const stats={transactions:runs.length*size,wallMs,wallTps:runs.length*size*1000/wallMs,soak,replayMs,pipeline,senders:wallets.length,p99ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.99),medianSigningMs:median('signingMs'),p95ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.95),
       blockBytes:runs.reduce((n,row)=>n+row.bytes,0),journalBytes,
       processingMs:runs.reduce((n,row)=>n+row.totalMs,0)}
     console.log(JSON.stringify({signing:serial?"serial":"parallel",stats,seats:count,verifiedNodes:all.length,transactionsPerBlock:size,warmupBlocks:1,runs,medianFinalized:median('finalizedTps'),medianPresigned:median('presignedTps')}))
@@ -147,4 +185,4 @@ async function test(count) {
     tmp.remove()
   }
 }
-for (const count of [4,7]) await test(count)
+for (const count of flags.includes('--four')?[4]:flags.includes('--seven')?[7]:[4,7]) await test(count)

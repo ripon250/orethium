@@ -342,7 +342,7 @@ function mountMining({state,from,wallet,beginMining,review,qr,rpc,downloadJson,f
     window.removeEventListener('pagehide',onLeave);
   };
   async function showPhone(data){
-    const seq=++qrSeq, paired=data.format==='OTH-PAIR-1', raw=JSON.stringify(data);
+    const seq=++qrSeq, paired=data.format==='OTH-PAIR-1'||data.format==='OTH-PAIR-2', raw=JSON.stringify(data);
     const box=$('phonejob');
     document.getElementById('toast')?.classList.remove('show');
     $('minesolution').hidden=paired||!wallet;
@@ -456,7 +456,7 @@ function mountMining({state,from,wallet,beginMining,review,qr,rpc,downloadJson,f
       const pair=await rpc('mining/session',{op:'open',from},AbortSignal.timeout(10000));
       if(!live(run)){closePair(pair.id);return}
       run.pairId=pair.id;
-      await showPhone({format:'OTH-PAIR-1',network:job.network,from,port:Number(location.port),token:pair.token});
+      await showPhone({format:state.nativeSite?'OTH-PAIR-2':'OTH-PAIR-1',network:job.network,from,port:Number(location.port),token:pair.token});
     }
     while(live(run)){
       const m=state.emission;

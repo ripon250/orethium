@@ -50,6 +50,10 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $env:OTH_RUST_SHA256 = (Get-FileHash rust/target/release/oth.exe -Algorithm SHA256).Hash.ToLowerInvariant()
           $env:OTH_RUST_VALIDATOR = '1'
+          $env:OTH_NATIVE_EVIDENCE = (Resolve-Path rust/target/release/oth.exe).ProviderPath
+          node --test --test-concurrency=1 test/review-evidence.test.mts tools/field-evidence.test.mjs
+          $sourcePin = node --input-type=module -e "import {manifest} from './release-tools/checks.mjs'; console.log(manifest().sha256)"
+          & $env:OTH_NATIVE_EVIDENCE source . $sourcePin
           node tools/native-check.mjs
           node rust/validator-interop.mjs rust/target/release/oth.exe
           node rust/rpc-interop.mjs

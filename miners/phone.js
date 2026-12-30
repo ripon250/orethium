@@ -1,23 +1,23 @@
 /// <reference path="../wallets/platform.d.ts" />
 import qrModule from 'jsqr';
-import {classify, parseRequest, parsePair, parseRelay} from './proof.js';
+import {classify, parseRequest, parsePair, checkGateway, parseRelay} from './proof.js';
 
 const get = (id) => document.getElementById(id);
 // jsqr exports the function directly in CommonJS and as a default in ESM.
 const jsQR = typeof qrModule === 'function' ? qrModule : qrModule.default;
 function miningControls() {
-  const request = get('request'), file = get('file'), budget = get('budget');
+  const pin = get('pin'), request = get('request'), file = get('file'), budget = get('budget');
   const startButton = get('start'), stopButton = get('stop'), clearButton = get('clear');
   const checkButton = get('check'), gentleOption = get('gentle');
-  if (!(request instanceof HTMLTextAreaElement) || !(file instanceof HTMLInputElement) ||
+  if (!(pin instanceof HTMLTextAreaElement) || !(request instanceof HTMLTextAreaElement) || !(file instanceof HTMLInputElement) ||
       !(budget instanceof HTMLProgressElement) || !(gentleOption instanceof HTMLInputElement) ||
       !(startButton instanceof HTMLButtonElement) || !(stopButton instanceof HTMLButtonElement) ||
       !(checkButton instanceof HTMLButtonElement) || !(clearButton instanceof HTMLButtonElement)) {
     throw Error('Incomplete mining controls.');
   }
-  return {request, file, budget, startButton, stopButton, checkButton, clearButton, gentleOption};
+  return {pin, request, file, budget, startButton, stopButton, checkButton, clearButton, gentleOption};
 }
-const {request, file, budget, startButton, stopButton, checkButton, clearButton, gentleOption} = miningControls();
+const {pin, request, file, budget, startButton, stopButton, checkButton, clearButton, gentleOption} = miningControls();
 const limit = 55_000, cap = 2_097_152;
 let item, test, timer, running = false, next = 0, attempts = 0, started = 0, workKey = '';
 let shares = [], pooled = false, thermal = '', gentle = false, importing = false;
@@ -38,6 +38,8 @@ function controls() {
   get('work-step').textContent=item||pair?'03':'02';
   for (const id of ['pair','continuous','totals']) get(id).hidden=!pair;
   get('offline-note').hidden=get('bounded').hidden=!!pair;
+  get('pin-box').hidden=pair?.format!=='OTH-PAIR-2';
+  pin.disabled=running||importing;
   get('mode').textContent=pair?(running?'Paired run':'Pair loaded'):'Offline';
   budget.setAttribute('aria-label',pair?'Continuous mining':'Session budget used');
   const done = !!get('proof').textContent;
@@ -67,6 +69,7 @@ function invalidate() {
   if(pair) { workKey=''; next=0; }
   submitted='';
   pair=undefined;
+  pin.value='';
   get('issue').hidden=true;
   get('claims').textContent='0';
   get('earned').textContent='0 OTH';
@@ -90,8 +93,10 @@ function review(text) {
     if(typeof text==='string' && text.length<=2048) {
       try { format=JSON.parse(text)?.format; } catch { /* Normal import reports malformed input. */ }
     }
-    if(format==='OTH-PAIR-1') {
+    if(format==='OTH-PAIR-1'||format==='OTH-PAIR-2') {
       request.value='';
+      if(format==='OTH-PAIR-2'&&!window.OthRelay&&!window.webkit?.messageHandlers?.proofRelay)
+        throw Error('Use the Android or iOS miner for a Rust pairing. The browser accepts offline jobs.');
       pair=parsePair(text);
       pooled=false;
       next=0;
@@ -139,7 +144,7 @@ function review(text) {
 const relayFailure='Local relay unavailable. Check the pairing, wallet and loopback connection.';
 const jobKey=(job)=>[job.nonce,job.epoch,job.networkBits??18].join('/');
 function nativeCall(run,body) {
-  // The native bridges accept only proof requests at one literal loopback path.
+  // The native bridges allow only local status and proof requests.
   const id=++requestId;
   const ios=window.webkit?.messageHandlers?.proofRelay;
   if(ios) {
@@ -184,9 +189,17 @@ async function poll(run,proof) {
   run.sending=!!proof;
   const timeout=setTimeout(()=>run.cancel?.(),9000);
   try {
+    const gateway=pair?.format==='OTH-PAIR-2';
+    if(gateway) {
+      const check=await nativeCall(run,'{"status":true}').catch(()=>{throw Error(relayFailure);});
+      if(run!==session||!pair) return;
+      if(document.hidden) return stop('Paused while hidden');
+      if(check.code!==200) throw Error(relayFailure);
+      checkGateway(check.text,pair,run.genesis);
+    }
     let result;
     try {
-      result=await (window.OthRelay||window.webkit?.messageHandlers?.proofRelay ? nativeCall(run,body) : browserCall(run,body));
+      result=await (gateway||window.OthRelay||window.webkit?.messageHandlers?.proofRelay ? nativeCall(run,body) : browserCall(run,body));
     } catch { throw Error(relayFailure); }
     if(run!==session) return;
     if(document.hidden) return stop('Paused while hidden');
@@ -272,6 +285,12 @@ function search() {
 }
 startButton.addEventListener('click',event => {
   if (!event.isTrusted || (!item && !pair) || thermal || running || importing || document.hidden || get('proof').textContent) return;
+  if(pair?.format==='OTH-PAIR-2'&&!/^[a-f0-9]{64}$/.test(pin.value)) {
+    get('issue').textContent='Enter the trusted 64-character genesis hash to continue.';
+    get('issue').hidden=false;
+    pin.focus();
+    return;
+  }
   gentle=gentleOption.checked;
   started = performance.now();
   attempts = 0;
@@ -282,7 +301,7 @@ startButton.addEventListener('click',event => {
   if(pair) {
     get('issue').hidden=true;
     status('Connecting to wallet');
-    session={sending:false};
+    session={genesis:pin.value,sending:false};
     return void poll(session);
   }
   timer = setTimeout(search,30);

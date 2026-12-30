@@ -8,6 +8,8 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
+import android.util.JsonReader;
+import android.util.JsonToken;
 import android.view.Gravity;
 import android.view.View;
 import android.view.WindowInsets;
@@ -16,6 +18,8 @@ import android.widget.*;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.StringReader;
+import java.nio.ByteBuffer;
 import java.math.BigDecimal;
 import java.net.HttpURLConnection;
 import java.net.Proxy;
@@ -42,7 +46,8 @@ public final class MainActivity extends Activity {
     private EditText walletField, genesisField;
     private TextView status, details;
     private Button refresh;
-    private String address, pin, lastTip;
+    private Reader reader=Reader.CURRENT;
+    private String address, pin, lastTip, lastNetwork;
     private long lastHeight=-1;
     private int generation;
     private boolean active;
@@ -114,11 +119,13 @@ public final class MainActivity extends Activity {
             icon.setBounds(0,0,dp(32),dp(32));
             title.setCompoundDrawables(null,null,icon,null);
         }
-        line(page,"READ ONLY    •    127.0.0.1:19749",12,MINT);
+        TextView endpoint=line(page,"",12,MINT);
         form=panel(page,BLUE);
         walletField=field("PUBLIC WALLET ADDRESS","OTH…   •   Case sensitive");
         genesisField=field("TRUSTED GENESIS HASH","64 hexadecimal characters");
         line(form,"USE THE HASH FROM YOUR NODE OPERATOR. NEVER ENTER A RECOVERY PHRASE, PASSWORD OR PRIVATE KEY.",12,MUTED);
+        Button selectReader=button(form,"",false,null);
+        selectReader.setSaveEnabled(false);
         button(form,"WATCH ADDRESS  →",true,v->connect());
         details=line(page,"",12,MUTED); details.setVisibility(View.GONE);
         controls=new LinearLayout(this);
@@ -136,7 +143,29 @@ public final class MainActivity extends Activity {
         results=new LinearLayout(this); results.setOrientation(LinearLayout.VERTICAL);
         page.addView(results);
         line(page,"",4,MUTED);
-        line(page,"USB   /   ADB REVERSE TCP:19749 TCP:19749",11,MINT);
+        TextView bridge=line(page,"",11,MINT);
+        Runnable updatePort=()->{
+            int port=reader.localPort;
+            selectReader.setText("READER   /   "+port+"    ▾");
+            endpoint.setText("READ ONLY    /    127.0.0.1:"+port);
+            bridge.setText("USB   /   ADB REVERSE TCP:"+port+" TCP:"+port);
+        };
+        selectReader.setOnClickListener(v->{
+            final Reader[] options=Reader.values();
+            String[] labels=new String[options.length];
+            for(int i=0;i<options.length;i++)labels[i]=options[i].label+"   /   "+options[i].localPort;
+            new android.app.AlertDialog.Builder(this)
+                .setTitle("READ-ONLY USB READER")
+                .setSingleChoiceItems(labels,reader.ordinal(),(dialog,which)->{
+                    if(address==null){
+                        reader=options[which];
+                        updatePort.run();
+                    }
+                    dialog.dismiss();
+                })
+                .setNegativeButton("CANCEL",null).show();
+        });
+        updatePort.run();
         line(page,"UPDATES EVERY 5 SECONDS WHILE OPEN. THE LOCAL READER CHECKS BLOCKS. THIS APP CANNOT SIGN OR SEND.",12,MUTED);
     }
 
@@ -174,7 +203,7 @@ public final class MainActivity extends Activity {
         update(true);
     }
     private void forget(){
-        cancel(); address=null;pin=null;lastTip=null;lastHeight=-1;
+        cancel(); address=null;pin=null;lastTip=null;lastNetwork=null;lastHeight=-1;
         results.removeAllViews(); details.setText("");status.setText("");
         details.setVisibility(View.GONE); controls.setVisibility(View.GONE);
         form.setVisibility(View.VISIBLE);
@@ -193,11 +222,13 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(timer); refresh.setEnabled(false);
         if(manual){status.setTextColor(MUTED);status.setText("CHECKING LOCAL READER…");}
         final int check=generation;
-        final String a=address,p=pin;
+        final String a=address,p=pin,expectedNetwork=lastNetwork,expectedTip=lastTip;
+        final long minimumHeight=lastHeight;
+        final Reader selected=reader;
         pending=worker.submit(()->{
             Snapshot snap=null;
             String error="READER OFFLINE   /   CHECK USB & ADB REVERSE";
-            try {snap=Reader.read(a,p);}
+            try {snap=selected.read(a,p,expectedNetwork,minimumHeight,expectedTip);}
             catch(Rejected e){error=e.getMessage();}
             catch(IOException e){/* Local connection unavailable. */}
             catch(Exception e){error="INVALID READER RESPONSE";}
@@ -206,17 +237,16 @@ public final class MainActivity extends Activity {
             main.post(()->{
                 if(check!=generation||!active)return;
                 pending=null; refresh.setEnabled(true);
-                if(loaded==null||loaded.height<lastHeight||
-                        (loaded.height==lastHeight&&lastTip!=null&&!loaded.tip.equals(lastTip))){
+                if(loaded==null){
                     results.removeAllViews();
                     status.setTextColor(GOLD);
-                    status.setText((loaded==null?message:"CHAIN TIP CHANGED UNEXPECTEDLY")+"\nRETRY IN 5 SECONDS");
+                    status.setText(message+"\nRETRY IN 5 SECONDS");
                 }else{
                     status.setTextColor(MINT);
                     status.setText("BLOCK #"+loaded.height+"   /   CHECKED "+
                             new SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date()));
                     if(!loaded.tip.equals(lastTip)||results.getChildCount()==0) display(loaded);
-                    lastHeight=loaded.height;lastTip=loaded.tip;
+                    lastHeight=loaded.height;lastTip=loaded.tip;lastNetwork=loaded.network;
                 }
                 main.postDelayed(timer,5000);
             });
@@ -260,7 +290,7 @@ public final class MainActivity extends Activity {
     }
 
     private static final class Snapshot {
-        String total,liquid,staked,vesting,orderEscrow,tip,controller;
+        String total,liquid,staked,vesting,orderEscrow,tip,controller,network;
         long height,nfts,nonce;
         final HashSet<String> symbols=new HashSet<>();
         final java.util.List<String[]> rows=new java.util.ArrayList<>();
@@ -268,17 +298,21 @@ public final class MainActivity extends Activity {
     private static final class Rejected extends Exception {
         Rejected(String message){super(message);}
     }
-    private static final class Reader {
+    // Select a specific local bridge. Do not try other ports after any error.
+    private enum Reader {
+        CURRENT(25319,"BUILD 30"),PREVIOUS(25219,"BUILD 29"),OLDER(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
-        private static final int PORT=19749;
+        private final int localPort;
+        private final String label;
+        Reader(int port,String label){this.localPort=port;this.label=label;}
         private static final String WRONG="UNEXPECTED READER DATA";
         private static void check(boolean ok,String why)throws Rejected{
             if(!ok)throw new Rejected(why);
         }
-        private static JSONObject get(String path)throws Exception{
+        private JSONObject get(String path)throws Exception{
             if(Thread.currentThread().isInterrupted())throw new IOException();
-            URL url=new URL("http",HOST,PORT,path);
-            check(HOST.equals(url.getHost())&&url.getPort()==PORT&&"http".equals(url.getProtocol())
+            URL url=new URL("http",HOST,localPort,path);
+            check(HOST.equals(url.getHost())&&url.getPort()==localPort&&"http".equals(url.getProtocol())
                     &&url.getUserInfo()==null&&url.getRef()==null,WRONG);
             HttpURLConnection c=(HttpURLConnection)url.openConnection(Proxy.NO_PROXY);
             try{
@@ -300,8 +334,47 @@ public final class MainActivity extends Activity {
                         buf.write(chunk,0,n);
                     }
                 }
-                return new JSONObject(new String(buf.toByteArray(),StandardCharsets.UTF_8));
+                // Decode strictly before checking the network pin. Ignore no trailing bytes.
+                String text=StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(buf.toByteArray())).toString();
+                try(JsonReader input=new JsonReader(new StringReader(text))){
+                    input.setLenient(false);
+                    check(input.peek()==JsonToken.BEGIN_OBJECT,WRONG);
+                    JSONObject data=(JSONObject)readValue(input,0);
+                    check(input.peek()==JsonToken.END_DOCUMENT,WRONG);
+                    return data;
+                }
             } finally {c.disconnect();}
+        }
+        // The reader API uses integer amounts. Refuse duplicate names and ambiguous amounts
+        // before any API field can be consulted or the watched account can be disclosed.
+        private static Object readValue(JsonReader input,int depth)throws Exception{
+            check(depth<=16&&!Thread.currentThread().isInterrupted(),WRONG);
+            switch(input.peek()){
+                case BEGIN_OBJECT:
+                    JSONObject object=new JSONObject();
+                    input.beginObject();
+                    while(input.hasNext()){
+                        String key=input.nextName();
+                        check(!object.has(key),WRONG);
+                        object.put(key,readValue(input,depth+1));
+                    }
+                    input.endObject();
+                    return object;
+                case BEGIN_ARRAY:
+                    JSONArray array=new JSONArray();
+                    input.beginArray();
+                    while(input.hasNext())array.put(readValue(input,depth+1));
+                    input.endArray();
+                    return array;
+                case NUMBER:
+                    String raw=input.nextString();
+                    check(raw.length()<=17&&raw.matches("0|-?[1-9][0-9]*"),WRONG);
+                    return Long.valueOf(raw);
+                case STRING:return input.nextString();
+                case BOOLEAN:return input.nextBoolean();
+                case NULL:input.nextNull();return JSONObject.NULL;
+                default:throw new Rejected(WRONG);
+            }
         }
         private static long number(JSONObject o,String field)throws Exception{
             Object n=o.get(field);
@@ -321,6 +394,11 @@ public final class MainActivity extends Activity {
                     &&number(status,"decimals")==6,"EXPECTED LOCAL READ-ONLY DEVNET");
             check(pin.equals(status.get("genesis")),"GENESIS HASH MISMATCH");
             check(Boolean.TRUE.equals(status.get("connected")),"READER OUT OF SYNC");
+            long seats=number(status,"validatorCount"),quorum=number(status,"quorum");
+            check(number(status,"validatorSuite")==4 &&
+                    ((seats==4 && quorum==3 && "devnet".equals(status.get("profile"))) ||
+                     (seats==7 && quorum==5 && "testnet".equals(status.get("profile")))),
+                    "EXPECTED HYBRID SUITE 04 AND A SUPPORTED COMMITTEE");
         }
         private static void asset(JSONObject a,String network,boolean nativeCoin,Snapshot snap)throws Exception{
             String sym=a.getString("symbol");
@@ -345,13 +423,19 @@ public final class MainActivity extends Activity {
                     vesting>0?amount(vesting):null,amount(liquid)});
             }
         }
-        static Snapshot read(String address,String pin)throws Exception{
+        Snapshot read(String address,String pin,String expectedNetwork,long minimumHeight,String expectedTip)throws Exception{
             JSONObject status=get("/api/status");
             identity(status,pin); // Do not disclose the watched address until the pin matches.
             String network=status.getString("network");
             Snapshot snap=new Snapshot();
             snap.height=number(status,"height");snap.tip=status.getString("tip");
-            check(network.matches("[a-f0-9]{64}")&&snap.tip.matches("[a-f0-9]{64}"),WRONG);
+            check(network.matches("[a-f0-9]{64}")&&snap.tip.matches("[a-f0-9]{64}")
+                    &&((snap.height==0)==pin.equals(snap.tip)),WRONG);
+            // Reject a switched or stale bridge before it learns the watched address.
+            check(expectedNetwork==null||expectedNetwork.equals(network),"READER NETWORK CHANGED");
+            check(snap.height>=minimumHeight &&
+                    (snap.height!=minimumHeight||snap.tip.equals(expectedTip)),"CHAIN TIP CHANGED UNEXPECTEDLY");
+            snap.network=network;
             int offset=0;long count=-1;
             do{
                 JSONObject page=get("/api/portfolio/"+address+"?limit=100&offset="+offset);
@@ -362,7 +446,7 @@ public final class MainActivity extends Activity {
                     asset(page.getJSONObject("native"),network,true,snap);
                     snap.nonce=number(page,"nonce");
                     snap.controller=page.getString("controller");
-                    check(snap.controller.matches("OTH[A-Za-z2-7]{51}[AQaq][A-Za-z2-7]{6}"),WRONG);
+                    check(hasWalletShape(snap.controller),WRONG);
                     snap.nfts=number(page,"nfts");
                     count=number(tokens,"total");
                     check(count<=1000,"OVER 1,000 TOKENS   /   USE EXPLORER");

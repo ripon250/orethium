@@ -141,7 +141,12 @@ struct Request {
     #[serde(default)]
     params: Vec<Value>,
 }
-fn query(node: &Seat, r: &Request) -> Result<Value> {
+fn query(node: &Seat, mut r: Request) -> Result<Value> {
+    if r.method == "oth_submit"
+        && let [Value::Array(txs)] = r.params.as_mut_slice()
+    {
+        return node.propose(std::mem::take(txs), true);
+    }
     match (r.method.as_str(), r.params.as_slice()) {
         ("oth_handoff", [Value::String(commitment)]) if crate::valid_hash(commitment) => {
             node.consensus(vec![], true, Some(commitment.clone()))
@@ -162,7 +167,7 @@ fn query(node: &Seat, r: &Request) -> Result<Value> {
         ("oth_getPeerHealth", []) => node.peer_health(),
         ("oth_recover", []) => node.consensus(vec![], true, None),
         ("oth_sync", []) => Ok(json!({"head":node.sync()?})),
-        ("oth_submit", [Value::Array(txs)]) => node.propose(txs.to_vec(), true),
+
         ("oth_getBlock", [Value::Number(n)]) if n.as_u64() == Some(0) => get(node, "/api/block/0"),
         ("oth_getBlock", [Value::Number(n)]) => {
             node.chain()?.block(n.as_u64().ok_or("Invalid height")?)
@@ -350,8 +355,12 @@ fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
         return Err("Expected JSON RPC 2.0".into());
     }
     let id = request.id;
-    let reply = match query(node, &request) {
-        Ok(result) => json!({"jsonrpc":"2.0","id":id,"result":result}),
+    let reply = match query(node, request) {
+        Ok(result) => {
+            let mut response = json!({"jsonrpc":"2.0","id":id});
+            response["result"] = result;
+            response
+        }
         Err(_) => {
             json!({"jsonrpc":"2.0","id":id,"error":{"code":-32000,"message":"Request rejected. Check the method, signed data and synchronized quorum."}})
         }
@@ -362,6 +371,15 @@ fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
 pub(crate) fn stream_heads(
     stream: &mut TcpStream,
     key: &str,
+    current: impl FnMut() -> Result<crate::validator::Progress>,
+) -> Result<()> {
+    stream_heads_for_site(stream, key, false, current)
+}
+
+pub(crate) fn stream_heads_for_site(
+    stream: &mut TcpStream,
+    key: &str,
+    website: bool,
     mut current: impl FnMut() -> Result<crate::validator::Progress>,
 ) -> Result<()> {
     use std::sync::OnceLock;
@@ -377,7 +395,10 @@ pub(crate) fn stream_heads(
             .get_or_init(|| Arc::new(AtomicUsize::new(0)))
             .clone(),
     );
-    if lease.0.fetch_add(1, Ordering::AcqRel) >= 4 {
+    // The website reserves 40 of its 48 slots for non-stream requests.
+    // Validators and standalone readers keep their smaller subscriber bound.
+    let limit = if website { 8 } else { 4 };
+    if lease.0.fetch_add(1, Ordering::AcqRel) >= limit {
         stream.write_all(
             b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
         )?;
@@ -439,12 +460,15 @@ pub(crate) fn respond(socket: &mut TcpStream, status: u16, value: Value) -> Resu
     if status == 101 {
         return Ok(());
     }
-    let bytes = serde_json::to_vec(&value)?;
+    let mut bytes = Vec::new();
+    crate::verify::write_wire(&mut bytes, &value)?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let reason = match status {
         200 => "OK",
         403 => "Forbidden",
         404 => "Not Found",
+        409 => "Conflict",
+        429 => "Too Many Requests",
         413 => "Content Too Large",
         415 => "Unsupported Media Type",
         503 => "Service Unavailable",

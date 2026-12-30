@@ -1,8 +1,48 @@
 # Orethium local API changes in 0.11
 
+## Build 30 native APIs
+
+GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-30.md#build-30-native-services).
+
+
+The native CLI works offline for source and evidence review. Run `oth source ROOT` to compute the local review digest. Pass an independent 64-character lowercase SHA-256 digest as the last argument to require a match. Only the compiled inventory is read. Verify the source ZIP digest separately.
+
+The [readiness procedure](docs/BUILD-30.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-30.md).
+
+The [native guide](docs/BUILD-30.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+
+| Interface | Behavior |
+|---|---|
+| GET /api/markets/archive | Reports the certified replay tip, row and byte budgets, indexBytes, pageRows, market, trader pair and pending position counts and limits |
+| oth_submitGrouped | Writable Rust gateway only. Pass [tip, [transfer]]. Returns head, previousTip, ids, index and blockTransactions for an independently signed transfer in a shared block |
+| GET /api/token/SYMBOL/activity?offset=0&limit=25 | Use the first response tip as the tip parameter for subsequent pages |
+| GET /api/records/COLLECTION | Up to 25 verified rows and a continuation cursor |
+| GET /api/records/COLLECTION/CURSOR | The next page at the same tip |
+| oth_listRecords | Parameters [collection, cursor, limit], empty initial cursor, limit 1 through 100 |
+| GET /api/capabilities | Supported actions, submission bounds and signature suite |
+| GET or HEAD /api/downloads | Authenticated file index when the optional Rust mirror is configured |
+| GET or HEAD /api/downloads/ID | Verified attachment by allowlisted ID |
+| POST /rpc on a self-enrollment pool | Method join with a payout-key proof and a fresh worker credential |
+
+The separate read-only Rust reader can serve Android Portfolio using GET /api/status and GET /api/portfolio/ADDRESS?limit=100&offset=0. Keep the exact host port on both ends of a loopback tunnel. Validate the genesis before displaying balances. The original cursor interface remains available without the query string.
+
+The submission gateway distinguishes a stale preflight tip (-32003), an uncertain result (-32004), a rejected simulation (-32005) and a rejection before submission (-32006). Only a verified receipt advances the SDK cursor. Reconcile original transaction IDs after any uncertainty. Never retry automatically.
+
+Collections are tokens, nfts, contracts, governance, pools, invoices, orders, streams, milestones, escrows, names, certificates and changes. Responses include head, collection, rows and next. Keep the head pin when combining pages. Requery from the beginning after a stale cursor. A null next marks the end. Sparse pages can be empty. Rows include a projection of public fields. They exclude contract bytecode and private invoice references.
+
+~~~json
+{"jsonrpc":"2.0","id":1,"method":"oth_listRecords","params":["pools","",25]}
+~~~
+
+
+## Build 24 native application
+Use [the native guide](docs/BUILD-24.md) and the exact enrollment genesis. The site exposes GET /api/overview and /api/capabilities. The latter lists actions accepted by the signed relay. The legacy application endpoints below are on a different ledger. Never switch between origins or pins on submission failure.
+
+The verified gateway checks the current tip, network, ordered batch, action allowlist and both Suite 04 signatures. A simulation executes locally without a vote or commit. Recheck the tip before submission and reconcile every transaction ID after an uncertain outcome. See [the integration test](tools/site-check.mts) and [TypeScript SDK](sdk/native.ts) for request shapes and status checks. No private keys are sent to validators.
+
 ## Build 23 native application services
 
-Use [the native portal](docs/PORTAL-23.md) for browser wallet and mining sessions and [the pool protocol](docs/POOL-23.md) for reviewed mining distributions. The native gateway JSON-RPC method `oth_submitActions` accepts two parameters, a verified head hash and 1 to 48 signed transactions. The action allowlist covers transfer, multiTransfer, stake, unstake, claimRewards, sendToken and mine. The aggregate JSON must fit the three MiB gateway bound. The reply returns the certified head, previous tip and transaction IDs in submission order. Reconcile the IDs on an uncertain result. Never send a seed or password to RPC.
+Use [the native portal](docs/PORTAL-23.md) for browser wallet and mining sessions and [the pool protocol](docs/POOL-23.md) for reviewed mining distributions. The native gateway JSON-RPC method `oth_submitActions` accepts two parameters, a verified head hash and 1 to 48 signed transactions. Query GET /api/capabilities on that gateway for the current action allowlist. The separate opt-in grouped transfer method accepts at most 80 KiB of JSON. Code -32007 indicates queue or address contention. A stale preflight returns -32003, local rejection returns -32006, and uncertain delivery returns -32004. Check the original ID before retrying. The aggregate JSON must fit the three MiB gateway bound. The reply returns the certified head, previous tip and transaction IDs in submission order. Reconcile the IDs on an uncertain result. Never send a seed or password to RPC.
 
 
 Read [the 0.11 integration guide](FEATURES-11.md#data-access) and [OpenAPI](http://127.0.0.1:19748/api/openapi.json) for the full node, merchant gateway and local mining relay.

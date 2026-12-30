@@ -1,6 +1,6 @@
 import {fixtureValue} from '../tools/fixture.mjs';
 import { start } from '../server.mjs';
-import { Orethium, amount, signTx, generateWallet, generateFastWallet } from '../sdk/index.mjs';
+import { Orethium, amount, signTx, generateFastWallet } from '../sdk/index.mjs';
 import { startReader } from '../services/reader.mjs';
 import { recentPerformance } from '../services/settlements.mjs';
 import { verifySnapshot } from '../services/snapshot.mjs';
@@ -66,8 +66,13 @@ const runTool = (name: string,...args: string[]) => promisify(execFile)(process.
 test('monitor requires both hybrid transport and hybrid votes',async()=>{
   using dir=mkdtempDisposableSync(join(tmpdir(),'oth-monitor-'));
   for (const hybridValidators of [4,false]) {
-    const app=await start({dir:join(dir.path,String(hybridValidators)),port:0,
-      hybridValidators,password:randomBytes(32).toString('hex')});
+    const options={dir:join(dir.path,String(hybridValidators)),port:0,
+      hybridValidators,password:randomBytes(32).toString('hex')};
+    if (!hybridValidators && process.env.OTH_RUST_VALIDATOR==='1') {
+      await assert.rejects(start(options),/encrypted suite 04 committee/);
+      continue;
+    }
+    const app=await start(options);
     try {
       const result=await runTool('monitor',app.url,'--once').catch(e=>e);
       const status=JSON.parse(result.stdout);
@@ -129,8 +134,8 @@ test('RPC batch, session policy, encrypted peers, WebSocket finality and install
     const events:Parameters<Parameters<Orethium["events"]>[0]>[0][] = [];
     socket = rpc.events((m) => events.push(m));
     await once(socket, 'message', { signal: AbortSignal.timeout(4000) });
-    const a = generateWallet(),
-      b = generateWallet();
+    const a = generateFastWallet(),
+      b = generateFastWallet();
     await rpc.faucet(a.address);
     const txs = await rpc.prepare(a, { type: 'transfer', to: b.address, amount: 1 });
     assert.equal(txs[0].action.network, st.network);
@@ -162,8 +167,8 @@ test('Gateway persists, reference is idempotent, matches only exact payments and
   let app = await start({ dir: dir.path, port: 0 });
   try {
     const rpc = new Orethium(app.url),
-      buyer = generateWallet(),
-      seller = generateWallet();
+      buyer = generateFastWallet(),
+      seller = generateFastWallet();
     await rpc.faucet(buyer.address);
     const meta = { recipient: seller.address, reference: 'Order 307', units: amount('12.23') };
     const inv = await rpc.request('gateway', meta);
@@ -190,7 +195,7 @@ test('Pinned snapshot replay rejects changed history and state, contract identit
   const app = await start({ dir: dir.path, port: 0 });
   try {
     const rpc = new Orethium(app.url),
-      user = generateWallet();
+      user = generateFastWallet();
     const examples = (await rpc.state()).examples;
     await rpc.faucet(user.address);
     await rpc.send(user, { type: 'deploy', name: 'Program', code: fixtureValue(examples)[0].code });

@@ -27,7 +27,7 @@ test('eight detached reviews bind exact files and source without approving a rel
     write('genesis', genesis);
     write('catalog', catalog);
     const now = Date.now();
-    const context = {format:'OTH-REVIEW-1', build:23, challenge:challenge(), issuedAt:now-60000,
+    const context = {format:'OTH-REVIEW-1', build:30, challenge:challenge(), issuedAt:now-60000,
       expiresAt:now+600000, proposedGenesisSHA256:hash(genesis), artifactCatalogSHA256:hash(catalog),
       reviewers, manifestSHA256:manifest().sha256};
     const pin = hash(JSON.stringify(context));
@@ -46,7 +46,7 @@ test('eight detached reviews bind exact files and source without approving a rel
       assert.equal(prepared.detachedSignatureRequired, true);
       assert.throws(() => reviewEvidence(args), /EEXIST/);
       const message = readFileSync(file(id+'.bin'));
-      assert.deepEqual(message, Buffer.from('OTH/REVIEW-EVIDENCE/1\\0' + canonical(statement)));
+      assert.deepEqual(message, Buffer.concat([Buffer.from('OTH/REVIEW-EVIDENCE/1'),Buffer.of(0),Buffer.from(canonical(statement))]));
       const pair = keys[i];
       const signer = envelopeSigner(FAST, pair.publicKey, pair.privateKey);
       if (i === 0) assert.throws(verify);
@@ -59,6 +59,34 @@ test('eight detached reviews bind exact files and source without approving a rel
     const entry = fileURLToPath(new URL('../tools/review-evidence.mts', import.meta.url));
     const cli = execFileSync(process.execPath, [entry, 'verify', ...inputs], {encoding:'utf8', windowsHide:true});
     assert.deepEqual(JSON.parse(cli), result);
+    const native=process.env.OTH_NATIVE_EVIDENCE;
+    if(native) {
+      const check=(args=inputs)=>JSON.parse(execFileSync(native,
+        ['review-panel',context.manifestSHA256,...args],
+        {encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']}));
+      const inspected=check();
+      assert.deepEqual(inspected.reports,result.reports);
+      assert.equal(inspected.verifiedFiles,0);
+      assert.equal(inspected.publicLaunch,false);
+      assert.deepEqual(inspected.unresolvedRoles,reviewRoles.slice(0,2));
+      assert.throws(()=>check([file('context'),challenge(),...inputs.slice(2)]));
+      const detached=readFileSync(file('r01.sig'),'utf8');
+      for(const offset of [1,3310]) {
+        const bytes=Buffer.from(detached,'base64');
+        bytes[offset]^=1;
+        write('r01.sig',bytes.toString('base64'));
+        assert.throws(()=>check());
+      }
+      write('r01.sig',detached);
+      write('r01.json',JSON.stringify({...statements[0],disposition:'no-open-findings'}));
+      assert.throws(()=>check());
+      json('r01.json',statements[0]);
+      const previous={...context,build:26};
+      json('context',previous);
+      assert.throws(()=>check([file('context'),hash(JSON.stringify(previous)),...inputs.slice(2)]));
+      json('context',context);
+      assert.deepEqual(check(),inspected);
+    }
     assert.throws(() => reviewEvidence(['verify', ...inputs, 'extra']));
     assert.throws(() => reviewEvidence(['prepare', ...inputs, '../r01', file('outside')]), /Unknown reviewer/);
     assert.throws(() => reviewEvidence(['verify', file('context'), challenge(), ...inputs.slice(2)]), /pin/);
@@ -81,7 +109,7 @@ test('eight detached reviews bind exact files and source without approving a rel
     write('r02.report', original);
     const secondKey = keys[1];
     const secondSigner = envelopeSigner(FAST, secondKey.publicKey, secondKey.privateKey);
-    write('r02.sig', secondSigner.sign(Buffer.from('OTH/REVIEW-EVIDENCE/1\\0' + canonical(duplicate))));
+    write('r02.sig', secondSigner.sign(Buffer.from('OTH/REVIEW-EVIDENCE/1\0' + canonical(duplicate))));
     assert.throws(verify, /Repeated report digest/);
     json('r02.json', statements[1]);
     write('r02.report', secondReport);
@@ -120,7 +148,7 @@ test('eight detached reviews bind exact files and source without approving a rel
       return {newPin, run:() => reviewEvidence(['verify', inputs[0], newPin, ...inputs.slice(2)])};
     };
     for (const edit of [
-      {build:22}, {issuedAt:now+90000}, {expiresAt:now-1}, {expiresAt:now+15*86400000},
+      {build:22}, {build:23}, {build:25}, {build:28}, {build:29}, {issuedAt:now+90000}, {expiresAt:now-1}, {expiresAt:now+15*86400000},
       {manifestSHA256:challenge()}, {challenge:'0'.repeat(64)}, {challenge:undefined},
       {reviewers:reviewers.slice(1)}, {proposedGenesisSHA256:challenge()}, {artifactCatalogSHA256:challenge()},
     ]) assert.throws(changed(edit).run);

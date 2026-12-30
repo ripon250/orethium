@@ -1,3 +1,4 @@
+mod storage;
 use orethium_local::{
     Account, Client, DEFAULT_PORT, ERA_COUNT, REWARD_SLOTS, Result, SUPPLY, format_oth, parse_oth,
     valid_address,
@@ -9,6 +10,21 @@ use std::{
 };
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
+  oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
+  oth source ROOT [SOURCE_SHA256]   Inspect or verify the release inventory without running code
+  oth readiness ROOT SHA256 PANEL PIN GENESIS ASSETS REVIEWS TRIAL PIN BLOCK REPORTS
+  oth validators apply NEW_DIRECTORY SEAT PRIVATE_IPV4 GENESIS ROSTER_PIN CHALLENGE
+  oth validators review ROSTER_DIR ROSTER_PIN CHALLENGE NEW_MANIFEST APPLICATION...
+  oth field SOURCE_SHA256 CONTEXT PIN BLOCK REPORTS   Check detached operator/device evidence
+  oth review-panel SOURCE_SHA256 CONTEXT PIN GENESIS CATALOG REPORTS   Check review statements
+  oth qualify SOURCE_SHA256 CONTEXT PIN GENESIS DOWNLOADS REPORTS   Check panel and all downloads
+  oth reviews MANIFEST_SHA256 REPORTS_JSON PIN1 PIN2   Verify two offline review statements
+  oth catalog DIRECTORY MANIFEST_SHA256   Verify a pinned hybrid release and all members
+  oth archive delta ROSTER COMMITMENT NEWER NEWER_SHA3 BASE BASE_SHA3 NEW_DELTA
+  oth archive check-delta ROSTER COMMITMENT DELTA NEWER_SHA3 BASE BASE_SHA3
+  oth archive expand ROSTER COMMITMENT DELTA NEWER_SHA3 BASE BASE_SHA3 NEW_SNAPSHOT
+  oth archive verify|split|join   Verify and transfer a pinned public archive
+  oth site GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Integrated Rust Devnet site
   oth portal GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Local wallet and paired mining
   oth pool credential FILE          Create a new private pool capability
   oth pool serve GENESIS_PIN SOURCE_PORT LISTEN_PORT CONFIG   Local work and settlement service
@@ -32,7 +48,9 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth node preflight ROSTER PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Verify readiness
   oth node authorize-checked DIR PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Require matching quorum
   oth node adopt DIR PIN NEW_ROSTER_DIR NEW_PIN     Activate a certified retained seat in place
+  oth devnet DIR COMMITMENT GENESIS BASE SEATS SITE READER GATEWAY FAUCET_FLAG --supervised
   oth node checkin DIR PIN                          Sign this seat's current attendance only
+  oth node snapshot-packed DIR PIN FILE  Export compact certified public history
   oth node snapshot DIR PIN FILE                    Export a public certified snapshot
   oth node bootstrap DIR PIN FILE SHA3_DIGEST       Verify and import a pinned archive
   Node keys require a private passphrase via standard input. See docs/NATIVE-23.md.
@@ -104,9 +122,33 @@ fn run() -> Result<()> {
     let params = &args[args.len().min(1)..];
     match (command, params) {
         #[cfg(feature = "node")]
+        ("source", args) => println!("{}", orethium_local::assurance::source(args)?),
+        #[cfg(feature = "node")]
+        ("readiness", args) => println!("{}", orethium_local::assurance::readiness(args)?),
+        #[cfg(feature = "node")]
+        ("reviews", args) => println!("{}", orethium_local::reviews::command(args)?),
+        #[cfg(feature = "node")]
+        ("field", args) => println!("{}", orethium_local::field::command(args)?),
+        #[cfg(feature = "node")]
+        ("qualify" | "review-panel", args) => println!(
+            "{}",
+            orethium_local::qualification::command(args, command == "qualify")?
+        ),
+        #[cfg(feature = "node")]
+        ("catalog", args) => orethium_local::distribution::verify_catalog(args)?,
+        #[cfg(feature = "node")]
+        ("validators", args) => println!("{}", orethium_local::validator_applications(args)?),
+        #[cfg(feature = "node")]
+        ("archive", args) => orethium_local::archive::command(args)?,
+        ("storage", args) => storage::command(args)?,
+        #[cfg(feature = "node")]
+        ("site", args) => orethium_local::rpc::site(args)?,
+        #[cfg(feature = "node")]
         ("portal", args) => orethium_local::rpc::portal(args)?,
         #[cfg(feature = "node")]
         ("pool", args) => orethium_local::pool::command(args)?,
+        #[cfg(feature = "node")]
+        ("devnet", args) => orethium_local::devnet::command(args)?,
         #[cfg(feature = "node")]
         ("cluster", args) => orethium_local::cluster::command(args)?,
         #[cfg(feature = "node")]

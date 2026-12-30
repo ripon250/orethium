@@ -1,6 +1,9 @@
 //! Single-writer append-only vote journal. A failed append permanently stops
 //! voting until the operator recovers the journal. Never truncate an ambiguous
 //! tail, sign first, or rebuild a missing journal from the network.
+//! A finalizeReservedV1 entry follows its exact reservation immediately. Its
+//! votes and the reserved proposal reconstruct the original full certificate.
+//! Unreserved imports, superseding certificates and old records remain complete.
 use crate::{
     HybridSigningKey, Result,
     validator::{Progress, Replica},
@@ -8,7 +11,7 @@ use crate::{
     verify::{verify_envelope, vote_message},
 };
 #[path = "frames.rs"]
-mod frames;
+pub(crate) mod frames;
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -21,14 +24,34 @@ use std::{
 
 const MAX_ENTRY: usize = 4 * 1024 * 1024;
 pub(crate) fn require_suite04(candidate: &Value) -> Result<()> {
-    for tx in candidate["txs"].as_array().ok_or("Missing transactions")? {
+    require_transfers04(candidate["txs"].as_array().ok_or("Missing transactions")?)
+}
+pub(crate) fn require_transfers04(rows: &[Value]) -> Result<()> {
+    // Check the exact canonical envelope before dual signature validation.
+    for tx in rows {
         for (field, size) in [("publicKey", 2001usize), ("signature", 38974usize)] {
             let wire = tx[field].as_str().ok_or("Expected signed transaction")?;
-            if wire.len() != size.div_ceil(3) * 4
-                || BASE64.decode(wire.as_bytes())?.first() != Some(&4)
+            if wire.len() != size.div_ceil(3) * 4 {
+                return Err("Invalid Suite 04 field length".into());
+            }
+            // Screen the entire field in place instead of expanding then
+            // re-encoding every 38 KiB signature twice per voting round.
+            // Only the last quartet may contain padding or unused bits.
+            // Round-trip that quartet with the same canonical decoder as
+            // signature verification, and decode the tag from the first.
+            let codec = base64_simd::STANDARD;
+            let raw = wire.as_bytes();
+            if codec.decoded_length(raw).ok() != Some(size)
+                || codec.check(raw).is_err()
+                || crate::verify::decode64(wire.get(..4).ok_or("Invalid envelope tag")?)?.first()
+                    != Some(&4)
             {
                 return Err("Standalone operator requires Suite 04".into());
             }
+            crate::verify::decode64(
+                wire.get(wire.len() - 4..)
+                    .ok_or("Invalid envelope suffix")?,
+            )?;
         }
     }
     Ok(())
@@ -54,6 +77,93 @@ enum Record {
     Finalize {
         block: Value,
     },
+    FinalizeReservedV1 {
+        reservation: [u8; 32],
+        hash: String,
+        votes: Vec<Value>,
+    },
+}
+
+#[derive(Clone, Copy)]
+struct Cursor {
+    offset: u64,
+    checksum: [u8; 32],
+}
+struct Reservation {
+    start: Cursor,
+    digest: [u8; 32],
+    proposal: Value,
+}
+// Only one or two adjacent records are needed for any height. Pin the end as
+// well as the start, so even a rewritten frame with a fresh checksum cannot
+// replace a block verified at startup or committed by this process.
+struct BlockIndex {
+    start: Cursor,
+    digest: [u8; 32],
+}
+impl Record {
+    fn finalization(
+        block: &Value,
+        pending: Option<&Reservation>,
+        head: Cursor,
+    ) -> Result<(Cursor, Self)> {
+        let body = block.as_object().ok_or("Expected certified block")?;
+        let votes = block["votes"].as_array().ok_or("Missing votes")?;
+        if let Some(lock) = pending {
+            if lock.digest != head.checksum {
+                return Err("Changed reservation head".into());
+            }
+            let proposal = lock.proposal.as_object().ok_or("Missing proposal")?;
+            // Compare every signed field, including transaction signatures and
+            // the exact handoff representation. Hash equality alone is insufficient.
+            if body.len() == proposal.len() + 1
+                && !proposal.contains_key("votes")
+                && proposal.iter().all(|(k, v)| body.get(k) == Some(v))
+            {
+                return Ok((
+                    lock.start,
+                    Self::FinalizeReservedV1 {
+                        reservation: lock.digest,
+                        hash: block["hash"]
+                            .as_str()
+                            .ok_or("Missing block hash")?
+                            .to_owned(),
+                        votes: votes.clone(),
+                    },
+                ));
+            }
+        }
+        Ok((
+            head,
+            Self::Finalize {
+                block: block.clone(),
+            },
+        ))
+    }
+
+    fn restore(self, pending: Option<Reservation>, head: Cursor) -> Result<(Cursor, Value)> {
+        match self {
+            Self::Finalize { block } => Ok((head, block)),
+            Self::FinalizeReservedV1 {
+                reservation,
+                hash,
+                votes,
+            } => {
+                let lock = pending.ok_or("Missing durable reservation")?;
+                if reservation != lock.digest
+                    || reservation != head.checksum
+                    || lock.proposal["hash"] != hash
+                    || lock.proposal.get("votes").is_some()
+                {
+                    return Err("Mismatched reservation reference".into());
+                }
+                let mut block = lock.proposal;
+                block["votes"] = Value::Array(votes);
+                Ok((lock.start, block))
+            }
+            _ => Err("Expected finalized certificate".into()),
+        }
+    }
 }
 // A worker may pack a prospective final record and compute its checksum.
 // It has no journal handle and cannot append or advance the durable head.
@@ -68,7 +178,7 @@ impl EncodedRecord {
         if bytes.len() > MAX_ENTRY {
             return Err("Journal limit exceeded".into());
         }
-        let bytes = frames::pack(bytes)?;
+        let bytes = frames::journal(bytes)?;
         let sum = Self::hash(previous, &bytes);
         Ok(Self {
             previous,
@@ -91,8 +201,13 @@ struct Log {
     fault: bool,
 }
 impl Log {
-    fn next(&mut self) -> Result<Option<(u64, Record)>> {
-        let start = self.offset;
+    fn cursor(&self) -> Cursor {
+        Cursor {
+            offset: self.offset,
+            checksum: self.checksum,
+        }
+    }
+    fn next(&mut self) -> Result<Option<Record>> {
         let mut size = [0u8; 4];
         if self.file.read(&mut size[..1])? == 0 {
             return Ok(None);
@@ -112,16 +227,16 @@ impl Log {
         self.checksum = sum;
         self.offset += 36 + count as u64;
         let raw = frames::unpack(&bytes, MAX_ENTRY)?;
-        Ok(Some((start, serde_json::from_slice(&raw)?)))
+        Ok(Some(serde_json::from_slice(&raw)?))
     }
     fn hash(&self, bytes: &[u8]) -> [u8; 32] {
         EncodedRecord::hash(self.checksum, bytes)
     }
-    fn append(&mut self, record: &Record) -> Result<u64> {
+    fn append(&mut self, record: &Record) -> Result<()> {
         let frame = EncodedRecord::new(record, self.checksum)?;
         self.append_encoded(frame)
     }
-    fn append_encoded(&mut self, frame: EncodedRecord) -> Result<u64> {
+    fn append_encoded(&mut self, frame: EncodedRecord) -> Result<()> {
         let EncodedRecord {
             previous,
             bytes,
@@ -142,7 +257,7 @@ impl Log {
         self.offset += 36 + bytes.len() as u64;
         self.checksum = sum;
         self.fault = false;
-        Ok(start)
+        Ok(())
     }
 }
 
@@ -200,13 +315,16 @@ fn remember(recent: &mut Recent, block: &Value) {
 }
 pub(crate) struct Journal {
     recent: Recent,
+    // One durable certificate for the forwarding RPC. Historical lookups
+    // and recovery always read and checksum the journal itself.
+    receipt: Option<Value>,
     replica: Replica,
     seat: u8,
     log: Log,
-    pending: Option<Value>,
+    pending: Option<Reservation>,
     permit: Option<Value>,
     // Store record positions instead of retaining every full certificate in RAM.
-    blocks: Vec<(u64, [u8; 32])>,
+    blocks: Vec<BlockIndex>,
 }
 /// Only returned after the exact proposal has passed execution and acquired
 /// its durable lock. Borrow the journal until the local signature is checked.
@@ -227,9 +345,34 @@ impl ReservedVote<'_> {
 }
 impl Journal {
     pub fn open(dir: &Path, seat: u8, cfg: &Enrollment) -> Result<Self> {
+        let key = format!("OTH_JOURNAL_PIN_{seat}");
+        let pin = match std::env::var(&key) {
+            Ok(value) => Some(value),
+            Err(std::env::VarError::NotPresent) => None,
+            Err(_) => return Err(format!("Invalid {key}").into()),
+        };
+        Self::open_pinned(dir, seat, cfg, pin.as_deref())
+    }
+
+    /// A pin from a trusted stopped-seat inspection covers the exact chain
+    /// through that record, including any pending vote. Always replay from
+    /// genesis and validate newer records in full before permitting a vote.
+    fn open_pinned(dir: &Path, seat: u8, cfg: &Enrollment, pin: Option<&str>) -> Result<Self> {
         if seat == 0 || usize::from(seat) > cfg.transport_keys.len() {
             return Err("Invalid voting identity".into());
         }
+        let anchor: Option<[u8; 32]> = pin
+            .map(|s| -> Result<_> {
+                if !crate::valid_hash(s) {
+                    return Err("Expected a lowercase SHA3-256 journal pin".into());
+                }
+                let mut bytes = [0; 32];
+                data_encoding::HEXLOWER
+                    .decode_mut(s.as_bytes(), &mut bytes)
+                    .map_err(|e| e.error)?;
+                Ok(bytes)
+            })
+            .transpose()?;
         let mut file = OpenOptions::new()
             .read(true)
             .write(true)
@@ -248,13 +391,15 @@ impl Journal {
             fault: false,
         };
         let mut replica = Replica::from_genesis(&cfg.pin, cfg.genesis.clone())?;
-        let mut pending: Option<Value> = None;
+        let mut pending = None;
         let mut permit: Option<Value> = None;
         let mut blocks = Vec::new();
         let mut recent = Recent::new();
+        let mut anchored = anchor.is_none();
         loop {
-            let previous = log.checksum;
-            let Some((position, entry)) = log.next()? else {
+            let head = log.cursor();
+            anchored |= anchor == Some(head.checksum);
+            let Some(entry) = log.next()? else {
                 break;
             };
             match entry {
@@ -284,17 +429,29 @@ impl Journal {
                         .as_u64()
                         .ok_or("Missing reservation time")?;
                     replica.prepare_proposal(proposer, &eligible, &[], proposal.clone(), time)?;
-                    pending = Some(proposal);
+                    pending = Some(Reservation {
+                        start: head,
+                        digest: log.checksum,
+                        proposal,
+                    });
                 }
-                Record::Finalize { block } => {
+                Record::Finalize { .. } | Record::FinalizeReservedV1 { .. } => {
+                    let (start, block) = entry.restore(pending.take(), head)?;
                     require_suite04(&block)?;
                     remember(&mut recent, &block);
                     replica.commit(block)?;
-                    blocks.push((position, previous));
-                    pending = None;
+                    blocks.push(BlockIndex {
+                        start,
+                        digest: log.checksum,
+                    });
                     permit = None;
                 }
             }
+        }
+        if !anchored {
+            return Err(
+                "Journal does not contain the trusted checkpoint. Check for rollback.".into(),
+            );
         }
         Ok(Self {
             replica,
@@ -304,6 +461,7 @@ impl Journal {
             permit,
             blocks,
             recent,
+            receipt: None,
         })
     }
 
@@ -377,6 +535,10 @@ impl Journal {
     pub fn progress(&self) -> Result<Progress> {
         self.reader()?.progress()
     }
+    pub(crate) fn pin(&self) -> Result<String> {
+        self.reader()?;
+        Ok(data_encoding::HEXLOWER.encode(&self.log.checksum))
+    }
     pub(crate) fn propose(
         &mut self,
         head: &Progress,
@@ -388,22 +550,49 @@ impl Journal {
         self.replica.propose(head, txs, handoff, now)
     }
     pub fn pending(&self) -> Option<&Value> {
-        self.pending.as_ref()
+        self.pending.as_ref().map(|lock| &lock.proposal)
+    }
+    pub(crate) fn receipt(&mut self, height: u64) -> Result<Value> {
+        let current = self.progress()?;
+        if current.height == height
+            && let Some(certified) = self.receipt.take()
+        {
+            if certified["height"] != height || certified["hash"] != current.tip {
+                return Err("Receipt does not match local finality".into());
+            }
+            return Ok(certified);
+        }
+        self.block(height)
     }
     pub fn block(&mut self, height: u64) -> Result<Value> {
         let idx = usize::try_from(height.checked_sub(1).ok_or("Genesis has no certificate")?)?;
-        let &(pos, prev) = self.blocks.get(idx).ok_or("Unknown block height")?;
+        let index = self.blocks.get(idx).ok_or("Unknown block height")?;
         self.reader()?;
         let (offset, checksum) = (self.log.offset, self.log.checksum);
         self.log.fault = true;
-        self.log.file.seek(SeekFrom::Start(pos))?;
-        self.log.offset = pos;
-        self.log.checksum = prev;
-        let Some((_, Record::Finalize { block })) = self.log.next()? else {
-            return Err("Invalid archive index".into());
+        let start = index.start;
+        self.log.file.seek(SeekFrom::Start(start.offset))?;
+        self.log.offset = start.offset;
+        self.log.checksum = start.checksum;
+        let entry = self.log.next()?.ok_or("Invalid archive index")?;
+        let block = match entry {
+            Record::Reserve { proposal, .. } => {
+                let head = self.log.cursor();
+                let lock = Reservation {
+                    start,
+                    digest: head.checksum,
+                    proposal,
+                };
+                let Some(seal @ Record::FinalizeReservedV1 { .. }) = self.log.next()? else {
+                    return Err("Missing archive seal".into());
+                };
+                seal.restore(Some(lock), head)?.1
+            }
+            Record::Finalize { block } => block,
+            _ => return Err("Invalid archive index".into()),
         };
-        if block["height"] != height {
-            return Err("Archive height mismatch".into());
+        if self.log.checksum != index.digest || block["height"] != height {
+            return Err("Archive commitment mismatch".into());
         }
         self.log.offset = offset;
         self.log.checksum = checksum;
@@ -443,21 +632,58 @@ impl Journal {
             return Err("Vote signer does not match enrolled seat".into());
         }
         require_suite04(candidate)?;
-        let (hash, _) =
+        let pending = self.pending();
+        if pending.is_some_and(|old| old != candidate) {
+            return Err("Conflicting vote at reserved height".into());
+        }
+        let start = self.log.cursor();
+        let row = pending.is_none().then(|| Record::Reserve {
+            proposal: candidate.clone(),
+            proposer,
+            eligible: eligible.to_vec(),
+        });
+        let mut verify = || {
             self.replica
-                .prepare_proposal(proposer, eligible, locks, candidate.clone(), now)?;
-        if let Some(old) = &self.pending {
-            if old != candidate {
-                return Err("Conflicting vote at reserved height".into());
+                .prepare_proposal(proposer, eligible, locks, candidate.clone(), now)
+        };
+        // Only compute bytes on the worker. It never receives a file handle,
+        // authority to vote, a private key or the ability to publish state.
+        // The journal remains exclusively held throughout this scope.
+        let (hash, frame) = std::thread::scope(|scope| -> Result<_> {
+            let encoder = row
+                .as_ref()
+                .filter(|_| {
+                    candidate["txs"]
+                        .as_array()
+                        .is_some_and(|txs| txs.len() >= 8)
+                })
+                .and_then(|record| {
+                    std::thread::Builder::new()
+                        .stack_size(4 << 20)
+                        .spawn_scoped(scope, move || EncodedRecord::new(record, start.checksum))
+                        .ok()
+                });
+            let result = verify();
+            let encoded = encoder
+                .map(|job| job.join())
+                .transpose()
+                .map_err(|_| "Reservation encoding interrupted")?;
+            let (hash, _) = result?;
+            Ok((hash, encoded.transpose()?))
+        })?;
+        if let Some(row) = row {
+            match frame {
+                Some(encoded) => self.log.append_encoded(encoded)?,
+                None => self.log.append(&row)?,
             }
-        } else {
-            let row = Record::Reserve {
-                proposal: candidate.clone(),
-                proposer,
-                eligible: eligible.to_vec(),
+            let Record::Reserve { proposal, .. } = row else {
+                unreachable!()
             };
-            self.log.append(&row)?;
-            self.pending = Some(candidate.clone());
+            self.pending = Some(Reservation {
+                start,
+                digest: self.log.checksum,
+                proposal,
+            });
         }
         Ok(ReservedVote {
             journal: self,
@@ -471,8 +697,7 @@ impl Journal {
     // The ordinary commit path still checks every signature and fsyncs.
     pub(crate) fn seal(&mut self, hash: &str, votes: Vec<Value>) -> Result<Progress> {
         let mut block = self
-            .pending
-            .as_ref()
+            .pending()
             .filter(|p| p["hash"] == hash)
             .ok_or("Missing matching reservation")?
             .clone();
@@ -483,9 +708,8 @@ impl Journal {
         require_suite04(&block)?;
         self.reader()?;
         let previous = self.log.checksum;
-        let record = Record::Finalize {
-            block: block.clone(),
-        };
+        let (start, record) =
+            Record::finalization(&block, self.pending.as_ref(), self.log.cursor())?;
         let index = &mut self.blocks;
         let log = &mut self.log;
         let progress = std::thread::scope(|scope| {
@@ -501,18 +725,22 @@ impl Journal {
                 None
             };
             self.replica.commit_durable(&block, || {
-                let pos = match worker {
+                match worker {
                     Some(job) => log
                         .append_encoded(job.join().map_err(|_| "Journal encoding interrupted")??)?,
                     None => log.append(&record)?,
                 };
-                index.push((pos, previous));
+                index.push(BlockIndex {
+                    start,
+                    digest: log.checksum,
+                });
                 Ok(())
             })
         })?;
         self.pending = None;
         self.permit = None;
         remember(&mut self.recent, &block);
+        self.receipt = Some(block);
         Ok(progress)
     }
     pub(crate) fn locate(&self, id: &str) -> Option<(u64, usize)> {
@@ -637,6 +865,114 @@ mod tests {
             block["votes"] = Value::Array(votes);
             Ok(block)
         }
+    }
+
+    #[test]
+    fn trusted_journal_pin_covers_reservations_and_detects_whole_record_rollback() -> Result<()> {
+        let f = Fixture::new()?;
+        let baseline = fs::read(f.path())?;
+        let open = |pin: &str| Journal::open_pinned(&f.dir, 1, &f.cfg, Some(pin));
+        let mut journal = f.open()?;
+        let genesis = journal.pin()?;
+        let proposal = f.proposal(1)?;
+        let vote = journal.vote(&f.voters[0], 1, LIVE, &[], &proposal, 1)?;
+        let lock = journal.pin()?;
+        drop(journal);
+        let reserved = fs::read(f.path())?;
+        assert_ne!(lock, genesis);
+        let mut recovered = open(&lock)?;
+        assert_eq!(recovered.pending(), Some(&proposal));
+        let block = f.certify(&proposal, vote)?;
+        recovered.commit(block.clone())?;
+        let final_pin = recovered.pin()?;
+        drop(recovered);
+        assert_ne!(lock, final_pin);
+        for pin in [&genesis, &lock, &final_pin] {
+            let mut replay = open(pin)?;
+            assert_eq!(replay.block(1)?, block);
+            assert_eq!(replay.pin()?, final_pin);
+        }
+        for pin in ["", "abc", &"A".repeat(64), &"0".repeat(64)] {
+            assert!(open(pin).is_err());
+        }
+        // Both files contain a valid prefix and no truncated frames.
+        // A newer offline checkpoint must still prevent signing.
+        for earlier in [&baseline, &reserved] {
+            fs::write(f.path(), earlier)?;
+            assert!(open(&final_pin).is_err());
+            assert_eq!(fs::read(f.path())?, *earlier);
+        }
+        fs::write(f.path(), baseline)?;
+        assert!(open(&lock).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn suite_preflight_requires_exact_hybrid_field_lengths_and_canonical_padding() -> Result<()> {
+        let tx = Fixture::new()?.payment.clone();
+        require_transfers04(std::slice::from_ref(&tx))?;
+        for (field, size) in [("publicKey", 2001), ("signature", 38974)] {
+            let mut body = tx.clone();
+            let mut bytes = vec![4u8; size];
+            bytes[0] = 3;
+            body[field] = json!(BASE64.encode(&bytes));
+            assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+            bytes[0] = 4;
+            if size == 2001 {
+                bytes.pop();
+            } else {
+                bytes.push(4);
+            }
+            body[field] = json!(BASE64.encode(&bytes));
+            assert_eq!(
+                body[field].as_str().unwrap().len(),
+                tx[field].as_str().unwrap().len()
+            );
+            assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+            let mut wire = tx[field].as_str().unwrap().to_owned();
+            wire.replace_range(4..8, "AA==");
+            body[field] = json!(wire);
+            assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn in_place_suite_check_matches_full_field_round_trip() -> Result<()> {
+        let tx = json!({"publicKey":BASE64.encode(&[4u8;2001]),"signature":BASE64.encode(&vec![4;38974])});
+        for (field, size) in [("publicKey", 2001), ("signature", 38974)] {
+            let raw = tx[field].as_str().unwrap();
+            let mut variants = Vec::new();
+            for pos in [
+                0,
+                1,
+                3,
+                31,
+                raw.len() / 2,
+                raw.len() - 5,
+                raw.len() - 3,
+                raw.len() - 1,
+            ] {
+                for ch in ['A', 'Q', 'R', '=', '/', '?', '\n', '"', '\\'] {
+                    let mut wire = raw.to_owned();
+                    wire.replace_range(pos..=pos, &ch.to_string());
+                    variants.push(wire);
+                }
+            }
+            for pos in [3, raw.len() - 5] {
+                let mut wire = raw.to_owned();
+                wire.replace_range(pos..pos + 2, "π");
+                variants.push(wire);
+            }
+            for wire in variants {
+                let valid = crate::verify::decode64(&wire)
+                    .is_ok_and(|b| b.len() == size && b.first() == Some(&4));
+                let mut altered = tx.clone();
+                altered[field] = Value::String(wire);
+                assert_eq!(require_transfers04(&[altered]).is_ok(), valid);
+            }
+        }
+        Ok(())
     }
 
     #[test]
@@ -824,6 +1160,288 @@ mod tests {
     }
 
     #[test]
+    fn legacy_compact_imported_and_superseding_blocks_share_one_archive() -> Result<()> {
+        let f = Fixture::new()?;
+        let mut log = f.open()?;
+        let mut archive = Vec::new();
+        for height in 1..=4 {
+            let head = log.progress()?;
+            let tx = f.treasury.sign_transfer(
+                f.cfg.genesis["network"].as_str().unwrap(),
+                height,
+                &f.voters[0].address()?,
+                42,
+                "Mixed archive",
+            )?;
+            let txs = [tx];
+            let proposal = log.propose(&head, &txs, None, height)?;
+            let start = log.log.offset;
+            let leader = head.leader_order[0];
+            let vote = if height <= 2 {
+                log.vote(&f.voters[0], leader, LIVE, &[], &proposal, height)?
+            } else {
+                if height == 4 {
+                    // This seat held a different lock, superseded by a quorum
+                    // of the other three seats. The final row must stand alone.
+                    let other = log.propose(&head, &txs, None, height + 1)?;
+                    log.vote(&f.voters[0], leader, LIVE, &[], &other, height + 1)?;
+                }
+                let msg = vote_message(4, proposal["hash"].as_str().unwrap());
+                let sig = f.voters[3].sign_envelope(&msg)?;
+                json!({"id":4,"signature":BASE64.encode(&sig)})
+            };
+            let block = f.certify(&proposal, vote)?;
+            let position = log.log.offset;
+            if height == 1 {
+                // Pre-upgrade writers repeated the entire proposal at commit.
+                log.log.append(&Record::Finalize {
+                    block: block.clone(),
+                })?;
+                drop(log);
+                log = f.open()?;
+            } else {
+                log.commit(block.clone())?;
+            }
+            let indexed = log.blocks.last().unwrap().start.offset;
+            assert_eq!(indexed, if height == 2 { start } else { position });
+            assert_eq!(log.block(height)?, block);
+            assert_eq!(log.block(1)?["height"], 1);
+            archive.push(block);
+        }
+        drop(log);
+        let mut log = f.open()?;
+        assert_eq!(log.progress()?.height, 4);
+        assert!(log.pending().is_none());
+        for i in [3, 1, 0, 2, 1] {
+            assert_eq!(log.block(i as u64 + 1)?, archive[i]);
+            let id = archive[i]["txs"][0]["id"].as_str().unwrap();
+            assert_eq!(log.locate(id), Some((i as u64 + 1, 0)));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn replay_checks_compact_references_and_both_vote_components() -> Result<()> {
+        let f = Fixture::new()?;
+        let blank = fs::read(f.path())?;
+        let proposal = f.proposal(1)?;
+        let mut journal = f.open()?;
+        let vote = journal.vote(&f.voters[0], 1, LIVE, &[], &proposal, 1)?;
+        let digest = journal.log.checksum;
+        let hash = proposal["hash"].as_str().unwrap().to_owned();
+        let block = f.certify(&proposal, vote)?;
+        let votes = block["votes"].as_array().unwrap();
+        drop(journal);
+        let locked = fs::read(f.path())?;
+        for case in 0..5 {
+            fs::write(f.path(), if case == 0 { &blank } else { &locked })?;
+            let mut j = f.open()?;
+            let mut seal = Record::FinalizeReservedV1 {
+                reservation: digest,
+                hash: hash.clone(),
+                votes: votes.clone(),
+            };
+            if let Record::FinalizeReservedV1 {
+                reservation,
+                hash,
+                votes,
+            } = &mut seal
+            {
+                match case {
+                    0 => {} // No earlier lock.
+                    1 => reservation[0] ^= 1,
+                    2 => *hash = "0".repeat(64),
+                    3 => mutate_signature(&mut votes[0], 1)?,
+                    _ => mutate_signature(&mut votes[0], 38973)?,
+                }
+            }
+            // Valid frame checksums never replace certificate verification.
+            j.log.append(&seal)?;
+            drop(j);
+            let before = fs::read(f.path())?;
+            assert!(f.open().is_err(), "accepted damaged seal {case}");
+            assert_eq!(fs::read(f.path())?, before);
+        }
+        fs::write(f.path(), &locked)?;
+        let mut j = f.open()?;
+        j.commit(block)?;
+        drop(j);
+        let complete = fs::read(f.path())?;
+        for end in [locked.len() + 1, complete.len() - 33, complete.len() - 1] {
+            fs::write(f.path(), &complete[..end])?;
+            assert!(f.open().is_err(), "accepted partial seal");
+            assert_eq!(fs::read(f.path())?, &complete[..end]);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn archive_reads_pin_the_verified_final_frame_even_after_rechecksumming() -> Result<()> {
+        let f = Fixture::new()?;
+        let p = f.proposal(1)?;
+        let mut j = f.open()?;
+        let vote = j.vote(&f.voters[0], 1, LIVE, &[], &p, 1)?;
+        let block = f.certify(&p, vote)?;
+        let head = j.log.cursor();
+        let (_, mut seal) = Record::finalization(&block, j.pending.as_ref(), head)?;
+        j.commit(block.clone())?;
+        assert_eq!(j.block(1)?, block);
+        // Mutate only the vote order. Even a still-valid certificate must
+        // not silently replace the exact archive accepted by a live reader.
+        let Record::FinalizeReservedV1 { votes, .. } = &mut seal else {
+            panic!("expected compact seal")
+        };
+        votes.swap(0, 1);
+        let changed = EncodedRecord::new(&seal, head.checksum)?;
+        assert_eq!(head.offset + 36 + changed.bytes.len() as u64, j.log.offset);
+        j.log.file.seek(SeekFrom::Start(head.offset + 4))?;
+        j.log.file.write_all(&changed.bytes)?;
+        j.log.file.write_all(&changed.sum)?;
+        assert!(j.block(1).is_err());
+        assert!(j.progress().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn packed_snapshot_is_smaller_and_authenticated_before_any_bootstrap_write() -> Result<()> {
+        use crate::{archive, node::checkpoint};
+        let f = Fixture::new()?;
+        let mut source = f.open()?;
+        let mut blocks = vec![];
+        for n in 1..=2 {
+            let head = source.progress()?;
+            let tx = f.treasury.sign_transfer(
+                f.cfg.genesis["network"].as_str().unwrap(),
+                n,
+                &f.voters[0].address()?,
+                42,
+                "Packed archive",
+            )?;
+            let p = source.propose(&head, &[tx], None, n)?;
+            let vote = source.vote(&f.voters[0], head.leader_order[0], LIVE, &[], &p, n)?;
+            let block = f.certify(&p, vote)?;
+            source.commit(block.clone())?;
+            blocks.push(block);
+        }
+        let head = source.progress()?;
+        let path = f.dir.join("packed");
+        let original = f.dir.join("original");
+        let reported = checkpoint::export(&mut source, &path, true)?;
+        checkpoint::export(&mut source, &original, false)?;
+        assert!(checkpoint::export(&mut source, &path, true).is_err());
+        let archive = fs::read(&path)?;
+        let legacy = fs::read(&original)?;
+        assert!(archive.len() * 100 < legacy.len() * 76);
+        let pin = HEXLOWER.encode(&Sha3_256::digest(&archive));
+        assert_eq!(reported["digest"], pin);
+        let child = f.dir.join("receiver");
+        fs::create_dir(&child)?;
+        initialize(&child, 2, &f.cfg.commitment()?)?;
+        let mut dest = Journal::open(&child, 2, &f.cfg)?;
+        let before = dest.log.offset;
+        let invalid = f.dir.join("invalid");
+        for field in ["votes", "txs"] {
+            for offset in [1, 38973] {
+                let mut edited = blocks.clone();
+                mutate_signature(&mut edited[1][field][0], offset)?;
+                let mut bad = archive::header(&head, true);
+                for row in edited {
+                    let wire = archive::encode_block(&row, true)?;
+                    bad.extend_from_slice(&(wire.len() as u32).to_be_bytes());
+                    bad.extend_from_slice(&wire);
+                }
+                let digest = HEXLOWER.encode(&Sha3_256::digest(&bad));
+                fs::write(&invalid, &bad)?;
+                assert!(checkpoint::import(&mut dest, &f.cfg, &invalid, &digest).is_err());
+                assert_eq!(dest.log.offset, before);
+                assert_eq!(dest.progress()?.height, 0);
+            }
+        }
+        // A sound digest over the wrong encoding must still be rejected.
+        for (mut bytes, packed) in [(archive.clone(), false), (legacy, true)] {
+            bytes[..archive::HEADER_LEN].copy_from_slice(&archive::header(&head, packed));
+            let digest = HEXLOWER.encode(&Sha3_256::digest(&bytes));
+            fs::write(&invalid, &bytes)?;
+            assert!(checkpoint::import(&mut dest, &f.cfg, &invalid, &digest).is_err());
+            assert_eq!(dest.log.offset, before);
+        }
+        let actual = checkpoint::import(&mut dest, &f.cfg, &path, &pin)?;
+        assert_eq!(actual.tip, head.tip);
+        drop(dest);
+        let mut replay = Journal::open(&child, 2, &f.cfg)?;
+        assert_eq!(replay.block(1)?, blocks[0]);
+        assert_eq!(replay.block(2)?, blocks[1]);
+        drop(replay);
+        for file in [path, original, invalid, child.join("votes.oth")] {
+            fs::remove_file(file)?;
+        }
+        fs::remove_dir(child)?;
+        Ok(())
+    }
+
+    #[test]
+    fn signed_snapshot_transport_replays_before_writing_and_never_overwrites() -> Result<()> {
+        use crate::archive;
+        let f = Fixture::new()?;
+        let mut journal = f.open()?;
+        let proposal = f.proposal(1)?;
+        let vote = journal.vote(&f.voters[0], 1, LIVE, &[], &proposal, 1)?;
+        let head = journal.commit(f.certify(&proposal, vote)?)?;
+        let certificate = journal.block(1)?;
+        let snapshot = |block: &Value| -> Result<Vec<u8>> {
+            let raw = serde_json::to_vec(block)?;
+            let mut bytes = archive::header(&head, false);
+            bytes.extend_from_slice(&(raw.len() as u32).to_be_bytes());
+            bytes.extend_from_slice(&raw);
+            Ok(bytes)
+        };
+        let bytes = snapshot(&certificate)?;
+        let pin = HEXLOWER.encode(&Sha3_256::digest(&bytes));
+        let run = |op: &str, src: &str, digest: &str, dest: Option<&str>| -> Result<()> {
+            let mut args = vec![
+                op.to_owned(),
+                f.dir.display().to_string(),
+                f.cfg.commitment()?,
+                f.dir.join(src).display().to_string(),
+                digest.to_string(),
+            ];
+            if let Some(name) = dest {
+                args.push(f.dir.join(name).display().to_string());
+            }
+            archive::command(&args)
+        };
+        fs::write(f.dir.join("committee.json"), serde_json::to_vec(&f.cfg)?)?;
+        fs::write(f.dir.join("snapshot"), &bytes)?;
+        run("verify", "snapshot", &pin, None)?;
+        assert!(run("split", "snapshot", &"0".repeat(64), Some("parts")).is_err());
+        assert!(!f.dir.join("parts").exists());
+        run("split", "snapshot", &pin, Some("parts"))?;
+        assert!(run("split", "snapshot", &pin, Some("parts")).is_err());
+        run("join", "parts", &pin, Some("copy"))?;
+        assert_eq!(fs::read(f.dir.join("copy"))?, bytes);
+        assert!(run("join", "parts", &pin, Some("copy")).is_err());
+        let part = f.dir.join("parts/part-000000.bin");
+        fs::write(&part, &bytes[..bytes.len() - 1])?;
+        assert!(run("join", "parts", &pin, Some("other")).is_err());
+        assert!(!f.dir.join("other").exists());
+        // A matching SHA3 digest cannot authorize a modified vote.
+        for i in [1, 38973] {
+            let mut bad = certificate.clone();
+            mutate_signature(&mut bad["votes"][1], i)?;
+            let bytes = snapshot(&bad)?;
+            let changed = HEXLOWER.encode(&Sha3_256::digest(&bytes));
+            fs::write(f.dir.join("snapshot"), &bytes)?;
+            assert!(run("verify", "snapshot", &changed, None).is_err());
+        }
+        fs::remove_file(part)?;
+        for name in ["parts/manifest.json", "snapshot", "copy", "committee.json"] {
+            fs::remove_file(f.dir.join(name))?;
+        }
+        fs::remove_dir(f.dir.join("parts"))?;
+        Ok(())
+    }
+
+    #[test]
     fn staged_successor_checks_election_and_every_hybrid_vote_before_seal() -> Result<()> {
         let f = Fixture::new()?;
         let mut journal = f.open()?;
@@ -849,6 +1467,13 @@ mod tests {
         drop(journal);
         let mut reopened = f.open()?;
         assert_eq!(reopened.seal(hash, votes.clone())?.tip, hash);
+        assert!(reopened.receipt(2).is_err());
+        assert_eq!(reopened.receipt(1)?, block);
+        assert!(reopened.receipt.is_none());
+        assert_eq!(reopened.receipt(1)?, block);
+        reopened.log.fault = true;
+        assert!(reopened.receipt(1).is_err());
+        reopened.log.fault = false;
         assert!(reopened.pending().is_none());
         assert!(reopened.seal(hash, votes.clone()).is_err());
         assert!(
@@ -942,6 +1567,18 @@ mod tests {
         let head = journal.commit(block.clone())?;
         assert_eq!(head.transactions, 8);
         assert_eq!(head.votes, 3);
+        let compact_len = fs::metadata(f.path())?.len() - size;
+        let full_len = 36
+            + EncodedRecord::new(
+                &Record::Finalize {
+                    block: block.clone(),
+                },
+                before,
+            )?
+            .bytes
+            .len() as u64;
+        assert!(compact_len * 2 < full_len);
+        assert_eq!(journal.block(1)?, block);
         drop(journal);
         let mut reopened = f.open()?;
         assert_eq!(reopened.progress()?.tip, head.tip);

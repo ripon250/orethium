@@ -1,5 +1,5 @@
 import { readHandoff, handoffFields, isHandoffOption, handoffInput, handoffDetails } from './portable.js';
-import { isPilot,networkPicker,devnetHistory,pilotView,mountPilot,leavePilot,pilotSearch } from './pilot.js';
+import { isPilot as pilotRequested,networkPicker,devnetHistory,pilotView,mountPilot,leavePilot,pilotSearch } from './pilot.js';
 import { landingNetwork,updateLandingNetwork } from './landing-network.js';
 import { isField, textFields, upload } from './dom.js';
 import {deskPage,mountDesk} from './desk11.js';
@@ -33,7 +33,7 @@ import { labGuides } from './lab-guides.js';
 import { evidence } from './results.js';
 import { icon } from './icons.js';
 import { education } from './education.js';
-import { createWallet, unlock, sign, qr, validAddress, verifyTip } from './crypto.js';
+import { createWallet, unlock, sign, qr, validAddress, verifyTip, nativeCertificateVerifier } from './crypto.js';
 const $ = (s) => document.querySelector(s);
 const main = $('#main'),
   modal = $('#modal'),
@@ -211,9 +211,39 @@ function spendingView() {
     ? { ...ac, dailyLimit: ac.pendingLimit.amount, pendingLimit: null }
     : ac;
 }
+const nativeTestnet = () => !!state?.nativeSite && state.validatorKeys.length===7;
+// Untrusted public state may advertise a rotation. Only a replay starting
+// from pinned genesis may authorize use of the resulting validator keys.
+const replay=nativeCertificateVerifier();
+const rotated=(view)=>!!view?.nativeSite&&('operators' in view||'firstHandoff' in view);
+const rechecked=new WeakSet();
+const rotationNotice='Could not verify the operator transition. Signing is paused. Reconnect to the original network with its full signed block history.';
+function requireReceiptVerifier(){
+  if(rotated(state)&&(!state||!rechecked.has(state)))throw Error(rotationNotice);
+}
+async function checkRotation(view,signal){
+  if(!rotated(view))return;
+  const saved=JSON.parse(localStorage.getItem(checkpointKey)||'null');
+  const pin=saved?.genesis??view.blocks[0].hash;
+  const target=view.blocks.at(-1);
+  if(pin!==view.blocks[0].hash||target.height!==view.height||!Array.isArray(view.operators)||
+     !view.operators.length||view.operators.length>64||view.operators[0].height!==view.firstHandoff||
+     (saved&&(saved.height>view.height||saved.network!==view.network)))throw Error(rotationNotice);
+  const [metadata,block]=await Promise.all([rpc('committee',null,signal),rpc('block/'+view.height,null,signal)]);
+  if(block.height!==view.height||metadata.genesis.network!==view.network||
+    JSON.stringify(view.validatorKeys)!==JSON.stringify(metadata.keys))throw Error(rotationNotice);
+  await replay(metadata,block,pin,target.hash,h=>rpc('block/'+h,null,signal),saved??undefined,view.operators);
+  rechecked.add(view);
+}
+const seatCount = () => requireState().validatorKeys.length;
+// A native website is bound to one genesis. Its own wallet signs only against
+// that network, even when an old pilot link contains a network selector.
+const isPilot = () => !nativeTestnet() && pilotRequested();
+const testnetView = () => nativeTestnet() || isPilot();
 function quorumReady() {
   if (!online) return false;
   const active = requireState().validators.filter((v) => v.online && v.height === requireState().height);
+  if(nativeTestnet())return active.filter(v=>active.filter(peer=>v.id!==peer.id&&v.links?.includes(peer.id)&&peer.links?.includes(v.id)).length>=4).length>=5;
   const linked = (a, b) => a.links?.includes(b.id) && b.links?.includes(a.id);
   return active.some((a) =>
     active.some((b) => linked(a, b) && active.some((c) => linked(a, c) && linked(b, c))),
@@ -355,6 +385,10 @@ function useKey(w) {
   idle();
 }
 async function rpc(path, data, signal) {
+  if (state?.nativeSite && data && ['simulate','submit','faucet'].includes(path)) {
+    requireReceiptVerifier();
+    data={...data,tip:state.blocks.at(-1).hash};
+  }
   const r = await fetch(
     '/api/' + path,
     data
@@ -391,9 +425,12 @@ function verifyContinuity(next,checkpoint=undefined){
         return pauseContinuity();
     }
   }catch{return pauseContinuity()}
-  const now={network:next.network,genesis:next.blocks[0].hash,height:next.height,tip:next.blocks.at(-1).hash};
+  const now={network:next.network,genesis:next.blocks[0].hash,height:next.height,tip:next.blocks.at(-1).hash,
+    ...(next.nativeSite?{nativeSite:true,firstHandoff:next.firstHandoff}:{})};
+  if((previous?.nativeSite&&!next.nativeSite)||(previous?.firstHandoff!==undefined&&previous.firstHandoff!==now.firstHandoff))
+    return pauseContinuity();
   let savedHash=previous&&next.blocks[previous.height]?.hash;
-  if(previous&&next.readOnly&&next.pruned){
+  if(previous&&(next.readOnly||next.nativeSite)&&next.pruned){
     savedHash=next.blocks.find(b=>b.height===previous.height)?.hash;
     if(previous.height>0&&previous.height<next.firstHeight&&checkpoint&&checkpoint.height===previous.height&&
        checkpoint.genesis===now.genesis&&checkpoint.network===now.network)savedHash=checkpoint.hash;
@@ -419,7 +456,7 @@ async function reload(signal) {
     return;
   }
   let checkpoint;
-  if(result.readOnly&&result.pruned){
+  if((result.readOnly||result.nativeSite)&&result.pruned){
     try{
       const saved=JSON.parse(localStorage.getItem(checkpointKey)??'null');
       if(Number.isSafeInteger(saved?.height)&&saved.height>0&&saved.height<result.firstHeight)
@@ -430,8 +467,33 @@ async function reload(signal) {
     }
     if(request!==stateRequest)return;
   }
+  if (result.nativeSite && (result.validatorSuite!==4 || !Array.isArray(result.validatorKeys) ||
+      ![4,7].includes(result.validatorKeys.length) || !result.validatorKeys.every((key)=>atob(key).charCodeAt(0)===4))) {
+    pauseContinuity();
+    return;
+  }
+  if(rotated(result)){
+    try {
+      await checkRotation(result,signal);
+    } catch {
+      if(request===stateRequest){
+        pauseContinuity();
+        main.innerHTML='<section class="wrap panel" role="alert"><h2>Operator history unavailable</h2><p>'+rotationNotice+'</p></section>';
+      }
+      return;
+    }
+    if(request!==stateRequest)return;
+  }
   if (!verifyContinuity(result,checkpoint)) return;
+  if(rotated(result)&&result.operators.length!==state?.operators?.length){
+    lock();
+    modal.close();
+  }
   state=result;
+  if(result.nativeSite) {
+    pages.apps='Apps';
+    for(const [key,[title]] of Object.entries(ledgerLists))pages[key]=title;
+  }
   online = true;
   if(wallet&&controlling&&controlling!==active&&requireState().accounts[controlling]?.controller!==active){
     lock();
@@ -504,12 +566,13 @@ function shell() {
   const link = ([url, t, i]) =>
     `<a class="${url === '/' + current ? 'on' : ''}" href="${url}${isPilot()&&['/explorer','/network','/wallet','/faucet'].includes(url)?'?net=testnet':''}">${icon(i, 17)}<span>${t}</span></a>`;
   const links = routesUX.map(link).join('');
-  document.title = `${pages[location.pathname.slice(1)] || pages[r] || 'Overview'}${isPilot()?' · Testnet':''} · Orethium`;
+  document.title = `${pages[location.pathname.slice(1)] || pages[r] || 'Overview'}${testnetView()?' · Testnet':''} · Orethium`;
   $('#header').innerHTML = `<div class="wrap top">${brand}<nav>${links}<a href="/downloads" class="top-builds ${r==='downloads'?'on':''}" aria-label="Downloads" title="Downloads">${icon('download',17)}<span>Downloads</span></a></nav><div class="right">
  ${btn('search', '', 'search', 'iconbtn glass', 'aria-label="Search the blockchain"')}${motionButton()}${addrLink()}${btn('menu', '', 'menu', 'iconbtn menu glass', 'aria-label="Menu" aria-expanded="false"')}</div></div>
  <nav class="wrap mobile">${links}${link(['/wallet', 'Wallet', 'wallet'])}${link(['/faucet', 'Faucet', 'droplet'])}${link(['/downloads','Downloads','download'])}</nav>`;
+
   $('#footer').innerHTML =
-    `<div class="wrap foot">${brand}<div>Local ${isPilot()?'testnet':'devnet'} · Test assets only</div>${a('/downloads', 'Downloads', 'download', 'btn compact')}${a('/roadmap', 'Roadmap', 'list-filter', 'textlink')}${a('/lab', 'Network lab', 'activity', 'textlink')}${a('/developers', 'Documentation', 'arrow-up-right', 'textlink')}</div>
+    `<div class="wrap foot">${brand}<div>Local ${testnetView()?'testnet':'devnet'} · Test assets only</div>${a('/downloads', 'Downloads', 'download', 'btn compact')}${a('/roadmap', 'Roadmap', 'list-filter', 'textlink')}${a('/lab', 'Network lab', 'activity', 'textlink')}${a('/developers', 'Documentation', 'arrow-up-right', 'textlink')}</div>
  <nav class="dock">${routesUX
    .filter((t) => !['/tokens', '/learn'].includes(t[0]))
    .map(link)
@@ -526,7 +589,7 @@ function artTile(i) {
 }
 function liveHead() {
   const up = online ? validators() : 0;
-  return `<a href="/network" class="livepulse" title="Open validator console"><span class="pulseicon">${icon('activity', 21)}</span><span><b>${up}/4 Validators</b><small>${!online ? 'Offline' : quorumReady() ? 'Quorum online' : 'Quorum paused'}</small></span><span class="equalizer">${requireState().validators.map((v) => `<i class="${online && v.online && v.height === requireState().height ? 'ok' : ''}"></i>`).join('')}</span>${icon('chevron-right', 14)}</a>`;
+  return `<a href="/network" class="livepulse" title="Open validator console"><span class="pulseicon">${icon('activity', 21)}</span><span><b>${up}/${seatCount()} Validators</b><small>${!online ? 'Offline' : quorumReady() ? 'Quorum online' : 'Quorum paused'}</small></span><span class="equalizer">${requireState().validators.map((v) => `<i class="${online && v.online && v.height === requireState().height ? 'ok' : ''}"></i>`).join('')}</span>${icon('chevron-right', 14)}</a>`;
 }
 function firstSteps() {
   const actions = [
@@ -604,14 +667,14 @@ function feed() {
   const single=homeTab==='blocks'&&blocks.length===1;
   return `<section class="feed"><div class="feedtop"><h2>${icon('activity',24)}${heading('Live feed')}</h2><nav aria-label="Activity type">${tabs}</nav></div>
     <div class="feedlisting${single?' od-genesis':''}">${listing}</div>
-    <div class="od-tail"><span class="${quorumReady()?'is-online':''}">${!online?'Offline':quorumReady()?'Local devnet':'Quorum paused'}</span>${a('/explorer/'+encodeURIComponent(homeTab),'View all '+esc(homeTab),'arrow-right','textlink')}</div>
+    <div class="od-tail"><span class="${quorumReady()?'is-online':''}">${!online?'Offline':quorumReady()?nativeTestnet()?'Local testnet':'Local devnet':'Quorum paused'}</span>${a('/explorer/'+encodeURIComponent(homeTab),'View all '+esc(homeTab),'arrow-right','textlink')}</div>
   </section>`;
 }
 function home() {
   const tip = requireState().blocks.at(-1);
   const onlineStatus = quorumReady();
   return `<section class="hero">${atmosphere(true)}<div class="heroText">
- <div class="overline">${badge(onlineStatus ? 'Online' : 'Offline', onlineStatus)}<i></i> Local devnet · v0.11.0 · Build 23</div>
+ <div class="overline">${badge(onlineStatus ? 'Online' : 'Offline', onlineStatus)}<i></i> Local ${nativeTestnet()?'testnet':'devnet'} · v0.11.0 · Build 30</div>
  <h1>Orethium<br><span>Layer one.</span></h1>
  <p>Mine OTH, create tokens and send payments<br class="large"> with post-quantum signatures.</p>
  <div class="actions"><a class="btn primary" href="/wallet">${icon('wallet', 17)}Open wallet</a><a class="btn" href="/explorer">${icon('scan', 17)}Explorer</a><a class="btn" href="/faucet">${icon('droplet', 17)}Faucet</a></div>
@@ -634,7 +697,7 @@ function home() {
       </div>
       <div class="od-issued"><small>Issued OTH</small><strong>${money(requireState().issued)}</strong></div>
       ${kv('Mined to date',money(requireState().economy.mined)+' OTH')}
-      <div class="supplyrow"><div>Validators<b>${validators()} / 4</b></div><div>Vote policy<b>${esc(committeeLabel())}</b></div></div>
+      <div class="supplyrow"><div>Validators<b>${validators()} / ${seatCount()}</b></div><div>Vote policy<b>${esc(committeeLabel())}</b></div></div>
       ${kv('Standard transfer fee','0 OTH')}${kv('Block height','#'+num(tip.height))}
     </section>
     ${firstSteps()}
@@ -653,7 +716,7 @@ function metric(k, val, ic, sub = '') {
   return `<div class="metric"><span>${icon(ic, 17)}${k}</span><b>${val}${sub ? ` <small>${sub}</small>` : ''}</b></div>`;
 }
 function metrics() {
-  return `<section class="metrics chain-totals">${metric('Issued supply', money(requireState().issued), 'coins', 'OTH')}${metric('Block height', '#' + num(requireState().height), 'box')}${metric('Validators', validators() + ' <em>/ 4</em>', 'network')}${metric('Wallet default', 'Hybrid', 'shield-check')}</section>`;
+  return `<section class="metrics chain-totals">${metric('Issued supply', money(requireState().issued), 'coins', 'OTH')}${metric('Block height', '#' + num(requireState().height), 'box')}${metric('Validators', validators() + ' <em>/ '+seatCount()+'</em>', 'network')}${metric('Wallet default', 'Hybrid', 'shield-check')}</section>`;
 }
 function cards(items) {
   return `<section class="cardgrid">${items.map(([key, ic, desc]) => `<a class="appcard" href="/${key}">${spotlight.some((v) => v[0] === key) ? artTile(spotlight.find((v) => v[0] === key)[3]) : '<span class="tile">' + icon(ic, 24) + '</span>'}<span>${icon('arrow-up-right')}</span><h3>${pages[key]}</h3><p>${desc}</p></a>`).join('')}</section>`;
@@ -794,7 +857,7 @@ function netPage() {
     head(
       'Validator console',
       'Network',
-      'Four local processes. Three votes finalize a block. Blocks are proposed on demand.',
+      nativeTestnet()?'Seven local processes. Five votes finalize a block.':'Four local processes. Three votes finalize a block. Blocks are proposed on demand.',
     ) +
     tabs([
       ['/network', 'Validator status'],
@@ -807,11 +870,11 @@ function netPage() {
     meshSummary() +
 
     metrics() +
-    `<div class="split"><div class="panel">${mini('network', 'Validators', badge(validators() + '/4 online', quorumReady()))}
- ${requireState().validators.map((v) => `<div class="lineitem node"><span class="tile">${icon('server')}</span><div><b>Validator 0${v.id}</b><small>${copied(v.identity, 8)}</small></div><div class="push">${badge(online ? (v.online ? 'Online' : 'Stopped') : 'Unknown', online && v.online)}<small>Block #${v.height}</small></div>${btn('validator', v.online ? 'Stop' : 'Start', v.online ? 'pause' : 'play', 'btn compact', `data-id="${v.id}" data-mode="${v.online ? 'stop' : 'start'}"`)}</div>`).join('')}
- <p class="hint">One node can stop without interrupting transfers. Restart stopped validators to restore quorum.</p></div>
- <div class="panel">${mini('scan', 'Chain status')}${kv('Chain ID', esc(requireState().chainId))}${kv('Genesis', copied(blocks[0].hash))}${kv('State root', copied(blocks.at(-1).stateRoot))}${kv('Finalized transactions', num(transactions().length))}${kv('Treasury', linkAcct(requireState().treasury))}${kv('Treasury balance', money(requireState().accounts[requireState().treasury].balance) + ' OTH')}${kv('Committee', '4 peers · 3 votes')}${btn('checkpoint', 'Propose empty block', 'box')}</div></div>` +
-    devnetHistory() + networkTools()
+    `<div class="split"><div class="panel">${mini('network', 'Validators', badge(validators() + '/'+seatCount()+' online', quorumReady()))}
+ ${requireState().validators.map((v) => `<div class="lineitem node"><span class="tile">${icon('server')}</span><div><b>Validator 0${v.id}</b><small>${copied(v.identity, 8)}</small></div><div class="push">${badge(online ? (v.online ? 'Online' : 'Stopped') : 'Unknown', online && v.online)}<small>Block #${v.height}</small></div>${requireState().nativeSite?a('/developers/node-roles','Node guide','book-open','btn compact'):btn('validator', v.online ? 'Stop' : 'Start', v.online ? 'pause' : 'play', 'btn compact', `data-id="${v.id}" data-mode="${v.online ? 'stop' : 'start'}"`)}</div>`).join('')}
+ <p class="hint">${nativeTestnet()?'Five synchronized validators are needed to finalize a block.':'One node can stop without interrupting transfers.'} Restart stopped validators to restore quorum.</p></div>
+ <div class="panel">${mini('scan', 'Chain status')}${kv('Chain ID', esc(requireState().chainId))}${kv('Genesis', copied(blocks[0].hash))}${kv('State root', copied(blocks.at(-1).stateRoot))}${kv('Finalized transactions', num(transactions().length))}${kv('Treasury', linkAcct(requireState().treasury))}${kv('Treasury balance', money(requireState().accounts[requireState().treasury].balance) + ' OTH')}${kv('Committee', requireState().validatorKeys.length===7?'7 peers · 5 votes':'4 peers · 3 votes')}${requireState().nativeSite?a('/explorer','Inspect blocks','box','btn compact'):btn('checkpoint', 'Propose empty block', 'box')}</div></div>` +
+    devnetHistory(nativeTestnet(),!!requireState().nativeSite) + networkTools()
   );
 }
 function requireKey() {
@@ -864,8 +927,8 @@ function validatorArt(id) {
 // tip and provider health, so the pilot diagram depicts agreement only.
 let selectedMesh='',pilotSummary=null;
 function meshSummary() {
-  const usePilot=isPilot()||(!route()&&(selectedMesh?selectedMesh==='testnet':!!pilotSummary));
-  const controls=route()?'':'<div class="mesh-toggle" role="group" aria-label="Validator mesh network">'+
+  const usePilot=testnetView()||(!route()&&(selectedMesh?selectedMesh==='testnet':!!pilotSummary));
+  const controls=route()||nativeTestnet()?'':'<div class="mesh-toggle" role="group" aria-label="Validator mesh network">'+
     ['devnet','testnet'].map((name,i)=>'<button type="button" data-mesh="'+name+'" aria-pressed="'+(usePilot===!!i)+'">'+name+' · '+(i?7:4)+'</button>').join('')+'</div>';
   const content=usePilot?pilotMeshBody(pilotSummary):devnetMeshBody();
   return '<section class="meshcard stellarMesh" id="validator-mesh" data-committee="'+(usePilot?7:4)+'">'+controls+content+'</section>';
@@ -874,7 +937,7 @@ function refreshMesh(summary){
   const mesh=main.querySelector('#validator-mesh');
   const changed=JSON.stringify(pilotSummary)!==JSON.stringify(summary);
   pilotSummary=summary;
-  if(!mesh||(!changed&&mesh.dataset.committee===(isPilot()||(!route()&&(selectedMesh?selectedMesh==='testnet':!!summary))?'7':'4')))return;
+  if(!mesh||(!changed&&mesh.dataset.committee===(testnetView()||(!route()&&(selectedMesh?selectedMesh==='testnet':!!summary))?'7':'4')))return;
   const focus=mesh.querySelector('button:focus')?.getAttribute('data-mesh');
   const template=document.createElement('template');
   template.innerHTML=meshSummary();
@@ -1028,7 +1091,7 @@ function stakingStudio() {
           kv('Available', money(ac.balance) + ' OTH') +
           kv('Your delegated balance', money(ac.staked) + ' OTH') +
           kv('Active', money(Object.values(d).reduce((n, x) => n + x.active, 0)) + ' OTH') +
-          `<div class="actions">${btn('claimRewards', 'Claim rewards', 'coins', 'btn primary', rewards.total ? '' : 'disabled')}${btn('epoch', 'Advance epoch', 'arrow-right')}</div><p class="hint">Claim both reward balances together. Advance epoch requests ${remaining} empty blocks. Test coins have no market value.</p>`,
+          `<div class="actions">${btn('claimRewards', 'Claim rewards', 'coins', 'btn primary', rewards.total ? '' : 'disabled')}${requireState().nativeSite?a('/explorer','Epoch activity','arrow-right','btn'):btn('epoch', 'Advance epoch', 'arrow-right')}</div><p class="hint">Claim both reward balances together. ${requireState().nativeSite ? remaining+' confirmed blocks until the next epoch.' : 'Advance epoch requests '+remaining+' empty blocks.'} Test coins have no market value.</p>`,
       ) +
         panel(
           'database',
@@ -1051,7 +1114,7 @@ function stakingStudio() {
 function networkTools() {
   const e = requireState().economy,
     rows = Object.values(e.evidence);
-  return `<div class="split below">${panel('shield-check', 'Peer security', kv('Node keys', 'AES-256-GCM') + kv('Key protection', requireState().vault === 'windows-user' ? 'Windows user' : 'Passphrase') + kv('Key establishment', 'X25519MLKEM768') + kv('Transport', 'TLS 1.3') + kv('Peer identity', committeeLabel()) + kv('Network ID', copied(requireState().network, 11)) + kv('Genesis pin', copied(requireState().blocks[0].hash, 11)) + `<p class="hint">Six local connections are possible. Peer membership is provisioned at genesis. The browser uses loopback HTTP on this computer.</p><div class="actions">${a('/api/snapshot', 'Export snapshot', 'download')}${a('/developers/snapshots', 'Verify offline', 'arrow-up-right', 'textlink')}</div>`)}
+  return `<div class="split below">${panel('shield-check', 'Peer security', kv('Node keys', 'AES-256-GCM') + kv('Key protection', requireState().nativeSite?'Argon2id':requireState().vault === 'windows-user' ? 'Windows user' : 'Passphrase') + kv('Key establishment', 'X25519MLKEM768') + kv('Transport', 'TLS 1.3') + kv('Peer identity', committeeLabel()) + kv('Network ID', copied(requireState().network, 11)) + kv('Genesis pin', copied(requireState().blocks[0].hash, 11)) + `<p class="hint">${nativeTestnet()?'Twenty-one':'Six'} local connections are possible. Peer membership is provisioned at genesis. The browser uses loopback HTTP on this computer.</p><div class="actions">${requireState().nativeSite?a('/api/network','Network descriptor','download'):a('/api/snapshot', 'Export snapshot', 'download')}${a('/developers/snapshots', 'Verify offline', 'arrow-up-right', 'textlink')}</div>`)}
  ${panel(
    'scale',
    'Double-vote reports',
@@ -1403,7 +1466,7 @@ function handoff() {
   );
 }
 function contractCheck(c) {
-  return `<details class="inspect"><summary>Verify and test program</summary>${form('verifyWasm', hiddenId(c.id) + `<label>Optional expected module · Base64<textarea name="code" spellcheck="false" rows="2"></textarea></label>` + field('input', 'Sandbox input', '5', 'number', 'value="5" min="-2147483648" max="2147483647"'), 'Test without committing', 'Compare supplied bytecode to the deployment and run a read-only call on a copy.')}</details>`;
+  return `<details class="inspect"><summary class="btn compact">${icon('scan',16)}Verify and test program</summary>${form('verifyWasm', hiddenId(c.id) + `<label>Optional expected module · Base64<textarea name="code" spellcheck="false" rows="2"></textarea></label>` + field('input', 'Sandbox input', '5', 'number', 'value="5" min="-2147483648" max="2147483647"'), 'Test without committing', 'Compare supplied bytecode to the deployment and run a read-only call on a copy.')}</details>`;
 }
 async function extraForm(op, d, f) {
   switch (op) {
@@ -1817,17 +1880,20 @@ function agentPage() {
     )
   );
 }
-function fastNetwork() {return state?.validatorKeys?.length===4 && state.validatorKeys.every(x=>atob(x).charCodeAt(0)===4)}
+function fastNetwork() {return !!state && [4,7].includes(state.validatorKeys.length) && state.validatorKeys.every(x=>atob(x).charCodeAt(0)===4)}
 function hybridNetwork() {
-  return requireState().validatorKeys.length===4 && requireState().validatorKeys.every(x=>[3,4].includes(atob(x).charCodeAt(0)));
+  return [4,7].includes(requireState().validatorKeys.length) && requireState().validatorKeys.every(x=>[3,4].includes(atob(x).charCodeAt(0)));
 }
 const committeeLabel=()=>hybridNetwork()?'Hybrid · 2 of 2':'ML-DSA-65';
 async function checkCurrentCertificate(signal) {
+  requireReceiptVerifier();
   const current=requireState();
   const pin=JSON.parse(localStorage.getItem(checkpointKey)||'null');
   if(!pin||pin.genesis!==current.blocks[0].hash||pin.tip!==current.blocks.at(-1).hash)throw Error('Check your network pin before signing.');
   const [committee,block]=await Promise.all([rpc('committee',null,signal),rpc('block/'+current.height,null,signal)]);
-  const summary=verifyTip(committee,block,pin.genesis,pin.tip);
+  const summary=rotated(current)
+    ? await replay(committee,block,pin.genesis,pin.tip,h=>rpc('block/'+h,null,signal),pin)
+    : verifyTip(committee,block,pin.genesis,pin.tip);
   if(current!==state||committee.genesis.network!==current.network||block.height!==current.height||summary.hybrid!==hybridNetwork())throw Error('Network changed. Review the block again.');
   return summary;
 }
@@ -1846,7 +1912,7 @@ function securityPage() {
         <div class="ag-intro">
           <div class="eyebrow">${icon('network',16)} Local consensus · Block #${requireState().height}</div>
           <h2>${hybridNetwork()?'Two signatures per vote':'Single-signature committee'}</h2>
-          <p>${hybridNetwork()?'At least three validators sign each block with both key families. One valid signature alone cannot authorize a vote.':'This test committee uses ML-DSA-65. Your wallet protection is selected separately.'}</p>
+          <p>${hybridNetwork()?'At least '+(nativeTestnet()?'five':'three')+' validators sign each block with both key families. One valid signature alone cannot authorize a vote.':'This test committee uses ML-DSA-65. Your wallet protection is selected separately.'}</p>
           <div class="ag-family">
           <div>${icon('layers-3',20)}<span><b>ML-DSA-65</b><small>Lattice · FIPS 204</small></span></div>
           ${hybridNetwork()?'<div>'+icon('fingerprint',20)+'<span><b>SLH-DSA · '+(fastNetwork()?'192f':'128s')+'</b><small>Hash based · FIPS 205</small></span></div>':''}
@@ -2075,7 +2141,7 @@ const groupIcons = {
   Operations: 'server',
 };
 const groups = [...new Set(library.map((g) => g.group))];
-const flow = [
+const flow = () => [
   [
     'key-round',
     'Sign in your wallet',
@@ -2084,19 +2150,19 @@ const flow = [
   ],
   [
     'network',
-    'Check on four nodes',
+    nativeTestnet()?'Check on seven nodes':'Check on four nodes',
     'Each available validator checks the signatures, balance and permissions. It also checks the nonce to prevent a second payment from the same request.',
     '/developers/architecture',
   ],
   [
     'badge-check',
     'Verify the result',
-    'Three validator votes finalize the block. Look up the transaction ID in the explorer to check the recipient, the block hash and the votes.',
+    (nativeTestnet()?'Five':'Three')+' validator votes finalize the block. Look up the transaction ID in the explorer to check the recipient, the block hash and the votes.',
     '/explorer',
   ],
 ];
 function explainer() {
-  return `<section class="learnintro stellarIntro"><div class="sectionline"><h2>${heading('How a payment works')}</h2>${route() === 'learn' ? a('/developers/transactions', 'Signing guide', 'arrow-up-right', 'textlink') : a('/learn', 'Learn more', 'arrow-up-right', 'textlink')}</div>${journey(flow, requireState(), online, quorumReady(), validatorArt('p'))}</section>`;
+  return `<section class="learnintro stellarIntro"><div class="sectionline"><h2>${heading('How a payment works')}</h2>${route() === 'learn' ? a('/developers/transactions', 'Signing guide', 'arrow-up-right', 'textlink') : a('/learn', 'Learn more', 'arrow-up-right', 'textlink')}</div>${journey(flow(), requireState(), online, quorumReady(), validatorArt('p'))}</section>`;
 }
 // Only guide copy passes through this formatter. Treat every segment as plain text.
 function guideCopy(value){
@@ -2160,7 +2226,7 @@ function learnPage() {
       `<div class="actions">${a('/wallet', 'Start with a wallet', 'wallet', 'btn primary')}${a('/lab/progress', 'Project status', 'activity')}</div>`,
     ) +
     `<div class="split learnpanel">${panel('coins', 'OTH distribution', kv('Maximum supply','1,000,000,000 OTH') + kv('Premine · 20%', '200,000,000 OTH') + kv('Mineable · 80%', '800,000,000 OTH') + kv('Issued so far', money(total) + ' OTH') + kv('Local treasury', money(treasury) + ' OTH') + kv('Outside treasury', money(total - treasury) + ' OTH') + kv('Decimals', '6') + kv('Standard transfer fee', '0 OTH') + kv('Sponsored relay fee', money(requireState().economy.fee) + ' OTH') + factNote('coins','Faucet payments come from the treasury.','Each block accounts for wallet balances, validator bonds and pool reserves.'))}
- ${panel('activity', 'Devnet facts', kv('Validators', validators() + ' / 4') + kv('Required votes', '3 of 4') + kv('Current block', a('/explorer/block/' + requireState().height, '#' + requireState().height, 'arrow-up-right', 'textlink')) + kv('Latest transactions',num(requireState().blocks.at(-1).txs.length)) + kv('Epoch',num(requireState().economy.epoch)) + kv('Next proposer',leader?'V0'+leader.id:'Paused') + kv('Issued tokens',num(Object.keys(requireState().tokens).length)) + kv('Block votes', committeeLabel()) + kv('Commitments', 'SHA3-256') + factNote('network','Four local peers verify every block.','Active stake determines who proposes next. A public launch requires independent operators.'))}</div>` +
+ ${panel('activity', nativeTestnet()?'Testnet facts':'Devnet facts', kv('Validators', validators() + ' / '+seatCount()) + kv('Required votes', nativeTestnet()?'5 of 7':'3 of 4') + kv('Current block', a('/explorer/block/' + requireState().height, '#' + requireState().height, 'arrow-up-right', 'textlink')) + kv('Latest transactions',num(requireState().blocks.at(-1).txs.length)) + kv('Epoch',num(requireState().economy.epoch)) + kv('Next proposer',leader?'V0'+leader.id:'Paused') + kv('Issued tokens',num(Object.keys(requireState().tokens).length)) + kv('Block votes', committeeLabel()) + kv('Commitments', 'SHA3-256') + factNote('network',(nativeTestnet()?'Seven':'Four')+' local peers verify every block.','Active stake determines who proposes next. A public launch requires independent operators.'))}</div>` +
     landingNetwork() + explainer() +
     `<div class="sectionline"><h2>${heading('Common questions')}</h2>${a('/developers', 'Developer guides', 'book-open', 'textlink')}</div><div class="faq question-list">${pairs.map(([q, answer], i) => `<details ${!i ? 'open' : ''}><summary><span class="q-number">${String(i+1).padStart(2,'0')}</span><span>${esc(q)}</span><span class="q-switch" aria-hidden="true"></span></summary><p>${guideCopy(answer)}</p></details>`).join('')}</div>`
   );
@@ -2379,6 +2445,11 @@ function devPage() {
   );
 }
 function faucetPage() {
+  if(requireState().nativeSite&&!requireState().nativeFaucet){
+    return head('Test funds','Faucet')+panel('droplet','Faucet unavailable',
+      '<p class="hint">Only the private four-validator Devnet can issue local faucet payments. Mining rewards go to the address you select.</p>'+
+      '<div class="actions">'+a('/mining','Open miner','cpu','btn primary')+a('/wallet','Open wallet','wallet','btn')+'</div>');
+  }
   return (
     head('Test funds', 'Faucet', 'Transfer 1,000 local OTH from the development treasury.') +
     `<div class="split">${panel('droplet', 'Request test coins', form('faucet', to().replace('<input', `<input value="${esc(me())}"`), 'Request 1,000 OTH', 'Test coins have no market value.'))}${panel('coins', 'Treasury', kv('Balance', money(requireState().accounts[requireState().treasury].balance) + ' OTH') + kv('Address', linkAcct(requireState().treasury)) + kv('Total issued', money(requireState().issued)+' OTH') + a('/wallet', 'Open wallet', 'arrow-right', 'textlink'))}</div>`
@@ -2415,13 +2486,13 @@ function studioContext(){
 let updateDesk,updateCommerce,updateMining,updateAssets;
 let landingPending=false;
 async function refreshLanding(){
-  if(landingPending||document.hidden||!main.querySelector('.ln-home'))return;
+  if(landingPending||document.hidden||(!main.querySelector('.ln-home')&&!(nativeTestnet()&&main.querySelector('#validator-mesh'))))return;
   landingPending=true;
   try{
     const {status,providers}=await rpc('testnet/summary',null,AbortSignal.timeout(12000));
     updateLandingNetwork(status,providers);
-    if(!route())refreshMesh(status?.connected?{status,providers}:null);
-  }catch{updateLandingNetwork(null,null);if(!route())refreshMesh(null)}
+    if(!route()||nativeTestnet())refreshMesh(status?.connected?{status,providers}:null);
+  }catch{updateLandingNetwork(null,null);if(!route()||nativeTestnet())refreshMesh(null)}
   finally{landingPending=false}
 }
 function operatorLinks(){
@@ -2444,6 +2515,58 @@ function operatorLinks(){
   const rows=tools[path];
   return rows?'<div class="ct-more">'+rows.map(([url,t])=>a(url,t,'arrow-up-right','textlink')).join('')+'</div>':'';
 }
+// The native registry uses bounded pages from a single verified ledger tip.
+// Cursors stay in memory. A changed tip requires a fresh first page.
+const ledgerLists = {
+  nfts:['Collectibles','/tokens/collectibles','layers-3','Browse current creators and owners.'],
+  pools:['Liquidity pools','/liquidity','coins','Inspect balances and exchange fees.'],
+  invoices:['Settled invoices','/merchant','qr-code','Trace payments by receipt.'],
+  orders:['Market orders','/orderbook','list-filter','Inspect limit orders and expiry heights.'],
+  streams:['Payment streams','/commerce','activity','Follow scheduled transfers.'],
+  milestones:['Milestones','/commerce?tab=milestone','blocks','Check staged payment agreements.'],
+  escrows:['Timed escrows','/payments/escrow','lock','Review escrow status and unlock heights.'],
+  changes:['Network changes','/proposals','vote','Review council proposals and votes.'],
+};
+function recordCards(){
+  return '<section class="below">'+mini('blocks','Ledger records')+
+    cards(Object.entries(ledgerLists).map(([key,[,,symbol,description]])=>[key,symbol,description]))+'</section>';
+}
+function recordPage(key){
+  const [title,target]=ledgerLists[key];
+  return head('Verified ledger',title,'',a(target,'Open app','arrow-up-right','btn primary'))+
+    '<div class="panel" data-native-list aria-live="polite"><p class="hint">Checking the latest block…</p></div>'+recordCards();
+}
+async function showRecords(node,key,cursor=''){
+  const [title,target,symbol]=ledgerLists[key];
+  const format=(name,v)=>{
+    const text=String(v);
+    if(/^OTH[A-Za-z2-7]{58}$/.test(text))return linkAcct(text);
+    if(key==='invoices' && name==='id' && /^[0-9A-F]{64}$/.test(text))return a('/explorer/tx/'+text,cut(text),'arrow-up-right','textlink');
+    if(typeof v==='number' && (name==='oth'||(name==='amount'&&['escrows','invoices'].includes(key))))return money(v)+' OTH';
+    return text.length>24?copied(text,10):esc(text);
+  };
+  try {
+    const result=await rpc('records/'+key+(cursor?'/'+encodeURIComponent(cursor):''));
+    if(!node.isConnected)return;
+    if(result.collection!==key||!Array.isArray(result.rows)||result.rows.length>100||
+        !Number.isSafeInteger(result.head?.height))throw Error('Unexpected ledger response');
+    node.innerHTML=mini(symbol,title,badge('Block #'+result.head.height))+
+      (result.rows.length?result.rows.map((row)=>
+        '<article class="below">'+Object.entries(row).filter(([,v])=>v!=null)
+          .map(([name,v])=>kv(pretty(name),format(name,v))).join('')+'</article>').join(''):
+        empty(symbol,'No records on this page',a(target,'Open app','arrow-right','textlink')))+
+        '<div class="actions below">'+a('/apps','All apps','layout-grid','btn compact')+
+        (cursor?'<button class="btn compact" data-first-page>First page</button>':'')+
+        (result.next?'<button class="btn primary" data-next-page>Next page</button>':'')+'</div>';
+    node.querySelector('[data-next-page]')?.addEventListener('click',()=>void showRecords(node,key,result.next),{once:true});
+    node.querySelector('[data-first-page]')?.addEventListener('click',()=>void showRecords(node,key),{once:true});
+  } catch {
+    node.innerHTML=empty('scan','Could not verify this page','The ledger may have advanced. Reload the latest records.')+
+      '<button class="btn primary">Refresh records</button>';
+    node.querySelector('button').onclick=()=>void showRecords(node,key);
+  }
+}
+
 function render() {
   clearNotes();
   stopSafe();
@@ -2460,7 +2583,7 @@ function render() {
       pilotSummary=null;
       main.querySelector('.ct-metrics')?.insertAdjacentHTML('afterend',meshSummary());
     }
-    mountPilot({root:main.querySelector('[data-pilot-root]'),rpc,nav,mesh:refreshMesh});
+    mountPilot({root:main.querySelector('[data-pilot-root]'),rpc,nav,mesh:refreshMesh,unavailable:!!state.nativeSite});
     initMotion();
     return;
   }
@@ -2501,16 +2624,24 @@ function render() {
       head('Local applications', 'Ecosystem', 'One wallet for every app on the Orethium devnet.') +
       '<div class="suite-callout">'+a('/suite','Network pulse & new tools','arrow-up-right','btn primary')+a('/downloads','Downloads','download','btn compact')+'</div>'+cards(modules),
   };
+  if(state.nativeSite){
+    const directory=views.ecosystem;
+    const catalog=()=>directory()+recordCards();
+    Object.assign(views,{apps:catalog,ecosystem:catalog});
+    for(const key of Object.keys(ledgerLists))views[key]=()=>recordPage(key);
+  }
   const name = route(),
     view = Object.hasOwn(views, name)
       ? views[name]
       : () => empty('compass', 'Page not found', a('/', 'Go home', 'arrow-right', 'textlink'));
   main.innerHTML = `<div class="wrap ${name ? 'inner' : 'overview'}">${view()}${contextHelp(name)}</div>`;
+  const list=main.querySelector('[data-native-list]');
+  if(list&&state.nativeSite&&Object.hasOwn(ledgerLists,name))void showRecords(list,name);
   if(!state.readOnly){
     const header=main.querySelector('.ex-header');
-    header?.insertAdjacentHTML('afterend',networkPicker(false)+operatorLinks());
+    header?.insertAdjacentHTML('afterend',networkPicker(false,nativeTestnet())+operatorLinks());
     const history=main.querySelector('[data-history]');
-    if(history)mountPilot({root:history,rpc,nav,devnet:true});
+    if(history)mountPilot({root:history,rpc,nav,devnet:!state.nativeSite,standalone:!!state.nativeSite,native:state.nativeSite?{genesis:state.blocks[0].hash,network:state.network,seats:seatCount(),firstHandoff:state.firstHandoff,replay}:undefined});
     if(['/operations/speed','/lab'].includes(location.pathname))header?.insertAdjacentHTML('afterend',landingNetwork());
     refreshLanding();
   }
@@ -2575,6 +2706,7 @@ function ensureWallet() {
   if (!wallet) throw Error('Open and unlock your wallet first.');
 }
 function review(draft) {
+  requireReceiptVerifier();
   const action=draft;
   ensureWallet();
   if (action.to !== undefined && !validAddress(action.to))
@@ -2614,6 +2746,7 @@ function review(draft) {
 // Session lifetime is limited to the visible mining screen. The signing
 // worker receives a copy of the unlocked key once. It never accepts transfers.
 function beginMining(from){
+  requireReceiptVerifier();
   ensureWallet();
   if(miningSession || from!==me() || document.hidden || route()!=='mining' || modal.open || !online)
     throw Error('Check the selected account and network before starting.');
@@ -2714,7 +2847,7 @@ function beginMining(from){
       const block=await certifiedResult(ack,{txs},anchor,timeout);
       if(controller.signal.aborted)return null;
       await refreshState(timeout,block.height);
-      if(requireState().blocks[block.height]?.hash!==block.hash)throw Error('Missing certified history.');
+      if(requireState().blocks.find(b=>b.height===block.height)?.hash!==block.hash)throw Error('Missing certified history.');
       const after=requireState().accounts[from];
       if(!after||after.nonce!==tx.nonce||!Number.isSafeInteger(after.mined)||after.mined===undefined||after.mined<=before)
         throw Error('Check the updated mining balance.');
@@ -2743,13 +2876,16 @@ async function certifiedResult(ack,expected,anchor,signal){
   const [committee,block]=await Promise.all([
     rpc('committee',null,signal),rpc('block/'+ack.height,null,signal)
   ]);
+  requireReceiptVerifier();
   const pin=JSON.parse(localStorage.getItem(checkpointKey)??'null');
   if(!pin||pin.genesis!==anchor.genesis||pin.network!==anchor.network||
      committee.genesis?.network!==anchor.network||block?.height!==ack.height||
      (block.height===anchor.height+1&&block.prevHash!==anchor.tip)||
      !Array.isArray(block.txs)||block.txs.length!==ack.txs.length||
      block.txs.some((tx,i)=>tx.id!==ack.txs[i]?.id||tx.action?.network!==anchor.network))throw mismatch();
-  const verified=verifyTip(committee,block,anchor.genesis,ack.hash);
+  const verified=rotated(state)
+    ? await replay(committee,block,anchor.genesis,ack.hash,h=>rpc('block/'+h,null,signal),anchor)
+    : verifyTip(committee,block,anchor.genesis,ack.hash);
   if(verified.hybrid!==anchor.hybrid)throw mismatch();
   if(expected.txs){
     if(block.txs.length!==expected.txs.length||expected.txs.some((signed,i)=>{
@@ -2766,6 +2902,7 @@ async function certifiedResult(ack,expected,anchor,signal){
 // Once dispatch starts, cancellation cannot guarantee that no debit occurred.
 // Preserve the original signed IDs, including after a failed certificate read.
 async function submitReviewed(txs,operation='submit',to){
+  requireReceiptVerifier();
   const anchor={network:requireState().network,genesis:requireState().blocks[0].hash,tip:requireState().blocks.at(-1).hash,
     height:requireState().height,hybrid:hybridNetwork()};
   const expected=operation==='submit'?{txs}:operation==='faucet'?{to}:{};
@@ -2811,7 +2948,7 @@ async function receipt(b) {
   popup(
     'Finalized',
     (stale?'<p role="alert">Payment history is catching up. This block finalized. Do not submit again.</p>':'')+
-    `<div class="done">${icon('circle-check', 34)}<b>Block #${b.height}</b></div>${tx ? kv('Action', pretty(tx.action.type)) + kv(b.txs.length>1?'First transaction ID':'Transaction ID', copied(tx.id)) : ''}${b.txs.length>1?kv('Transactions finalized',b.txs.length):''}${kv('Validator votes', b.votes.length + ' / 4')}${payouts?payoutDetails(payouts,{kv,money,copied}):''}${tx?.action.type==='publish'?a('/media/'+tx.id,'Open publication','arrow-up-right','textlink'):''}${tx?.action.type==='createToken'?a('/tokens?asset='+tx.action.symbol,'View token','arrow-up-right','textlink'):''}<div class="actions">${btn('close', 'Done', 'check', 'btn primary')}${a('/explorer/' + (tx&&!(payouts&&b.txs.length>1) ? 'tx/' + tx.id : 'block/' + b.height), 'View record', 'arrow-up-right')}</div>`,
+    `<div class="done">${icon('circle-check', 34)}<b>Block #${b.height}</b></div>${tx ? kv('Action', pretty(tx.action.type)) + kv(b.txs.length>1?'First transaction ID':'Transaction ID', copied(tx.id)) : ''}${b.txs.length>1?kv('Transactions finalized',b.txs.length):''}${kv('Validator votes', b.votes.length + ' / '+seatCount())}${payouts?payoutDetails(payouts,{kv,money,copied}):''}${tx?.action.type==='publish'?a('/media/'+tx.id,'Open publication','arrow-up-right','textlink'):''}${tx?.action.type==='createToken'?a('/tokens?asset='+tx.action.symbol,'View token','arrow-up-right','textlink'):''}<div class="actions">${btn('close', 'Done', 'check', 'btn primary')}${a('/explorer/' + (tx&&!(payouts&&b.txs.length>1) ? 'tx/' + tx.id : 'block/' + b.height), 'View record', 'arrow-up-right')}</div>`,
   );
 }
 async function action(b) {
@@ -2821,7 +2958,7 @@ async function action(b) {
     const report=await checkCurrentCertificate();
     return popup('Certificate checked',
       '<div class="done">'+icon('shield-check',32)+'<b>'+(report.votes?report.signatures+' valid signatures':'Genesis verified')+'</b></div>'+
-      kv('Block','#'+requireState().height)+kv('Validator votes',report.votes+' / 4')+kv('Per vote',committeeLabel())+
+      kv('Block','#'+requireState().height)+kv('Validator votes',report.votes+' / '+seatCount())+kv('Per vote',committeeLabel())+
       kv('Block hash',copied(requireState().blocks.at(-1).hash,12))+
       '<p class="hint">Your browser checked the committee against the saved genesis and verified this block. Genesis has no votes. Complete state replay is available in the offline tools.</p>'+
       '<div class="actions">'+btn('close','Done','check','btn primary')+'</div>');
@@ -3022,6 +3159,7 @@ async function action(b) {
   }
   ensureWallet();
   if (k === 'confirm') {
+    requireReceiptVerifier();
     if (!pending || pending.from !== me() || (pending.tip&&pending.tip!==requireState().blocks.at(-1).hash)) throw Error('Review this action again.');
     const request=pending,key=wallet,controller=new AbortController();
     const signal=AbortSignal.any([controller.signal,AbortSignal.timeout(150000)]);
@@ -3481,6 +3619,7 @@ function subscribe() {
   const s = (eventStream = new WebSocket('ws://' + location.host + '/api/events'));
   s.onmessage = (event) => {
     const item = JSON.parse(event.data);
+    if (item.method==='oth_head' && item.params?.head?.tip===state?.blocks?.at(-1)?.hash) return;
     if (item.type !== 'ready' || item.tip !== state?.blocks?.at(-1)?.hash) refresh();
   };
   s.onclose = () => {

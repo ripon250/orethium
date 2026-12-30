@@ -227,14 +227,17 @@ test('hybrid authority is required through recovery, grants, and fee sponsorship
 
 test('hybrid committee, faucet and payment survive restart. Modified vote halves and downgrades fail', async () => {
   const dir = mkdtempDisposableSync(join(tmpdir(), 'oth-envelopes-'));
-  const opts = { dir: dir.path, port: 0, password: pass(), hybridValidators: true };
+  const suite = process.env.OTH_RUST_VALIDATOR===undefined ? 3 : 4;
+  const owner = generateEnvelopeWallet(suite);
+  const opts = { dir: dir.path, port: 0, password: pass(), hybridValidators: suite };
   let app;
   try {
+    if (suite===4) await assert.rejects(start({...opts,dir:join(dir.path,'old'),hybridValidators:true}),/encrypted suite 04 committee/);
     app = await start(opts);
     const rpc = new Orethium(app.url);
     const { keys } = await rpc.request('committee'),
       trusted = committee(keys);
-    assert.deepEqual(keys.map(keyVersion), [3, 3, 3, 3]);
+    assert.deepEqual(keys.map(keyVersion), [suite,suite,suite,suite]);
     assert.throws(() => committee([keys[0], keys[1], keys[2], treasury.publicKey]));
     const bad = decode(keys[0]);
     decode(keys[1]).copy(bad, 1, 1, 1953);
@@ -251,7 +254,7 @@ test('hybrid committee, faucet and payment survive restart. Modified vote halves
     const snap = await rpc.request('snapshot'),
       pin = snap.blocks[0].hash;
     assert.equal(snap.blocks[1].txs[0].publicKey.includes(owner.publicKey), false);
-    assert.equal(keyVersion(snap.blocks[1].txs[0].publicKey), 3);
+    assert.equal(keyVersion(snap.blocks[1].txs[0].publicKey), suite);
     assert.equal(snap.blocks[2].votes.length, 4);
     verifySnapshot(snap, pin);
     const checkTip=(b)=>verifyTip(snap,b,pin,snap.tip);

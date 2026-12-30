@@ -42,7 +42,7 @@ public final class MinerActivity extends Activity {
     private final ProofRelay relay = new ProofRelay();
 
     // The WebView never gets general networking. The only caller is the
-    // pinned local document. Accept a token and optionally one solo proof.
+    // pinned local document. Accept only status reads, tokens and solo proofs.
     private final class ProofRelay {
         private final ExecutorService executor = Executors.newSingleThreadExecutor();
         private volatile boolean active;
@@ -75,31 +75,38 @@ public final class MinerActivity extends Activity {
             String reply = "";
             HttpURLConnection http = null;
             try {
-                JSONObject input = new JSONObject(body);
-                String token = input.getString("token");
-                if (!token.matches("[a-f0-9]{64}")) throw new IOException();
-                JSONObject clean = new JSONObject().put("token",token);
-                if (input.length() == 4) {
-                    clean.put("nonce",number(input,"nonce",1,9007199254740991L));
-                    clean.put("epoch",number(input,"epoch",0,9007199254740991L));
-                    clean.put("solution",number(input,"solution",0,4294967295L));
-                } else if (input.length() != 1) throw new IOException();
-                byte[] encoded = clean.toString().getBytes(StandardCharsets.UTF_8);
-                URL target = new URL("http://127.0.0.1:" + port + "/api/mining/worker");
+                boolean status = "{\"status\":true}".equals(body);
+                byte[] encoded = new byte[0];
+                if (!status) {
+                    JSONObject input = new JSONObject(body);
+                    String token = input.getString("token");
+                    if (!token.matches("[a-f0-9]{64}")) throw new IOException();
+                    JSONObject clean = new JSONObject().put("token",token);
+                    if (input.length() == 4) {
+                        clean.put("nonce",number(input,"nonce",1,9007199254740991L));
+                        clean.put("epoch",number(input,"epoch",0,9007199254740991L));
+                        clean.put("solution",number(input,"solution",0,4294967295L));
+                    } else if (input.length() != 1) throw new IOException();
+                    encoded = clean.toString().getBytes(StandardCharsets.UTF_8);
+                }
+                String path = status ? "/api/status" : "/api/mining/worker";
+                URL target = new URL("http://127.0.0.1:" + port + path);
                 http = (HttpURLConnection)target.openConnection(Proxy.NO_PROXY);
                 http.setInstanceFollowRedirects(false);
                 http.setUseCaches(false);
                 http.setConnectTimeout(3000);
                 http.setReadTimeout(4000);
-                http.setRequestMethod("POST");
-                http.setDoOutput(true);
-                http.setRequestProperty("Content-Type","application/json");
-                http.setFixedLengthStreamingMode(encoded.length);
+                http.setRequestMethod(status ? "GET" : "POST");
+                if (!status) {
+                    http.setDoOutput(true);
+                    http.setRequestProperty("Content-Type","application/json");
+                    http.setFixedLengthStreamingMode(encoded.length);
+                }
                 synchronized (this) {
                     if (!active || id != current) return;
                     connection = http;
                 }
-                try (OutputStream out = http.getOutputStream()) {
+                if (!status) try (OutputStream out = http.getOutputStream()) {
                     if (!active || id != current) return;
                     out.write(encoded);
                 }
@@ -111,7 +118,7 @@ public final class MinerActivity extends Activity {
                     byte[] chunk = new byte[512];
                     int count;
                     while ((count = in.read(chunk)) != -1) {
-                        if (!active || id != current || bytes.size() + count > 4096) throw new IOException();
+                        if (!active || id != current || bytes.size() + count > (status ? 32768 : 4096)) throw new IOException();
                         bytes.write(chunk,0,count);
                     }
                     reply = bytes.toString("UTF-8");

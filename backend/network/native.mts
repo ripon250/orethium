@@ -77,12 +77,38 @@ export function nativeProcess(mode:'replica'|'rpc',pin:string,ports='',onFatal=(
   return {exchange,close:()=>stop('Native process closed')};
 }
 
+// A disposable isolated server may launch its pinned verifier once, before
+// reading operator credentials. Revocation is mandatory even on startup error.
+// An already running process can never substitute an external verifier channel.
+let isolated:{pin:string;proc:ReturnType<typeof nativeProcess>;lost?:()=>void}|undefined;
+export function reserveIsolatedReplica(pin:string) {
+  const permission=process.permission;
+  // Some supported Node declarations predate runtime permission revocation.
+  // Narrow from the actual object before spawning the verifier.
+  if (isolated || process.env.OTH_RUST_VALIDATOR!=='1' || !permission ||
+      !permission.has('child') || !('drop' in permission) || typeof permission.drop!=='function')
+    throw Error('Isolated native launch requires revocable child permission');
+  try {
+    const proc=nativeProcess('replica',pin,'',()=>isolated?.lost?.());
+    isolated={pin,proc};
+  } finally {permission.drop('child');}
+  check(!permission.has('child'),'Failed to revoke child permission');
+}
 export async function nativeValidator(genesis:object,first:Block,readBlock:(height:number)=>Block,tip:Block,onFatal:()=>void) {
-  const proc=nativeProcess('replica',first.hash,'',onFatal);
+  if(isolated) {
+    check(!isolated.lost && isolated.pin===first.hash && process.permission &&
+      !process.permission.has('child'),'Isolated replica identity or permission mismatch');
+    isolated.lost=onFatal;
+  }
+  const proc=isolated?.proc??nativeProcess('replica',first.hash,'',onFatal);
   async function accept(request:object,expected:Block){
     const r=await proc.exchange(request);
-    check(r?.ok===true && r.genesis===first.hash && r.height===expected.height &&
-      r.tip===expected.hash && r.stateRoot===expected.stateRoot,'Rust rejected certificate or state root');
+    // Expose the verification stage only. Never echo untrusted response data.
+    check(r?.ok===true, expected.height===0 ? 'Rust rejected genesis enrollment' : 'Rust rejected certified block');
+    check(r.genesis===first.hash,'Rust replica genesis mismatch');
+    check(r.height===expected.height,'Rust replica height mismatch');
+    check(r.tip===expected.hash,'Rust replica tip mismatch');
+    check(r.stateRoot===expected.stateRoot,'Rust replica state root mismatch');
   }
   const commit=(block:Block)=>accept({op:'commit',block},block);
   try{

@@ -27,7 +27,7 @@ if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK digest
 if($LASTEXITCODE -ne 0){throw 'Invalid APK alignment'}
 $metadata=& "$BuildTools/aapt.exe" dump badging $apkPath
 if($LASTEXITCODE -ne 0 -or
-   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='23' versionName='0\.11\.0' ")) -or
+   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='30' versionName='0\.11\.0' ")) -or
    !($metadata -ceq "sdkVersion:'28'") -or !($metadata -ceq "targetSdkVersion:'36'") -or
    ($metadata -match '^application-(debuggable|testOnly)')){throw 'Unexpected APK identity, SDK or flags'}
 $permission=if($Name -eq 'localwallet'){'USE_BIOMETRIC'}else{'INTERNET'}
@@ -43,6 +43,24 @@ $signers=@($proof -match '^Signer #\d+ certificate SHA-256 digest:')
 if($signers.Count -ne 1 -or $signers[0] -ne "Signer #1 certificate SHA-256 digest: $CertificateSha256"){
     throw 'Unexpected APK certificate'
 }
+# Check the effective packaged manifest independently of the source and signing tool.
+$tree=& "$BuildTools/aapt.exe" dump xmltree $apkPath AndroidManifest.xml
+if($LASTEXITCODE -ne 0 -or
+   @($tree -cmatch '^\s*E: application ').Count -ne 1 -or
+   @($tree -cmatch '^\s*E: activity ').Count -ne 1 -or
+   @($tree -cmatch '^\s*E: intent-filter ').Count -ne 1 -or
+   @($tree -cmatch '^\s*E: action ').Count -ne 1 -or
+   @($tree -cmatch '^\s*E: category ').Count -ne 1 -or
+   ($tree -cmatch '^\s*E: (instrumentation|provider|receiver|service|activity-alias|data) ') -or
+   !($tree -cmatch 'A: android:allowBackup\(0x01010280\)=\(type 0x12\)0x0$') -or
+   !($tree -cmatch 'A: android:usesCleartextTraffic\(0x010104ec\)=\(type 0x12\)0x0$') -or
+   ($tree -cmatch 'A: android:(debuggable|testOnly|allowBackup|usesCleartextTraffic)\(.*\)=\(type 0x12\)0xffffffff$')){
+    throw 'Unexpected installed package component or manifest policy'
+}
+$activity=if($Name -eq 'phoneminer'){'MinerActivity'}else{'MainActivity'}
+if(!($metadata -cmatch ("^launchable-activity: name='"+[regex]::Escape("$package.$activity")+"' "))){
+    throw 'Unexpected Android launcher'
+}
 if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK changed during verification'}
 
 function Invoke-Device([string[]]$Arguments) {
@@ -56,13 +74,22 @@ function Read-Property([string]$Property){
     return ([string]($lines -join '')).Trim()
 }
 if((Invoke-Device @('get-state')) -cne 'device'){throw 'Device is not authorized'}
+function Read-BootId {
+    $boot=@(Invoke-Device @('shell','cat','/proc/sys/kernel/random/boot_id'))
+    if($boot.Count -ne 1 -or $boot[0] -cnotmatch '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$'){
+        throw 'Cannot verify boot continuity'
+    }
+    return $boot[0]
+}
+$bootId=Read-BootId
 $api=Read-Property 'ro.build.version.sdk'
 $abi=Read-Property 'ro.product.cpu.abi'
 $qemu=Read-Property 'ro.kernel.qemu'
+$emulatorBoot=Read-Property 'ro.boot.qemu'
 $patchDate=$null
 if($api -cnotmatch '^[0-9]{2,3}$' -or [int]$api -lt 28){throw 'Unsupported Android SDK'}
 if($Mode -eq 'Physical'){
-    if($qemu -notin '','0' -or $abi -cne 'arm64-v8a' -or [int]$api -lt 30 -or
+    if($qemu -notin '','0' -or $emulatorBoot -notin '','0' -or $abi -cne 'arm64-v8a' -or [int]$api -lt 30 -or
        (Read-Property 'ro.build.type') -cne 'user' -or (Read-Property 'ro.debuggable') -cne '0' -or
        (Read-Property 'ro.boot.verifiedbootstate') -cne 'green' -or (Read-Property 'ro.boot.flash.locked') -cne '1' -or
        (Read-Property 'ro.boot.vbmeta.device_state') -cne 'locked' -or (Read-Property 'ro.secure') -cne '1' -or
@@ -84,12 +111,13 @@ function Confirm-Installation {
         throw 'Require a monolithic installed APK'
     }
     $installed=$Matches[1]
-    $hash=Invoke-Device @('shell','sha256sum',$installed)
-    if($hash -notmatch ('^'+$InputSha256+'\s+')){throw 'Installed APK bytes do not match'}
+    $hash=@(Invoke-Device @('shell','sha256sum',$installed))
+    if($hash.Count -ne 1 -or $hash[0] -notmatch ('^'+$InputSha256+'\s+'+[regex]::Escape($installed)+'$')){throw 'Installed APK bytes do not match'}
 }
 Confirm-Installation
 $hardware='not-run'
 if($Mode -eq 'Physical' -and $Name -eq 'localwallet'){
+    # Keep the same OS boot and installation through both operations.
     $challenge=[Convert]::ToHexString([Security.Cryptography.RandomNumberGenerator]::GetBytes(6))
     $timer=[Diagnostics.Stopwatch]::StartNew()
     $start=Invoke-Device @('shell','am','start','-W','-n',"$package/.MainActivity",'-a',
@@ -97,12 +125,15 @@ if($Mode -eq 'Physical' -and $Name -eq 'localwallet'){
     if(!($start -match '^Status: ok$')){throw 'Could not open the isolated device check'}
     $reply=Read-Host 'Approve both test operations on the phone. Enter only the 12-character completion code shown after success'
     if($timer.Elapsed.TotalSeconds -gt 180 -or $reply -cne $challenge){throw 'No matching device completion code within three minutes'}
-    Confirm-Installation
     $hardware='operator-confirmed-round-trip'
 }
+Confirm-Installation
+if((Read-BootId) -cne $bootId){throw 'Device restarted or changed during qualification'}
+if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK changed during qualification'}
 [pscustomobject]@{
-    Build=23; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
+    Build=30; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
     InstalledApkSha256=$InputSha256; CertificateSha256=$CertificateSha256
     DevelopmentCertificate=$development; HardwareCheck=$hardware
+    BootContinuityChecked=$true; InstalledApkRechecked=$true; ManifestPolicyChecked=$true
     SecurityPatch=$patchDate; RemoteAttestation=$false; CheckedUtc=[datetime]::UtcNow.ToString('o')
 }

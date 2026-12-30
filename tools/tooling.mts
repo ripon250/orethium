@@ -147,6 +147,7 @@ const targets = [
   'tools/monitor.mjs',
   'tools/motion-check.mjs',
   'tools/native-check.mjs',
+  'tools/build-space.mjs',
   'tools/native-rate.mjs',
   'tools/native-rpc.mjs',
   'tools/payouts-ui.mjs',

@@ -1,3 +1,42 @@
+# Build 24 local candidate
+
+## Build 30 measurement procedure
+
+Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-30.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
+
+~~~powershell
+node tools/native-rate.mjs PATH_TO_VERIFIED_BINARY 32 --size=32 --pipeline
+node rust/operator-interop.mjs PATH_TO_VERIFIED_BINARY --stake --soak
+node rust/operator-interop.mjs PATH_TO_VERIFIED_BINARY --stake --soak --seven
+~~~
+
+
+## Build 25 measurements
+
+Compare two separately authenticated binaries using the same copy of tools/native-rate.mjs and the same host. Run each against fresh disposable validators. Record CPU load and repeat in alternating order before drawing capacity conclusions.
+
+~~~sh
+node tools/native-rate.mjs PATH_TO_OTH 64
+node tools/native-rate.mjs PATH_TO_OTH 64 --pipeline
+node tools/native-rate.mjs PATH_TO_OTH 1800 --soak --size=8 --multi --four
+~~~
+
+Use stats.wallTps for signed payments per second. Record replayMs, p95ReceiptMs, p99ReceiptMs and journalBytes separately. The paced run waits a second between eight-payment blocks. It demonstrates continuity under a moderate load. One logical transaction counts once regardless of the number of outputs. Local results cannot establish public-network performance.
+
+
+The [Build 24 guide](docs/BUILD-24.md) documents a native benchmark including leader discovery, signing, transfer submission and confirmation checks on each local seat. Compare stats.wallTps for the same block size, seats and signer setup. Independent replay is required after timing. The measurements below refer to earlier application releases and use different timing boundaries.
+
+### Local Build 24 pipeline run
+
+One Windows host, one payer and recipient, 32 individually signed transfers per block. One warmup, then 256 measured blocks per committee. Each transaction and vote required both Suite 04 signatures. Wall time includes getting the next leader, preparing every payment, submission and cross-checking all recipient balances and heads. The final independent replay occurs outside the timer. The Rust executable was built before the final browser-only navigation typing correction. These runs use the synthetic benchmark signer and do not measure an end-user mobile wallet or a wide-area network.
+
+| Validators | Payments | Elapsed | Wall TPS | P95 submit to receipt | Journal per seat |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4 | 8,192 | 72.793 s | 112.54 | 389.08 ms | 346.44 MiB |
+| 7 | 8,192 | 93.020 s | 88.07 | 502.00 ms | 375.01 MiB |
+
+The shipped Build 23 ZIP used 654.65 and 683.22 MiB per seat for the same number of 32-transfer blocks. Its earlier timer excluded leader discovery and account reconciliation. Use a fresh identical control before attributing a speedup. A short 24-block control without pipelining returned 85.21 and 63.94 wall TPS on Build 23 and 75.86 and 78.31 on the Build 24 candidate. The four-seat non-pipelined result fell in that short trial. All measurements are workload dependent. Neither grouped credits nor votes count as transfers.
+
 # Orethium 0.11.0 performance report
 
 ## Current local measurements

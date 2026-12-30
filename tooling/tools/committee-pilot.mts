@@ -36,8 +36,8 @@ function rejectInvalidCertificates(keys:unknown[],block:{votes:{id:number,signat
 
 /** The callback receives test wallets and public endpoints only. No validator
  * password, signer, or filesystem access is passed to the application. */
-export async function runCommitteePilot({onFounderOffline=undefined}:{onFounderOffline?:(context:OfflineContext)=>Promise<object>}={}) {
-  const {peers,base,host,command,enroll,start,stop,query,converge,close}=standaloneDrill({count:7,privateMode:true});
+export async function runCommitteePilot({onFounderOffline=undefined,nativeReplica=false}:{nativeReplica?:boolean;onFounderOffline?:(context:OfflineContext)=>Promise<object>}={}) {
+  const {peers,base,host,command,enroll,start,stop,query,converge,close}=standaloneDrill({count:7,privateMode:true,nativeReplica});
   try {
     const treasury=generateFastWallet(),wallet=generateFastWallet(),payer=generateFastWallet();
     const recipient=generateFastWallet().address;

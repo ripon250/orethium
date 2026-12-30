@@ -376,21 +376,31 @@ export function qr(data:string) {
 
 // Browser-side certificate verification against a local genesis pin. This is a
 // bounded light check. It does not execute ledger state transitions.
-export function verifyTip({keys,genesis}:{keys:string[];genesis:API.LedgerState},block:API.Block,pin:string,head:string) {
-  const domain='ORETHIUM/LOCAL-QUORUM/1/';
-  const digest=(name:string,value:unknown)=>hex(sha3_256(enc(domain+name+'\0'+canonical(value)))).toLowerCase();
-  const check=(ok:unknown)=>{if(!ok)throw Error('Block certificate does not match the pinned network.')};
-  const raw:(key:string)=>Uint8Array=value=>{
-    check(typeof value==='string' && value.length<=51968);
-    const bytes=bin(value);check(b64(bytes)===value);
-    return bytes;
-  };
-  check(Array.isArray(keys)&&[4,7].includes(keys.length)&&new Set(keys).size===keys.length);
+type Enrollment={keys:string[];genesis:API.LedgerState};
+const domain='ORETHIUM/LOCAL-QUORUM/1/';
+const digest=(name:string,value:unknown)=>hex(sha3_256(enc(domain+name+'\0'+canonical(value)))).toLowerCase();
+function assertProof(ok:unknown):asserts ok {
+  if(!ok)throw Error('Block certificate does not match the pinned network.');
+}
+function raw(value:string){
+  assertProof(typeof value==='string' && value.length<=51968);
+  const bytes=bin(value);
+  assertProof(b64(bytes)===value);
+  return bytes;
+}
+function enroll({keys,genesis}:Enrollment,pin:string){
+  assertProof(Array.isArray(keys)&&[4,7].includes(keys.length)&&new Set(keys).size===keys.length);
   const first={height:0,prevHash:'0'.repeat(64),timestamp:genesis.timestamp,stateRoot:digest('STATE',genesis),txs:[]};
-  check(digest('GENESIS',{block:first,keys})===pin && canonical(keys)===canonical(genesis.validatorKeys));
-  check(block.hash===head);
+  assertProof(digest('GENESIS',{block:first,keys})===pin && canonical(keys)===canonical(genesis.validatorKeys));
+  if(keys.length===7)assertProof(genesis.profile==='testnet'&&raw(keys[0])[0]===FAST);
+  return first;
+}
+
+// No caller-supplied successor key can enter this verifier directly. Only
+// genesis enrollment and the in-memory, linked replay below select a roster.
+function verifyCertificate(keys:string[],block:API.Block,pin:string,head:string,first:ReturnType<typeof enroll>){
+  assertProof(block.hash===head);
   const tag=raw(keys[0])[0];
-  if(keys.length===7)check(genesis.profile==='testnet'&&tag===FAST);
   const hybrid=isHybrid(tag);
   const distinct=[new Set(),new Set()];
   const parsed=keys.map(key=>{
@@ -400,26 +410,156 @@ export function verifyTip({keys,genesis}:{keys:string[];genesis:API.LedgerState}
       parts.forEach((part,i)=>distinct[i].add(b64(part)));
       return parts;
     }
-    check(bytes.length===prefix.length+1952 && prefix.every((byte,i)=>bytes[i]===byte));
+    assertProof(bytes.length===prefix.length+1952 && prefix.every((byte,i)=>bytes[i]===byte));
     return [bytes.subarray(prefix.length)];
   });
-  if(hybrid)check(distinct.every(set=>set.size===keys.length));
+  if(hybrid)assertProof(distinct.every(set=>set.size===keys.length));
   const {votes,hash,...body}=block;
   if(block.height===0){
-    check(pin===hash && canonical(body)===canonical(first)&&Array.isArray(votes)&&votes.length===0);
+    assertProof(pin===hash && canonical(body)===canonical(first)&&Array.isArray(votes)&&votes.length===0);
     return {hybrid,votes:0,signatures:0};
   }
-  check(Number.isSafeInteger(block.height)&&block.height>0&&digest('BLOCK',body)===hash);
-  check(Array.isArray(votes) && votes.length>=(keys.length===7?5:3) && votes.length<=keys.length);
+  assertProof(Number.isSafeInteger(block.height)&&block.height>0&&digest('BLOCK',body)===hash);
+  assertProof(Array.isArray(votes) && votes.length>=(keys.length===7?5:3) && votes.length<=keys.length);
   const seen=new Set();
   for(const {id,signature} of votes) {
-    check(Number.isInteger(id)&&id>=1&&id<=keys.length&&!seen.has(id));
+    assertProof(Number.isInteger(id)&&id>=1&&id<=keys.length&&!seen.has(id));
     seen.add(id);
     const bytes=raw(signature);
     const proofs=hybrid?parseEnvelope(bytes,'signature',tag).parts:[bytes];
     const message=enc(domain+'VOTE\0'+id+'\0'+hash);
-    check(proofs[0].length===3309&&dsa.verify(proofs[0],message,parsed[id-1][0]));
-    if(hybrid)check((tag===FAST ? fast:slh).verify(proofs[1],message,parsed[id-1][1]));
+    assertProof(proofs[0].length===3309&&dsa.verify(proofs[0],message,parsed[id-1][0]));
+    if(hybrid)assertProof((tag===FAST ? fast:slh).verify(proofs[1],message,parsed[id-1][1]));
   }
   return {hybrid,votes:seen.size,signatures:seen.size*(hybrid?2:1)};
+}
+
+export function verifyTip(committee:Enrollment,block:API.Block,pin:string,head:string) {
+  assertProof(!Object.hasOwn(block,'handoff'));
+  return verifyCertificate(committee.keys,block,pin,head,enroll(committee,pin));
+}
+
+type Roster={keys:string[];commitment:string;retained?:number[];operatorCheckins?:true};
+type Epoch={height:number;roster:Roster};
+type NativeBlock=API.Block & {handoff?:Roster};
+type Cursor={height:number;tip:string};
+const validDigest=(value:string)=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
+const exactFields=(data:object,allowed:string[])=>Object.keys(data).every(k=>allowed.includes(k));
+
+// Match execution::OperatorHistory. A continuing seat must keep both of
+// its component keys in that seat. A retired component cannot return.
+function operatorHistory(genesis:API.LedgerState,epochs:Epoch[]){
+  const used=[new Set<string>(),new Set<string>()];
+  const commitments=new Set<string>();
+  let previous:string[]=[],attendance=false;
+  function include(keys:string[],retained:number[]){
+    assertProof(Array.isArray(keys)&&keys.length===genesis.validatorKeys.length);
+    for(const [i,key] of keys.entries()){
+      assertProof(typeof key==='string'&&key.length<=2700);
+      const same=key===previous[i];
+      assertProof(retained.includes(i+1)===same);
+      if(same)continue;
+      const bytes=raw(key);
+      const {parts}=parseEnvelope(bytes,'publicKey',FAST);
+      assertProof(encodeAddress(base32(hash('address',bytes)))!==genesis.treasury);
+      parts.forEach((part,index)=>{
+        const id=b64(part);
+        assertProof(!used[index].has(id));
+        used[index].add(id);
+      });
+    }
+    previous=keys;
+  }
+  function rotate(next:Roster){
+    assertProof(next&&typeof next==='object'&&exactFields(next,['commitment','keys','operatorCheckins','retained']));
+    assertProof(validDigest(next.commitment)&&commitments.size<64&&!commitments.has(next.commitment));
+    const retained=next.retained??[];
+    if(Object.hasOwn(next,'retained')){
+      assertProof(Array.isArray(next.retained)&&retained.length>0&&retained.length<previous.length);
+      assertProof(retained.every((n,i)=>Number.isInteger(n)&&n>=1&&n<=previous.length&&(!i||retained[i-1]<n)));
+    }
+    if(Object.hasOwn(next,'operatorCheckins'))assertProof(next.operatorCheckins===true);
+    assertProof(next.operatorCheckins===true||(!attendance&&retained.length===0));
+    include(next.keys,retained);
+    commitments.add(next.commitment);
+    attendance=!!next.operatorCheckins;
+  }
+  include(genesis.validatorKeys,[]);
+  for(const epoch of epochs)rotate(epoch.roster);
+  return {rotate,keys:()=>previous};
+}
+
+function checkNativeBlock(b:NativeBlock,height:number,network:string){
+  assertProof(b&&exactFields(b,['height','timestamp','hash','prevHash','stateRoot','txs','votes','handoff']));
+  assertProof(b.height===height&&validDigest(b.prevHash)&&validDigest(b.stateRoot)&&validDigest(b.hash));
+  assertProof(Number.isSafeInteger(b.timestamp)&&b.timestamp>=0&&b.timestamp<Number.MAX_SAFE_INTEGER-365*86400000);
+  assertProof(Array.isArray(b.txs)&&b.txs.length<=4096&&b.txs.every(tx=>tx.action?.network===network));
+  assertProof(Array.isArray(b.votes)&&b.votes.length<=7&&b.votes.every(v=>exactFields(v,['id','signature'])));
+  if(Object.hasOwn(b,'handoff'))assertProof(b.height>0&&b.txs.length===0&&!!b.handoff);
+}
+
+// The certified block authorizes successors for height + 1. Replay every
+// intervening link with the outgoing committee. Cache only public commitments
+// and signed rosters, never provider-selected keys or a persisted cache.
+export function nativeCertificateVerifier(){
+  const windowSize=131072;
+  let chain:{pin:string;height:number;time:number;hashes:Map<number,string>;epochs:Epoch[]}|undefined;
+  /** @param {{height:number,tip:string}=} previous @param {unknown=} expected */
+  return async function verify(
+    metadata:Enrollment,block:NativeBlock,pin:string,head:string,
+    load:(height:number)=>Promise<NativeBlock>,previous:Cursor|undefined=undefined,expected:unknown=undefined
+  ){
+    const {genesis,keys}=structuredClone(metadata);
+    const first=enroll({genesis,keys},pin);
+    const target=structuredClone(block);
+    const height=target.height;
+    assertProof(Number.isSafeInteger(height)&&height>=0&&target.hash===head);
+    assertProof(genesis.timestamp===0&&genesis.height===0&&validDigest(genesis.network)&&validAddress(genesis.treasury));
+    assertProof(!Object.hasOwn(genesis,'operators')&&(!chain||chain.pin===pin));
+    const cached=chain;
+    const start=cached?.height??0;
+    const epochs:Epoch[]=cached?.epochs.slice()??[];
+    const operators=operatorHistory(genesis,epochs);
+    const hashes=cached?.hashes??new Map<number,string>([[0,pin]]);
+    const pending=new Map<number,string>();
+    const match=(at:number)=>pending.get(at)??hashes.get(at);
+    checkNativeBlock(target,height,genesis.network);
+    let proof,time=cached?.time??0;
+    if(height<=start){
+      // Historical reads must match the chain already authenticated. Even on
+      // a cache hit, independently verify this response's exact vote set.
+      assertProof(match(height)===head);
+      const active=epochs.filter(e=>e.height<height).at(-1)?.roster.keys??keys;
+      proof=verifyCertificate(active,target,pin,head,first);
+    }else{
+      assertProof(height-start<=windowSize);
+      for(let h=start+1;h<=height;h++){
+        const b=h===height?target:await load(h);
+        checkNativeBlock(b,h,genesis.network);
+        assertProof(b.prevHash===match(h-1)&&b.timestamp>time);
+        proof=verifyCertificate(operators.keys(),b,pin,b.hash,first);
+        assertProof(proof.hybrid);
+        if(b.handoff){
+          const roster=structuredClone(b.handoff);
+          operators.rotate(roster);
+          epochs.push({height:h,roster});
+        }
+        time=b.timestamp;
+        pending.set(h,b.hash);
+      }
+    }
+    assertProof(proof?.hybrid&&(!previous||match(previous.height)===previous.tip));
+    const accepted=epochs.filter(e=>e.height<=height);
+    if(expected!==undefined)assertProof(canonical(accepted)===canonical(expected));
+    if(height>start){
+      // Reject racing extensions. No keys or partial results survive failure.
+      assertProof(chain===cached);
+      for(const [h,digest] of pending){
+        hashes.set(h,digest);
+        if(h>windowSize)hashes.delete(h-windowSize);
+      }
+      chain={pin,height,time,hashes,epochs};
+    }
+    return {...proof,epochs:structuredClone(accepted)};
+  };
 }

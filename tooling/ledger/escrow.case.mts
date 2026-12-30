@@ -7,9 +7,11 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {
   applyBlock, applyBlockAsync, checkSupply, createDevGenesis, DAY,
-  generateWallet, signTx, UNIT,
+  generateFastWallet, generateWallet, signTx, UNIT,
 } from './index.mjs';
 import {checkEscrows} from './escrow.mjs';
+import {openVault} from '../services/vault.mjs';
+import {randomBytes} from 'node:crypto';
 import {openMesh} from '../network/mesh.mjs';
 
 const [bank,sender,recipient,other] = Array.from({length:4},generateWallet);
@@ -114,12 +116,14 @@ test('escrow checks signatures, network binding, spending policy, dates and atom
 
 test('four validator journals replay a signed escrow after restart with unchanged funds and tip', async t => {
   const tmp = mkdtempDisposableSync(join(process.env.OTH_TEST_TMP || tmpdir(),'oth-escrow-'));
-  const options = {dir:tmp.path,genesis:(keys:string[])=>createDevGenesis(bank.address,keys)};
+  const bank=generateFastWallet(), recipient=generateFastWallet();
+  const vault=openVault(tmp.path,randomBytes(32).toString('hex'));
+  const options = {vault,hybridValidators:4,dir:tmp.path,genesis:(keys:string[])=>createDevGenesis(bank.address,keys)};
   let mesh:Awaited<ReturnType<typeof openMesh>>|undefined;
-  t.after(async()=>{await mesh?.close();tmp.remove();});
+  t.after(async()=>{await mesh?.close();vault.close();tmp.remove();});
   mesh = await openMesh(options);
   const now = Date.now();
-  const fundedLock = signed(mesh.state(),bank,{...lock,unlockAt:now+DAY,expiresAt:now+2*DAY});
+  const fundedLock = signed(mesh.state(),bank,{...lock,to:recipient.address,unlockAt:now+DAY,expiresAt:now+2*DAY});
   const block = await mesh.propose([fundedLock]);
   assert.equal(block.votes.length,4);
   const prior = mesh.state();

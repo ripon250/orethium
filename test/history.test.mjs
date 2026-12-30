@@ -6,7 +6,7 @@ import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomBytes} from 'node:crypto';
 import {DatabaseSync} from 'node:sqlite';
-import {createDevGenesis,generateWallet,generateFastWallet,signTx,signBatch,applyBlock} from '../ledger/index.mjs';
+import {createDevGenesis,generateFastWallet,signTx,signBatch,applyBlock} from '../ledger/index.mjs';
 import {openVault} from '../services/vault.mjs';
 import {recentPerformance} from '../services/settlements.mjs';
 import {openMesh} from '../network/mesh.mjs';
@@ -16,6 +16,10 @@ import {buildBlock,committee,verifyCertificate} from '../network/protocol.mjs';
 
 const temp=()=>mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-history-'));
 const pathFor=(dir,id)=>join(dir,'validator-'+id+'.sqlite');
+function enrollment(dir) {
+  const vault=openVault(dir,randomBytes(32).toString('hex'));
+  return {vault,hybridValidators:4,[Symbol.dispose]:()=>vault.close()};
+}
 function inspect(dir,id,fn) {
   const db=new DatabaseSync(pathFor(dir,id));
   try {return fn(db);} finally {db.close();}
@@ -23,8 +27,9 @@ function inspect(dir,id,fn) {
 
 test('bounded block windows, cold receipts and incremental recovery across checkpoints and archive outages',async()=>{
   using tmp=temp();
-  const dir=tmp.path,bank=generateWallet(),to=generateWallet().address;
-  const opts={dir,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:2,pruneEvery:3}};
+  const dir=tmp.path,bank=generateFastWallet(),to=generateFastWallet().address;
+  using setup=enrollment(dir);
+  const opts={dir,...setup,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:2,pruneEvery:3}};
   let net=await openMesh(opts);
   try {
     const list=Array.from({length:20},(_,i)=>signTx(bank,i+1,{type:'transfer',amount:1,to,network:net.state().network}));
@@ -69,11 +74,23 @@ test('bounded block windows, cold receipts and incremental recovery across check
       assert.equal(fixtureValue(db.prepare('PRAGMA auto_vacuum').get()).auto_vacuum,2);
       assert.equal(fixtureValue(db.prepare('SELECT count(*) AS n FROM pruned_hashes').get()).n,10);
     });
+    if(process.env.OTH_RUST_VALIDATOR==='1') {
+      // Changing a discarded interior hash leaves the immediate checkpoint
+      // predecessor intact. Only reconstruction from genesis catches this.
+      const patch=(hash)=>inspect(dir,4,db=>
+        db.prepare('UPDATE pruned_hashes SET hash=? WHERE height=1').run(hash));
+      assert.equal(patch(Buffer.alloc(32)).changes,1);
+      await assert.rejects(openMesh(opts),/divergent native replay archive/);
+      assert.equal(patch(Buffer.from(all[1].hash,'hex')).changes,1);
+    }
     // A checkpoint remains usable after turning off further pruning.
     net=await openMesh({...opts,history:{hotBlocks:1}});
     assert.deepEqual(net.state(),before);
     assert.deepEqual(net.blocks(),all);
     assert.deepEqual(net.historyStats().validators.map(v=>v.replayedBlocks),[12,12,2,1]);
+    if(process.env.OTH_RUST_VALIDATOR==='1') {
+      assert.deepEqual(net.status().map(v=>v.traffic.nativeReplayed),[12,12,12,12]);
+    }
     assert(net.historyStats().validators.every(v=>v.cachedBlocks===1));
     const pending=buildBlock(net.tip(),net.state(),[],net.tip().timestamp+1,applyBlock).block;
     await net.close();
@@ -90,8 +107,9 @@ test('bounded block windows, cold receipts and incremental recovery across check
 
 test('archive changes abort pruning even if every cached head still matches',async()=>{
   using tmp=temp();
-  const dir=tmp.path,bank=generateWallet();
-  const opts={dir,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:8,pruneEvery:2}};
+  const dir=tmp.path,bank=generateFastWallet();
+  using setup=enrollment(dir);
+  const opts={dir,...setup,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:8,pruneEvery:2}};
   const net=await openMesh(opts);
   try {
     const first=await net.propose([]);
@@ -110,8 +128,9 @@ test('archive changes abort pruning even if every cached head still matches',asy
 
 test('corrupt checkpoints, missing anchors and altered cold certificates fail closed',async()=>{
   using tmp=temp();
-  const dir=tmp.path,bank=generateWallet();
-  const opts={dir,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:1,pruneEvery:2}};
+  const dir=tmp.path,bank=generateFastWallet();
+  using setup=enrollment(dir);
+  const opts={dir,...setup,genesis:(keys)=>createDevGenesis(bank.address,keys),history:{hotBlocks:1,pruneEvery:2}};
   const net=await openMesh(opts);
   try {
     const block=await net.propose([]);
@@ -172,6 +191,9 @@ test('seven suite-04 validators retain full hybrid proofs in compact records and
     });
     net=await openMesh(opts);
     assert.deepEqual(net.tip(),second);
+    if(process.env.OTH_RUST_VALIDATOR==='1') {
+      assert(net.status().every(v=>v.traffic.nativeReplayed===2));
+    }
     assert.deepEqual(net.block(first.hash),first);
     assert.equal(net.account(to).balance,3);
   } finally {await net?.close();vault.close();}

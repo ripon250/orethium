@@ -11,6 +11,7 @@ import {FAST,isHybrid} from '../ledger/envelope.mjs';
 import {keyVersion} from '../ledger/signatures.mjs';
 import {initialize,initializePrivate,plan,approve,install,unlockServer} from './server-ceremony.mjs';
 import {OperatorJournal,exportArchive,auditArchive,mandate,successor,retire,adopt} from './operator-handoff.mjs';
+import {reserveIsolatedReplica} from './native.mjs';
 import {openStandalone} from './mesh-validator.mjs';
 import {CIPHER,GROUP,HOST} from '../transport/session.mjs';
 import {openQKD,qkdRequired} from '../transport/qkd.mjs';
@@ -171,11 +172,16 @@ async function serve(config:ReturnType<typeof unlockServer> & {qkd?:ReturnType<t
   process.once('SIGTERM',stop);
   // Keep the exclusive lock alive until process exit.
   process.once('exit',()=>{config.qkd?.close();guard.close();});
-  print({listening:true,id,api:'http://'+address,port:config.port,...binding,network,pin,validatorSuite,pid:process.pid});
+  print({listening:true,id,api:'http://'+address,port:config.port,...binding,network,pin,validatorSuite,pid:process.pid,childDenied:!!process.permission&&!process.permission.has('child')});
   await reconcile();
 }
 async function main() {
   const [mode,first,...args]=process.argv.slice(2);
+  if(args.at(-2)==='--isolated-replica') {
+    check(mode==='serve'||mode==='serve-private','Expected serve mode');
+    reserveIsolatedReplica(args.at(-1)!);
+    args.splice(-2);
+  }
   check(first,'See network/SERVERS.md or network/PRIVATE-HOSTS.md');
   const sizes=[4,7],fullSet=(n:number)=>sizes.includes(n);
   if (mode==='plan' && fullSet(args.length-1)) return print(plan(first,args[0],args.slice(1)));

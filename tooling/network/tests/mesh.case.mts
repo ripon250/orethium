@@ -5,18 +5,24 @@ import {existsSync,mkdtempDisposableSync,copyFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
 import {DatabaseSync} from 'node:sqlite';
-import {createDevGenesis,createGenesis,generateWallet,signTx,applyBlock,UNIT,checkSupply} from '../../ledger/index.mjs';
+import {randomBytes} from 'node:crypto';
+import {openVault} from '../../services/vault.mjs';
+import {createDevGenesis,createGenesis,generateFastWallet,generateWallet,signTx,applyBlock,UNIT,checkSupply} from '../../ledger/index.mjs';
 import {leaderOrder,EPOCH_LENGTH} from '../../ledger/economy.mjs';
 import {committee,verifyCertificate,buildBlock,execute,stateRoot} from '../protocol.mjs';
 import {Journal} from '../journal.mjs';
 import {openMesh} from '../mesh.mjs';
 
+const native=process.env.OTH_RUST_VALIDATOR==='1';
+const payer=native?generateFastWallet:generateWallet;
+
 async function setup(t: import('node:test').TestContext,{base=false}={}) {
   const tmp=mkdtempDisposableSync(join(process.env.OTH_TEST_TMP||tmpdir(),'oth-mesh-'));
-  const owner=generateWallet();
-  const opts={dir:tmp.path,genesis:base ? createGenesis(owner.address) : (keys:string[])=>createDevGenesis(owner.address,keys)};
+  const owner=payer();
+  const vault=native?openVault(tmp.path,randomBytes(32).toString('hex')):undefined;
+  const opts={dir:tmp.path,vault,hybridValidators:native?4:false,genesis:base && !native ? createGenesis(owner.address) : (keys:string[])=>createDevGenesis(owner.address,keys)};
   const result:{opts:typeof opts,owner:typeof owner,net?:Awaited<ReturnType<typeof openMesh>>}={opts,owner};
-  t.after(async()=>{await result.net?.close();tmp.remove();});
+  t.after(async()=>{await result.net?.close();vault?.close();tmp.remove();});
   result.net=await openMesh(opts);
   return result as Required<typeof result>;
 }
@@ -66,7 +72,9 @@ test('mesh • four independently signed voters, direct proposal forwarding, rep
   const stats=net.status().map(v=>v.traffic);
   // Includes the three rejected requests above. Only the four valid blocks
   // led to votes or persisted commits.
-  assert.equal(stats.reduce((sum,s)=>sum+s.forwarded,0),7);
+  // Suite 04 enters at the proposer directly. Other suites must relay every request.
+  assert.equal(stats.reduce((sum,s)=>sum+s.forwarded,0),native?0:7);
+  if(native)assert(stats.every(s=>s.nativeChecks===4));
   assert(stats.every(s=>s.proposals===1 && s.votes===4 && s.commits===3));
   let state=net.genesis();
   const keys=committee(net.publicKeys());
@@ -147,7 +155,7 @@ test('mesh • real delegation changes proposer order at the epoch boundary whil
 
 test('mesh • disjoint transactions run on validator threads with identical serial state',async t=>{
   const {net,owner}=await setup(t);
-  const fund=Array.from({length:8},()=>generateWallet());
+  const fund=Array.from({length:8},()=>payer());
   const installation=net.genesis();
   assert('network' in installation);
   const {network}=installation;
@@ -159,7 +167,11 @@ test('mesh • disjoint transactions run on validator threads with identical ser
   const expected=applyBlock(before,txs,block.height,block.timestamp);
   assert.equal(block.stateRoot,stateRoot(expected));
   assert.deepEqual(net.state(),expected);
-  assert.equal(net.status().filter(p=>p.traffic.parallel===1).length,3);
+  if(native) {
+    // Suite 04 distributes compact candidate batches and verifies both bodies in Rust.
+    assert(net.status().every(p=>p.traffic.nativeChecks===2));
+    assert.equal(net.status().reduce((n,p)=>n+(p.traffic.compactDrafts??0),0),6);
+  } else assert.equal(net.status().filter(p=>p.traffic.parallel===1).length,3);
 });
 
 test('mesh • an enrolled follower supplies the locked proposal after restart',async t=>{
@@ -260,6 +272,7 @@ test('mesh • committee identity changes and tampered certificates fail closed'
     db.prepare('UPDATE commits SET body=? WHERE height=1').run(JSON.stringify(block));
   } finally {db.close();}
   await assert.rejects(openMesh(opts),/quorum/);
-  copyFileSync(join(opts.dir,'validator-2.pk8'),join(opts.dir,'validator-1.pk8'));
-  await assert.rejects(openMesh(opts),/distinct validator keys|key mismatch/);
+  const suffix=native?'.oth':'.pk8';
+  copyFileSync(join(opts.dir,'validator-2'+suffix),join(opts.dir,'validator-1'+suffix));
+  await assert.rejects(openMesh(opts),native?/authenticate sealed node key/:/distinct validator keys|key mismatch/);
 });

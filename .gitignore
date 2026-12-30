@@ -46,3 +46,7 @@ local.properties
 .DS_Store
 .vscode/
 .idea/
+
+.oth-scratch/
+*.poolstate
+*.dpapi

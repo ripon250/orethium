@@ -1,8 +1,22 @@
 //! Local validator client and offline transfer signing. Amounts are integer micro-OTH.
 
 #[cfg(feature = "node")]
+pub mod archive;
+#[cfg(feature = "node")]
+pub mod assurance;
+#[cfg(feature = "node")]
 pub mod cluster;
+#[cfg(feature = "node")]
+pub fn validator_applications(args: &[String]) -> Result<serde_json::Value> {
+    vault::applications(args)
+}
+#[cfg(feature = "node")]
+pub mod devnet;
+#[cfg(feature = "node")]
+pub mod distribution;
 pub mod execution;
+#[cfg(feature = "node")]
+pub mod field;
 #[cfg(feature = "node")]
 mod journal;
 #[cfg(feature = "node")]
@@ -12,6 +26,10 @@ pub mod miner;
 pub mod node;
 #[cfg(feature = "node")]
 pub mod pool;
+#[cfg(feature = "node")]
+pub mod qualification;
+#[cfg(feature = "node")]
+pub mod reviews;
 pub mod rpc;
 mod transfer;
 #[cfg(feature = "node")]

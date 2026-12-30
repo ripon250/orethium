@@ -9,7 +9,7 @@ use crate::{
     quorum_for,
     validator::Progress,
     vault::{self, Enrollment},
-    verify::{verify_envelope, vote_message},
+    verify::{encoded_len, verify_envelope, vote_message},
 };
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
@@ -25,7 +25,7 @@ use std::{
 #[path = "admission.rs"]
 mod admission;
 #[path = "checkpoint.rs"]
-mod checkpoint;
+pub(crate) mod checkpoint;
 #[path = "http.rs"]
 pub(crate) mod http;
 #[path = "preflight.rs"]
@@ -82,6 +82,9 @@ fn ask(channel: &mut Channel, job: Value) -> Result<Value> {
     channel.send(&job)?;
     reply(channel)
 }
+fn fetch_block(channel: &mut Channel, height: u64) -> Result<Value> {
+    ask(channel, json!({"op":"block","height":height}))
+}
 fn reply(channel: &mut Channel) -> Result<Value> {
     let mut answer = channel.receive()?;
     if answer.get("result").is_none() {
@@ -100,8 +103,8 @@ fn checked_vote(vote: Value, id: u8, hash: &str, keys: &[String]) -> Result<Valu
         .as_str()
         .filter(|s| s.len() == 51_968)
         .ok_or("Missing Suite 04 vote")?;
-    let bytes = BASE64.decode(sig.as_bytes())?;
-    if bytes.first() != Some(&4) || BASE64.encode(&bytes) != sig {
+    let bytes = crate::verify::decode64(sig)?;
+    if bytes.first() != Some(&4) {
         return Err("Invalid vote encoding".into());
     }
     let public = keys.get(usize::from(id) - 1).ok_or("Unknown voter")?;
@@ -121,6 +124,59 @@ fn request_votes(
     exchange_using(peers, |channel| {
         channel.send_frame(frame)?;
         checked_vote(reply(channel)?, channel.peer(), hash, keys)
+    })
+}
+
+// Fields are in canonical JSON order. Borrow large payloads directly and
+// serialize each multicast frame once for all authenticated streams.
+fn proposal_frame(candidate: &Value, eligible: &[u8]) -> Result<PeerFrame> {
+    PeerFrame::with_payload(|bytes| {
+        bytes.extend_from_slice(br#"{"candidate":"#);
+        crate::verify::write_wire(bytes, candidate)?;
+        bytes.extend_from_slice(br#","eligible":"#);
+        serde_json::to_writer(&mut *bytes, eligible)?;
+        bytes.extend_from_slice(br#","op":"vote"}"#);
+        Ok(())
+    })
+}
+
+fn forward_frame(txs: &[Value]) -> Result<PeerFrame> {
+    PeerFrame::with_payload(|bytes| {
+        bytes.extend_from_slice(br#"{"op":"forward","txs":"#);
+        crate::verify::write_array(bytes, txs)?;
+        bytes.push(b'}');
+        Ok(())
+    })
+}
+
+// A forwarded proposal is complete only after the local journal has verified
+// the exact receipt. Keep just the transport for participants whose signatures
+// are present in that local certificate. Never carry their head into a new round.
+fn participated(info: &Info, id: u8, receipt: &Value) -> bool {
+    info.held.is_none()
+        && info.permit.is_none()
+        && receipt.get("handoff").is_none()
+        && receipt["prevHash"] == info.tip
+        && info
+            .height
+            .checked_add(1)
+            .is_some_and(|h| receipt["height"] == h)
+        && receipt["votes"]
+            .as_array()
+            .is_some_and(|v| v.iter().any(|vote| vote["id"] == id))
+}
+
+fn seal_frame(block: &Value) -> Result<PeerFrame> {
+    #[derive(Serialize)]
+    struct Request<'a> {
+        hash: &'a Value,
+        op: &'static str,
+        votes: &'a Value,
+    }
+    PeerFrame::encode(&Request {
+        hash: &block["hash"],
+        op: "seal",
+        votes: &block["votes"],
     })
 }
 
@@ -158,17 +214,45 @@ fn exchange_using(
 // if the reservation is unavailable or the acknowledgement does not match.
 fn send_certificate(
     block: &Value,
-    compact: bool,
-    mut post: impl FnMut(Value) -> Result<Value>,
+    compact: Option<&PeerFrame>,
+    mut post: impl FnMut(&PeerFrame) -> Result<Value>,
 ) -> Result<Value> {
-    if compact
-        && let Ok(report) = post(json!({"op":"seal","hash":block["hash"],"votes":block["votes"]}))
+    if let Some(seal) = compact
+        && let Ok(report) = post(seal)
         && report["tip"] == block["hash"]
         && report["height"] == block["height"]
     {
         return Ok(report);
     }
-    post(json!({"op":"commit","block":block}))
+    post(&PeerFrame::encode(&json!({"op":"commit","block":block}))?)
+}
+
+// Probe independent higher ranks together. Every voter still performs its
+// own authenticated checks, regardless of what the proposed roster says.
+// A worker failure cannot be interpreted as evidence of an absent seat.
+fn higher_available(ids: &[u8], probe: impl Fn(u8) -> bool + Sync) -> Result<bool> {
+    let Some((&first, rest)) = ids.split_first() else {
+        return Ok(false);
+    };
+    if rest.is_empty() {
+        return Ok(probe(first));
+    }
+    thread::scope(|scope| {
+        let probe = &probe;
+        let mut workers = Vec::with_capacity(rest.len());
+        for &id in rest {
+            workers.push(
+                thread::Builder::new()
+                    .stack_size(8 << 20)
+                    .spawn_scoped(scope, move || probe(id))?,
+            );
+        }
+        let mut available = probe(first);
+        for worker in workers {
+            available |= worker.join().map_err(|_| "Priority check interrupted")?;
+        }
+        Ok(available)
+    })
 }
 
 impl Seat {
@@ -193,9 +277,12 @@ impl Seat {
         Ok(usize::from(quorum_for(self.cfg.transport_keys.len())?))
     }
     fn probe(&self, id: u8) -> Result<Session> {
-        let mut channel = self
+        let channel = self
             .mesh
             .connect_host(self.cfg.host(id), self.cfg.peer(id), id)?;
+        Self::observe(channel)
+    }
+    fn observe(mut channel: Channel) -> Result<Session> {
         let info: Info = serde_json::from_value(ask(&mut channel, json!({"op":"head"}))?)?;
         if !crate::valid_hash(&info.tip)
             || info.held.as_deref().is_some_and(|h| !crate::valid_hash(h))
@@ -209,13 +296,32 @@ impl Seat {
         Ok(Session { channel, info })
     }
     fn peers(&self) -> Vec<Session> {
+        self.round_peers(None)
+    }
+    fn round_peers(&self, warm: Option<&Progress>) -> Vec<Session> {
         thread::scope(|scope| {
             (1..=self.cfg.transport_keys.len() as u8)
                 .filter(|id| *id != self.id)
                 .filter_map(|id| {
                     thread::Builder::new()
                         .stack_size(8 << 20)
-                        .spawn_scoped(scope, move || self.probe(id))
+                        .spawn_scoped(scope, move || {
+                            // Only a read-only head request may be retried on
+                            // a fresh TLS connection. Give catch-up, changes
+                            // of roster and recovery a full frame budget.
+                            if let Some(head) = warm
+                                && let Some(channel) =
+                                    self.mesh.checkout(self.cfg.host(id), self.cfg.peer(id), id)
+                                && let Ok(session) = Self::observe(channel)
+                                && session.info.tip == head.tip
+                                && session.info.height == head.height
+                                && session.info.held.is_none()
+                                && session.info.permit.is_none()
+                            {
+                                return Ok(session);
+                            }
+                            self.probe(id)
+                        })
                         .ok()
                 })
                 .collect::<Vec<_>>()
@@ -229,23 +335,56 @@ impl Seat {
         let mut budget = 128;
         for s in peers.iter_mut() {
             let target = s.info.height;
-            while budget > 0 {
+            let mut staged = None;
+            loop {
                 let h = self.chain()?.progress()?.height;
                 if h >= target {
                     break;
                 }
-                budget -= 1;
-                let Ok(block) = ask(&mut s.channel, json!({"op":"block","height":h+1})) else {
-                    break;
+                let next = h + 1;
+                let block = match staged.take() {
+                    Some((height, block)) if height == next => block,
+                    _ if budget == 0 => break,
+                    _ => {
+                        budget -= 1;
+                        let Ok(block) = fetch_block(&mut s.channel, next) else {
+                            break;
+                        };
+                        block
+                    }
                 };
-                if block["height"] != h + 1 || (target == h + 1 && block["hash"] != s.info.tip) {
+                if block["height"] != next || (target == next && block["hash"] != s.info.tip) {
                     break;
                 }
-                let mut c = self.chain()?;
-                if c.progress()?.height != h {
-                    continue;
+                // Overlap the serving peer's archive read with local validation.
+                // The worker owns only the channel, reads at most one successor
+                // and never mutates state. A speculative read counts against
+                // the same round budget even when racing with another commit.
+                let (accepted, following) = thread::scope(|scope| -> Result<_> {
+                    let worker = if next < target && budget > 0 {
+                        thread::Builder::new()
+                            .stack_size(8 << 20)
+                            .spawn_scoped(scope, || fetch_block(&mut s.channel, next + 1))
+                            .ok()
+                    } else {
+                        None
+                    };
+                    let accepted = {
+                        let mut c = self.chain()?;
+                        c.progress()?.height != h || c.commit(block).is_ok()
+                    };
+                    let following = worker
+                        .map(|job| job.join())
+                        .transpose()
+                        .map_err(|_| "History transfer interrupted")?;
+                    Ok((accepted, following))
+                })?;
+                if let Some(result) = following {
+                    budget -= 1;
+                    let Ok(block) = result else { break };
+                    staged = Some((next + 1, block));
                 }
-                if c.commit(block).is_err() {
+                if !accepted {
                     break;
                 }
             }
@@ -293,10 +432,26 @@ impl Seat {
             return Err("Empty or invalid candidate".into());
         }
         let head = self.chain()?.progress()?;
-        for &higher in head.leader_order.iter().take_while(|&&id| id != proposer) {
-            if higher == self.id || self.probe(higher).is_ok_and(|p| p.info.tip == head.tip) {
-                return Err("A higher-priority validator is available".into());
-            }
+        let rank = head
+            .leader_order
+            .iter()
+            .position(|&id| id == proposer)
+            .ok_or("Unknown proposer")?;
+        // An eligible quorum led by this proposer cannot include any
+        // higher rank. Reject an impossible request before opening sockets.
+        // This caps concurrent probes at one for four seats or two for seven.
+        let higher = &head.leader_order[..rank];
+        if head.leader_order.len() - rank < self.quorum()?
+            || higher.iter().any(|id| eligible.contains(id))
+            || !eligible.contains(&self.id)
+            || !eligible.contains(&proposer)
+        {
+            return Err("Proposer cannot lead the specified committee".into());
+        }
+        if higher_available(higher, |id| {
+            self.probe(id).is_ok_and(|p| p.info.tip == head.tip)
+        })? {
+            return Err("A higher-priority validator is available".into());
         }
         let locks = self.locks(candidate)?;
         let mut journal = self.chain()?;
@@ -336,10 +491,14 @@ impl Seat {
         if source != pinned && !(source.is_loopback() && pinned.is_loopback()) {
             return Err("Unenrolled operator source IP".into());
         }
-        for _ in 0..136 {
+        for _ in 0..crate::mesh::MAX_REQUESTS {
             let request = link.receive()?;
             let reply = match self.dispatch(link.peer(), serde_json::from_value(request)?) {
-                Ok(result) => json!({"result":result}),
+                Ok(result) => {
+                    let mut reply = serde_json::Map::new();
+                    reply.insert("result".into(), result);
+                    Value::Object(reply)
+                }
                 Err(_) => json!({"error":"request rejected"}),
             };
             link.send(&reply)?;
@@ -350,7 +509,10 @@ impl Seat {
         self.chain()?.propose(head, txs, handoff, now()?)
     }
     fn propose(&self, txs: Vec<Value>, forward: bool) -> Result<Value> {
-        if txs.is_empty() || txs.len() > 4096 || serde_json::to_vec(&txs)?.len() > 3 * 1024 * 1024 {
+        if txs.is_empty()
+            || txs.len() > 4096
+            || crate::verify::transactions_len(&txs)? > 3 * 1024 * 1024
+        {
             return Err("Invalid batch size".into());
         }
         self.consensus(txs, forward, None)
@@ -365,7 +527,7 @@ impl Seat {
                 .iter()
                 .any(|s| s.channel.peer() == id && s.info.permit.as_deref() == Some(pin))
                 && target["commitment"] == pin
-                && serde_json::to_vec(&target)?.len() <= 32 * 1024
+                && encoded_len(&target)? <= 32 * 1024
                 && serde_json::from_value::<execution::Handoff>(target.clone()).is_ok()
             {
                 matching.push(target);
@@ -385,7 +547,18 @@ impl Seat {
             .round
             .try_lock()
             .map_err(|_| "Another local round is active")?;
-        let mut peers = self.peers();
+        let warm = if !recovering && target.is_none() {
+            let chain = self.chain()?;
+            if !chain.active(&self.cfg)? {
+                return Err("This operator roster is inactive".into());
+            }
+            (chain.pending().is_none() && chain.permit().is_none())
+                .then(|| chain.progress())
+                .transpose()?
+        } else {
+            None
+        };
+        let mut peers = self.round_peers(warm.as_ref());
         let head = self.pull(&mut peers)?;
         if !self.chain()?.active(&self.cfg)? {
             return Err("This operator roster is inactive".into());
@@ -411,14 +584,16 @@ impl Seat {
                 .find(|s| s.channel.peer() == proposer)
                 .ok_or("Lead unavailable")?;
             let job = if let Some(pin) = &target {
-                json!({"op":"handoff","commitment":pin})
+                PeerFrame::encode(&json!({"op":"handoff","commitment":pin}))?
             } else if recovering {
-                json!({"op":"recover"})
+                PeerFrame::encode(&json!({"op":"recover"}))?
             } else {
-                json!({"op":"forward","txs":txs})
+                forward_frame(&txs)?
             };
-            let certificate = ask(&mut lead.channel, job)?;
-            if (!recovering && certificate["txs"] != json!(txs))
+            lead.channel.send_frame(&job)?;
+            drop(job);
+            let certificate = reply(&mut lead.channel)?;
+            if (!recovering && certificate["txs"].as_array() != Some(&txs))
                 || target
                     .as_ref()
                     .is_some_and(|pin| certificate["handoff"]["commitment"] != *pin)
@@ -433,12 +608,20 @@ impl Seat {
                 chain.commit(certificate.clone())?;
             }
             // Report only the locally verified certificate from the journal.
-            let archived = chain.block(head.height + 1)?;
+            let archived = chain.receipt(head.height + 1)?;
             if archived["hash"] != certificate["hash"]
                 || archived["txs"] != certificate["txs"]
                 || archived.get("handoff") != certificate.get("handoff")
             {
                 return Err("Receipt is not on the local chain".into());
+            }
+            drop(chain);
+            if warm.is_some() {
+                for session in peers {
+                    if participated(&session.info, session.channel.peer(), &archived) {
+                        self.mesh.park(session.channel);
+                    }
+                }
             }
             return Ok(archived);
         }
@@ -484,7 +667,7 @@ impl Seat {
                 }
             }
             let Some(body) = body else { continue };
-            if (!recovering && body["txs"] != json!(txs))
+            if (!recovering && body["txs"].as_array() != Some(&txs))
                 || body.get("handoff").and_then(|h| h["commitment"].as_str()) != pin.as_deref()
             {
                 continue;
@@ -536,24 +719,54 @@ impl Seat {
         let mut compact = std::collections::BTreeSet::new();
         let locks = self.locks(&body)?;
         let keys = self.cfg.keys()?;
-        let proposal =
-            PeerFrame::encode(&json!({"op":"vote","candidate":body,"eligible":eligible}))?;
         let remote = if pending.as_ref().is_none_or(|p| p == &body)
             && permit.as_ref() == body.get("handoff")
         {
+            // The encoder has no channel. The first byte can only be sent
+            // after reserve_vote successfully validates and fsyncs the lock.
             let (local, remote) = thread::scope(|scope| -> Result<_> {
                 let mut guard = self.chain()?;
                 if !guard.active(&self.cfg)? {
                     return Err("Inactive proposal roster".into());
                 }
-                let reservation =
-                    guard.reserve_vote(&self.signer, self.id, &eligible, &locks, &body, now()?)?;
+                let (reservation, proposal) = thread::scope(|scope| -> Result<_> {
+                    let staged = body["txs"]
+                        .as_array()
+                        .is_some_and(|rows| rows.len() >= 8)
+                        .then(|| {
+                            thread::Builder::new()
+                                .stack_size(4 << 20)
+                                .spawn_scoped(scope, || proposal_frame(&body, &eligible))
+                                .ok()
+                        })
+                        .flatten();
+                    let reservation = guard.reserve_vote(
+                        &self.signer,
+                        self.id,
+                        &eligible,
+                        &locks,
+                        &body,
+                        now()?,
+                    )?;
+                    let frame = match staged {
+                        Some(worker) => worker
+                            .join()
+                            .map_err(|_| "Proposal encoding interrupted")??,
+                        None => proposal_frame(&body, &eligible)?,
+                    };
+                    Ok((reservation, frame))
+                })?;
                 // A reservation has already been fsynced at this point. Exchange
                 // the validated proposal while producing our own vote. Release
                 // the lock immediately after signing, before waiting on any peer.
+                let destinations = &mut peers;
+                let expected = &hash;
+                let enrolled = &keys;
                 let collecting = thread::Builder::new()
                     .stack_size(4 << 20)
-                    .spawn_scoped(scope, || request_votes(&mut peers, &proposal, &hash, &keys))?;
+                    .spawn_scoped(scope, move || {
+                        request_votes(destinations, &proposal, expected, enrolled)
+                    })?;
                 let local = reservation.sign();
                 drop(guard);
                 let remote = collecting
@@ -571,6 +784,7 @@ impl Seat {
                 body.clone(),
                 now()?,
             )?;
+            let proposal = proposal_frame(&body, &eligible)?;
             request_votes(&mut peers, &proposal, &hash, &keys)
         };
         for (id, mut vote) in remote {
@@ -582,13 +796,30 @@ impl Seat {
         if votes.len() < threshold {
             return Err("Certificate incomplete. Retry the exact signed batch".into());
         }
-        body["votes"] = json!(votes);
+        body["votes"] = Value::Array(votes);
+        let seal = seal_frame(&body)?;
         self.chain()?.commit(body.clone())?;
-        exchange_using(&mut peers, |channel| {
-            send_certificate(&body, compact.contains(&channel.peer()), |request| {
-                ask(channel, request)
+        let acknowledgements = exchange_using(&mut peers, |channel| {
+            let frame = compact.contains(&channel.peer()).then_some(&seal);
+            send_certificate(&body, frame, |request| {
+                channel.send_frame(request)?;
+                reply(channel)
             })
         });
+        if warm.is_some() && body.get("handoff").is_none() {
+            for session in peers {
+                let id = session.channel.peer();
+                if compact.contains(&id)
+                    && acknowledgements.iter().any(|(seat, result)| {
+                        *seat == id
+                            && result["tip"] == body["hash"]
+                            && result["height"] == body["height"]
+                    })
+                {
+                    self.mesh.park(session.channel);
+                }
+            }
+        }
         Ok(body)
     }
 }
@@ -651,6 +882,41 @@ pub fn submit(port: u16, genesis: &str, txs: Vec<Value>) -> Result<Progress> {
     submit_verified(&mut replica, port, txs)
 }
 
+/// Only produced by local checks performed before a request can leave the
+/// process. A transport, receipt or commit failure must never carry this type.
+#[derive(Debug)]
+pub(crate) struct LocalRejection(Box<dyn std::error::Error + Send + Sync>);
+
+impl std::fmt::Display for LocalRejection {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        std::fmt::Display::fmt(&self.0, f)
+    }
+}
+
+impl std::error::Error for LocalRejection {}
+
+pub(crate) fn check_submission(state: &Value, height: u64, txs: &[Value]) -> Result<()> {
+    if txs.is_empty() || txs.len() > 4096 || crate::verify::transactions_len(txs)? > 3 * 1024 * 1024
+    {
+        return Err("Invalid transaction count or size".into());
+    }
+    crate::journal::require_transfers04(txs)?;
+    let timestamp = now()?.max(
+        state["timestamp"]
+            .as_u64()
+            .ok_or("Missing clock")?
+            .checked_add(1)
+            .ok_or("Clock overflow")?,
+    );
+    execution::apply_block(
+        state,
+        txs,
+        height.checked_add(1).ok_or("Height overflow")?,
+        timestamp,
+    )?;
+    Ok(())
+}
+
 /// Operate on a previously synchronized replica. The response is an untrusted
 /// block until the full certificate and post-state have been verified.
 pub(crate) fn submit_verified(
@@ -659,19 +925,21 @@ pub(crate) fn submit_verified(
     txs: Vec<Value>,
 ) -> Result<Progress> {
     let head = replica.progress()?;
+    check_submission(replica.state(), head.height, &txs).map_err(LocalRejection)?;
     let client = crate::Client::with_timeout(port, std::time::Duration::from_secs(45));
-    if txs.is_empty() || txs.len() > 4096 || serde_json::to_vec(&txs)?.len() > 3 * 1024 * 1024 {
-        return Err("Invalid transaction count or size".into());
+    #[derive(Serialize)]
+    struct Submission<'a> {
+        jsonrpc: &'static str,
+        method: &'static str,
+        id: u32,
+        params: [&'a [Value]; 1],
     }
-    let method = json!({"jsonrpc":"2.0","method":"oth_submit","id":1,"params":[txs]});
-    crate::journal::require_suite04(&json!({"txs":txs}))?;
-    let timestamp = now()?.max(
-        replica.state()["timestamp"]
-            .as_u64()
-            .ok_or("Missing clock")?
-            .saturating_add(1),
-    );
-    execution::apply_block(replica.state(), &txs, head.height + 1, timestamp)?;
+    let method = Submission {
+        jsonrpc: "2.0",
+        method: "oth_submit",
+        id: 1,
+        params: [&txs],
+    };
     let mut response = client
         .agent
         .post(format!("http://127.0.0.1:{port}/rpc"))
@@ -687,7 +955,7 @@ pub(crate) fn submit_verified(
         || receipt["jsonrpc"] != "2.0"
         || receipt["id"] != 1
         || receipt.get("error").is_some()
-        || receipt["result"]["txs"] != json!(txs)
+        || receipt["result"]["txs"].as_array() != Some(&txs)
     {
         return Err("No matching certificate. Reconcile the original IDs before retrying".into());
     }
@@ -735,12 +1003,12 @@ pub fn command(args: &[String]) -> Result<()> {
             let cfg = Enrollment::load(Path::new(roster), pin)?;
             vault::enroll(Path::new(path), &cfg, &vault::read_password()?)?
         }
-        [op, path, pin, output] if op == "snapshot" => {
+        [op, path, pin, output] if matches!(op.as_str(), "snapshot" | "snapshot-packed") => {
             let dir = Path::new(path);
             let cfg = Enrollment::load(dir, pin)?;
             let key = vault::open(dir, &cfg, &vault::read_password()?)?;
             let mut log = Journal::open(dir, key.id, &cfg)?;
-            checkpoint::export(&mut log, Path::new(output))?
+            checkpoint::export(&mut log, Path::new(output), op == "snapshot-packed")?
         }
         [op, path, pin] if op == "checkin" => {
             let dir = Path::new(path);
@@ -831,7 +1099,7 @@ pub fn command(args: &[String]) -> Result<()> {
                 return serve(dir, cfg, identity);
             }
             let journal = Journal::open(dir, identity.id, &cfg)?;
-            json!({"head":journal.progress()?,"reserved":journal.pending().is_some(),"active":journal.active(&cfg)?,"handoff":journal.permit().map(|p|&p["commitment"])})
+            json!({"head":journal.progress()?,"journalPin":journal.pin()?,"reserved":journal.pending().is_some(),"active":journal.active(&cfg)?,"handoff":journal.permit().map(|p|&p["commitment"])})
         }
         [op, path, pin, sequence, to, amount] if op == "sign" => {
             let dir = Path::new(path);
@@ -863,6 +1131,33 @@ mod compact_tests {
     use super::*;
 
     #[test]
+    fn preflight_rejects_either_damaged_signature_before_network_io() -> Result<()> {
+        let signer = HybridSigningKey::generate()?;
+        let keys = (0..4)
+            .map(|_| Ok(BASE64.encode(&HybridSigningKey::generate()?.public_key())))
+            .collect::<Result<Vec<_>>>()?;
+        let state = execution::genesis(&signer.address()?, &keys)?;
+        let tx = signer.sign_transfer(
+            state["network"].as_str().unwrap(),
+            1,
+            state["economy"]["validators"][0]["address"]
+                .as_str()
+                .unwrap(),
+            42,
+            "Test",
+        )?;
+        check_submission(&state, 0, std::slice::from_ref(&tx))?;
+        for offset in [1, 38973] {
+            let mut edited = tx.clone();
+            let mut bytes = BASE64.decode(tx["signature"].as_str().unwrap().as_bytes())?;
+            bytes[offset] ^= 1;
+            edited["signature"] = json!(BASE64.encode(&bytes));
+            assert!(check_submission(&state, 0, &[edited]).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
     fn vote_worker_binds_the_authenticated_seat_hash_and_both_components() -> Result<()> {
         let key = HybridSigningKey::generate()?;
         let keys = vec![BASE64.encode(&key.public_key())];
@@ -884,21 +1179,85 @@ mod compact_tests {
     }
 
     #[test]
+    fn forwarded_frames_and_session_retention_are_bound_to_local_finality() -> Result<()> {
+        let txs = vec![json!({"signature":"A".repeat(51968)}), json!({"nonce":123})];
+        assert_eq!(
+            forward_frame(&txs)?,
+            PeerFrame::encode(&json!({"op":"forward","txs":txs}))?
+        );
+        let mut info = Info {
+            height: 11,
+            tip: "a".repeat(64),
+            held: None,
+            permit: None,
+        };
+        let receipt = json!({"height":12,"prevHash":info.tip,"votes":[{"id":2},{"id":3},{"id":4}]});
+        assert!(participated(&info, 2, &receipt));
+        assert!(!participated(&info, 1, &receipt));
+        let mut changed = receipt.clone();
+        changed["handoff"] = json!({});
+        assert!(!participated(&info, 2, &changed));
+        changed = receipt.clone();
+        changed["prevHash"] = json!("b".repeat(64));
+        assert!(!participated(&info, 2, &changed));
+        info.held = Some("c".repeat(64));
+        assert!(!participated(&info, 2, &receipt));
+        info.held = None;
+        info.permit = Some("d".repeat(64));
+        assert!(!participated(&info, 2, &receipt));
+        info.permit = None;
+        info.height = u64::MAX;
+        assert!(!participated(&info, 2, &receipt));
+        Ok(())
+    }
+
+    #[test]
+    fn every_priority_probe_counts_and_an_interruption_fails_closed() -> Result<()> {
+        assert!(!higher_available(&[], |_| panic!("unexpected probe"))?);
+        assert!(higher_available(&[1], |id| id == 1)?);
+        assert!(!higher_available(&[1, 2], |_| false)?);
+        for rank in 1..=3 {
+            let seen = Mutex::new(vec![]);
+            assert!(higher_available(&[1, 2, 3], |id| {
+                seen.lock().unwrap().push(id);
+                id == rank
+            })?);
+            let mut checked = seen.into_inner().unwrap();
+            checked.sort_unstable();
+            assert_eq!(checked, [1, 2, 3]);
+        }
+        assert!(
+            higher_available(&[1, 2], |id| {
+                assert_eq!(id, 1);
+                false
+            })
+            .is_err()
+        );
+        Ok(())
+    }
+
+    #[test]
     fn commit_compatibility_and_missing_reservation_fallback() -> Result<()> {
         let block = json!({"hash":"e".repeat(64),"height":6,"txs":[{"signature":"A".repeat(51_968)}],"votes":[{"id":1}]});
         let ack = json!({"tip":block["hash"],"height":6});
-        let full = json!({"op":"commit","block":block});
-        let seal = json!({"op":"seal","hash":block["hash"],"votes":block["votes"]});
-        assert!(serde_json::to_vec(&seal)?.len() < serde_json::to_vec(&full)?.len());
+        let full = PeerFrame::encode(&json!({"op":"commit","block":block}))?;
+        let mut payload = json!({"op":"seal","hash":block["hash"],"votes":block["votes"]});
+        let seal = seal_frame(&block)?;
+        assert_eq!(seal, PeerFrame::encode(&payload)?);
+        assert_eq!(
+            proposal_frame(&block, &[1, 2, 3, 4])?,
+            PeerFrame::encode(&json!({"op":"vote","candidate":block,"eligible":[1,2,3,4]}))?
+        );
+        assert!(serde_json::to_vec(&payload)?.len() < serde_json::to_vec(&block)?.len());
         let mut calls = vec![];
-        send_certificate(&block, false, |message| {
-            calls.push(message);
+        send_certificate(&block, None, |message| {
+            calls.push(message.clone());
             Ok(ack.clone())
         })?;
         assert_eq!(calls, std::slice::from_ref(&full));
         calls.clear();
-        send_certificate(&block, true, |message| {
-            calls.push(message);
+        send_certificate(&block, Some(&seal), |message| {
+            calls.push(message.clone());
             Ok(ack.clone())
         })?;
         assert_eq!(calls, std::slice::from_ref(&seal));
@@ -908,8 +1267,8 @@ mod compact_tests {
             Some(json!({"tip":"wrong","height":6})),
         ] {
             calls.clear();
-            send_certificate(&block, true, |message| {
-                calls.push(message);
+            send_certificate(&block, Some(&seal), |message| {
+                calls.push(message.clone());
                 if calls.len() == 1 {
                     rejected.clone().ok_or("No reservation".into())
                 } else {
@@ -918,9 +1277,8 @@ mod compact_tests {
             })?;
             assert_eq!(calls, [seal.clone(), full.clone()]);
         }
-        let mut extra = seal;
-        extra["txs"] = block["txs"].clone();
-        assert!(serde_json::from_value::<Call>(extra).is_err());
+        payload["txs"] = block["txs"].clone();
+        assert!(serde_json::from_value::<Call>(payload).is_err());
         Ok(())
     }
 }

@@ -1,0 +1,58 @@
+# Build 28 · Operator trials
+
+Use fresh test identities and private networks only. Keep your older Devnet directories separate. Suite 04 requires both ML-DSA-65 and SLH-DSA-SHA2-192f on each standalone transfer and each vote. Three distinct votes finalize a four-seat block. Five finalize a seven-seat block. No test below changes the public launch setting.
+
+## One computer
+
+From the verified source tree use Node.js 24.21 or newer and install locked dependencies with `npm ci --ignore-scripts`. Use a separately verified release binary. PowerShell examples assume Windows x64.
+
+~~~powershell
+$exe = (Resolve-Path 'rust/target/release/oth.exe').Path
+node rust/operator-interop.mjs $exe --founder-off
+node rust/operator-interop.mjs $exe --founder-off --seven
+~~~
+
+Each rehearsal creates fresh, isolated vaults and a disposable treasury. The harness rotates the full signing committee, tests a single replacement and tries an invalid snapshot. It submits a valid payment below quorum, checks that the journals and account balances stayed unchanged, and then tests recovery. The approving voters exclude the first eligible leader on the single-seat transition.
+
+For the **founder outage** phase, seat 1 stands in for the original operator. Seat 1 stays offline for the remainder of this test. A new wallet mines a valid reward through seat 2. All remaining validators stop at once, restart from their own journals and confirm the credit. The wallet spends half the reward through a different RPC. Each survivor compares the receipt, balance, nonce and state root, and independently replays the certified history. A duplicate claim and a duplicate transfer must both fail. The test ends by comparing the stopped validator's journal byte for byte. This demonstrates survival through an outage and a cold restart on one computer. Physical failure domains, long-term liveness and network partitions need separate trials.
+
+## Two ways to measure long runs
+
+### Keep one enrollment alive
+
+~~~powershell
+node rust/operator-interop.mjs $exe --stake --soak --window=172800
+~~~
+
+The 48-hour example spreads 128 batches of 32 independent transfers over the requested interval. It probes active peers' balances, nonces and certified tips during idle time at roughly 15-second intervals. Seat 1 is absent for batches 25 through 40. The final seat, or seats 6 and 7 on the larger committee, is absent for batches 81 through 112. Returning voters must catch up before the next transfer. The final replay on every seat is timed separately. Use this mode to observe a long-lived enrollment with light traffic. The wall rate includes intentional waits. Omit `--window` for a throughput measurement. The allowed interval is 1 to 604,800 seconds. Hardware or scheduling delays can extend the trial.
+
+### Repeat full-speed tests with bounded retention
+
+Obtain the executable SHA-256 through an independent trusted channel. Set `$pin` to that lowercase value. Use a new report directory outside the checkout. Leave the verified checkout and release files unchanged during the trial.
+
+~~~powershell
+node tools/operator-trial.mts run ../trial28 172800 $exe $pin --seven
+~~~
+
+Omit `--seven` for four seats. Each round performs fresh registration, committee changes, minority refusal, stake, claim and unstake, then 4,096 signed payments across two outages, recovery and replay. The next round creates a new enrollment. This exercises repeated setup, shutdown and heavy load. It cannot measure growth of a single continuous ledger. Each child reserves space before writing and removes only its own temporary data after normal completion. The registered run limit is seven days or 16,384 complete rounds. Each persisted round uses at most 8 KiB. The 128 MiB ceiling on round content excludes filesystem metadata, plan, temporary journals and any console capture. Clear the project's disk budget checks before starting. Allow time for one entire extra round.
+
+The first JSON line reports an initial `anchor`. Save it separately and replace it with the new value after **every** completed round. Press Ctrl+C once to finish the active round, close all validators and preserve a resumable checkpoint. A cooperative interruption before the target has exit code 130. An external forced shutdown may leave an unfinished scratch directory. Never place operator secrets or live validator data in scratch. Resume only after checking that earlier processes have stopped.
+
+~~~powershell
+node tools/operator-trial.mts verify ../trial28 $anchor
+node tools/operator-trial.mts resume ../trial28 $anchor $exe $pin
+~~~
+
+Both commands read the plan and every numbered record from the beginning and reject a missing, altered or out-of-order record, a wrong anchor, an unsupported quorum or a failed phase. The resume command also checks the executable and interop driver digests. Interrupted or failed rounds get no credit. If a report is corrupt or its anchor is lost, preserve it for investigation and start in a fresh directory. Never invent a replacement anchor. The hash chain detects changes relative to a separately trusted anchor. Anyone who controls both the anchors and the computer can fabricate local evidence.
+
+`measuredMs` totals completed child lifetimes including rotation and final replay, excluding time between rounds. `loadMs` counts just the signed transfer windows with balance checks and recovery. `loadTps` is total finalized load payments divided by total load time. Compare like modes and equivalent hosts.
+
+## Separate physical operators
+
+1. Arrange four or seven independent machines and administrators on an authorized private IPv4 network. Require an independent operator for each private signing vault, plus a separate treasury custodian. Confirm compatible Build 28 binaries through trusted channels. Enroll using the [standalone registration procedure](NATIVE-23.md#enrollment-and-trust) with this release on every machine. Keep each RPC bound to loopback. Allow peer traffic only between the agreed addresses. Record the genesis, network ID, ordered roster, commitment and binary digests independently.
+2. Select a fresh challenge, a stable committee and a single-payment trial transaction signed by a separate wallet. Agree on the parent block, next height and exact transaction ID before the test. Pause unrelated submissions. Prepare the [field evidence context](../tools/field-evidence.mts) with the Build 28 source digest, expiry, reviewers, independently pinned artifacts and Suite 04 public keys. Use a fresh enrollment for destructive tests.
+3. On each host configure the [local RPC helper](NATIVE-23.md#local-rpc-and-websocket-heads) for its own port. Compare `oth_getHead`, `oth_getOperators` and `oth_getPeerHealth` through an independent channel. Check all voting identities and confirm no pending handoff or vote reservation. Stop on a mismatch.
+4. Shut down the original operator, including any gateway or reader it operates. Submit the agreed signed transaction through a survivor's local RPC. Capture the certified block before sending other transactions. Verify its ID, parent, height, votes, both signatures, state root and recipient credit. Repeat a mining claim, spend the credited test funds and verify each surviving ledger independently. Cold-restart survivors only in an isolated lab with explicit operator coordination. Keep the original operator offline throughout these checks.
+5. Test the minority boundary separately. On a fresh synchronized enrollment, arrange two groups of 2 and 2 or 4 and 3 using an approved network partition in the lab. Neither side can reach quorum. Compare tips before and after trying the same pre-approved signed payment. Restore connectivity. Inspect reservations before recovery. Reconcile the transaction ID and nonce before any explicit resubmission. Confirm one final receipt. A plain shutdown simulates unavailable validators and cannot establish symmetric partition behavior.
+6. For a rejoin trial, restore the original seat using its own current vault and vote journal. Never restore a stale signing journal. Call `oth_sync` until caught up, compare finalized tips and balances, then run `oth validate` against the independently pinned genesis at every operator. A permanent replacement uses the [seat handoff procedure](OPERATORS-23.md) with all participants on Build 28. Do not clone signing keys.
+7. Collect independent reports over the same pinned block. Follow [Build 28 qualification](BUILD-28.md) and the detached report procedures. A host may attest only after observing isolation, outage, quorum progress, rejoin and matching tips. A physical phone reviewer must personally verify cold launch, review, cancellation, tamper rejection and a signed payment. Keep reports, public evidence and artifact checksums separate from private keys. Neither the local trial runner nor the field verifier can establish physical independence by itself.

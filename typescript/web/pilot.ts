@@ -1,8 +1,10 @@
-type PilotContext = M.UI<'rpc'> & {nav:M.Studio['nav']|null;root:Element;standalone?:boolean;devnet?:boolean;mesh?:(data:M.Mesh|null)=>void};
-type Status = M.Mesh['status'] & {genesis:string;network:string;validatorSuite:number;gateway:boolean;disposable:boolean;validatorCount:number};
+type PilotContext = M.UI<'rpc'> & {nav:M.Studio['nav']|null;root:Element;standalone?:boolean;devnet?:boolean;mesh?:(data:M.Mesh|null)=>void;
+  native?:{genesis:string;network:string;seats:number;firstHandoff?:number;replay:ReturnType<typeof nativeCertificateVerifier>};unavailable?:boolean};
+type Status = M.Mesh['status'] & {genesis:string;network:string;validatorSuite:number;gateway:boolean;disposable:boolean;validatorCount:number;firstHandoff?:number};
 import type * as M from './models.js';
 // The pilot has its own identity, signing session and data source. Devnet keys are never passed here.
 import {createWallet,unlock,sign,validAddress,verifyTip} from './crypto.js';
+import type {nativeCertificateVerifier} from './crypto.js';
 import {parsePayouts} from './payments.js';
 import {icon} from './icons.js';
 
@@ -25,9 +27,12 @@ const inspectLink=(id: string,caption: string)=>link('/explorer?net=testnet&q='+
 export function isPilot(){
   return paths.includes(location.pathname)&&new URLSearchParams(location.search).get('net')==='testnet';
 }
-export function networkPicker(pilot: boolean){
+export function networkPicker(pilot: boolean,nativeTestnet=false){
   const path=location.pathname;
   if(!paths.includes(path))return '';
+  if(nativeTestnet)return '<div class="ct-picker" id="continuity"><nav aria-label="Local network">'+
+    '<a href="'+test(path)+'" aria-current="page">'+icon('network',16)+'Testnet</a></nav>'+
+    '<span>Local testnet · 7 validators</span></div>';
   return '<div class="ct-picker" id="continuity"><nav aria-label="Select network">'+
     [false,true].map(t=>'<a href="'+(t?test(path):path)+'" '+(pilot===t?'aria-current="page"':'')+'>'+icon(t?'network':'blocks',16)+(t?'Testnet':'Devnet')+'</a>').join('')+
     '</nav>'+(pilot?'<span class="ct-status" id="connection" role="status">Verifying network…</span>':'<span>Local devnet · 4 validators</span>')+'</div>';
@@ -99,10 +104,10 @@ function outageView(){
   return card('activity','Founder offline','<svg viewBox="0 0 480 190" aria-label="Seven-validator rehearsal" role="img" id="graph"></svg>'+
     '<div class="ct-toolbar"><span id="timeline">Reading report…</span><button id="advance" class="btn compact">Next stage</button></div><p id="outage"></p>','<span class="ct-tag">Recorded drill</span>');
 }
-export function devnetHistory(){
-  return '<div class="ct-root ct-pair" data-history>'+card('server','Validator storage',
+export function devnetHistory(testnet=false,native=false){
+  return '<div class="ct-root ct-pair" data-history>'+card('server',native?'Validator sources':'Validator storage',
     '<div id="replicas"></div><p id="retention"></p>'+pinView,'<span id="cache" class="ct-tag">Block cache</span>')+
-    card('shield-check','Verify a devnet block','<form class="ct-search" data-pilot id="search"><label for="number">Height · Blank for latest</label>'+
+    card('shield-check',testnet?'Verify a testnet block':'Verify a devnet block','<form class="ct-search" data-pilot id="search"><label for="number">Height · Blank for latest</label>'+
       '<input id="number" type="number" min="0" placeholder="Latest"><button class="btn primary">Verify '+icon('arrow-right',16)+'</button></form><div id="result" aria-live="polite">Checking votes…</div>')+'</div>';
 }
 function units(value:string):number{
@@ -127,14 +132,61 @@ export function leavePilot(staying=false){
   if(!staying)clearKey();
 }
 window.addEventListener('pagehide',()=>leavePilot());
-export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=undefined}: PilotContext){
+export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=undefined,native=undefined,unavailable=false}: PilotContext){
   const el=<T extends HTMLElement=HTMLElement>(id: string)=>/** @type {HTMLElement} */(root.querySelector<T>('#'+id)!);
   const input=(id: string)=>/** @type {HTMLInputElement} */(el<HTMLInputElement>(id));
   const text=(id: string,value: unknown)=>{const target=el(id);if(target)target.textContent=String(value)};
+  if(unavailable){
+    // The four-seat website never forwards a pilot request across chains.
+    const top=root.querySelector('.ct-bar');
+    const banner=document.createElement('section');
+    banner.className='panel ct-card';
+    banner.innerHTML='<div class="rowtitle"><h2>'+icon('network',19)+'Independent testnet</h2></div>'+
+      '<p id="pilot-message">Checking the seven local validators…</p>'+
+      '<div class="ct-pin" id="pilot-pin" hidden><small>Testnet genesis</small><code id="pilot-genesis"></code></div>'+
+      '<div class="actions" id="pilot-actions"></div>';
+    if(top)root.replaceChildren(top,banner);
+    const unavailablePilot=()=>{
+      text('connection','Testnet offline');
+      text('pilot-message','The seven-validator pilot is unavailable. Check the separate pilot enrollment and reconnect. No wallet data has been shared.');
+    };
+    // Native sites use separate origins, storage and signer sessions. Only an
+    // explicit click may switch to the locally enrolled, verified committee.
+    void rpc('testnet/summary').then((reply:unknown)=>{
+      const value=reply as {sitePort?:number;status?:{connected:boolean;genesis:string;quorum:number;profile:string};providers?:unknown[]};
+      const port=value?.sitePort;
+      const status=value?.status;
+      if(!root.isConnected||!status?.connected||status.profile!=='testnet'||status.quorum!==5||
+        !Array.isArray(value.providers)||value.providers.length!==7||typeof port!=='number'||
+        !Number.isInteger(port)||port<1024||port>65535||String(port)===location.port||
+        typeof status.genesis!=='string'||!/^[0-9a-f]{64}$/.test(status.genesis))return unavailablePilot();
+      const path=paths.includes(location.pathname)&&location.pathname!=='/faucet'?location.pathname:'/network';
+      const anchor=document.createElement('a');
+      anchor.href='http://127.0.0.1:'+port+path;
+      anchor.className='btn primary';
+      anchor.rel='noreferrer noopener';
+        anchor.id='pilot-open';
+        anchor.textContent='Open local testnet ↗';
+        text('connection','Seven-validator pilot');
+        text('pilot-message',location.pathname==='/faucet'?
+          'The testnet has no public faucet. Ask the local operator for test funds.':
+          'The testnet has its own balance and wallet session. Compare the genesis below before signing.');
+        text('pilot-genesis',status.genesis);
+        el('pilot-pin').hidden=false;
+        el('pilot-actions').append(anchor);
+        const ready=value.providers.filter(p=>p&&typeof p==='object'&&'ready' in p&&p.ready===true).length;
+        banner.insertAdjacentHTML('afterbegin',item('Synchronized providers',ready+' / 7')+item('Finality','5 votes'));
+      }).catch(unavailablePilot);
+    return;
+  }
   let closed=false,checking=false,last='',staged: {action:M.Draft;from:string;nonce:number;tip:string}|null,meta: Parameters<typeof verifyTip>[0],anchor: string,poll,disposable=false;
   const source=devnet||standalone?'':'testnet/';
+  // Native history reuses the certificate inspector only. It never mounts
+  // the disposable pilot's wallet, signs a request or invokes a faucet.
+  if(native)check(standalone&&!devnet&&root.matches('[data-history]')&&!el('identity'),'Unexpected inspector surface.');
   const request=async(path: string,data: object|undefined=undefined)=>{
     check(!closed,'Page changed.');
+    if(native)check(!data,'The native block inspector is read-only.');
     const result=await rpc(source+path,data,AbortSignal.timeout(30000));
     check(!closed,'Page changed.');
     return result;
@@ -171,15 +223,23 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     text('feedback','Wallet locked. Unlock to sign again.');
   }
   function statusCheck(s: Status){
+    if(native)check(s.genesis===native.genesis&&s.network===native.network&&
+      s.validatorCount===native.seats&&s.profile===(native.seats===7?'testnet':'devnet')&&
+      s.quorum===(native.seats===7?5:3)&&s.disposable===false,'Unexpected native network.');
     check(s.genesis===anchor&&s.network===meta.genesis.network&&s.validatorSuite===4&&
       (devnet?s.profile==='devnet'&&!s.gateway:s.gateway&&
         (standalone||s.profile==='testnet'&&s.disposable===true&&s.quorum===5&&s.validatorCount===7)),
     'Network changed. Verify the network pin and reload.');
   }
   async function certified(s: Status,h=s.height){
+    if(native)check(native.firstHandoff===s.firstHandoff,'Operator history changed. Reload the network view.');
     const b:M.SignedBlock=await request('block/'+h);
     check(b.height===h,'Unexpected block height.');
-    const proof=verifyTip(meta,b,anchor,h===s.height?s.tip:b.hash);
+    const expected=h===s.height?s.tip:b.hash;
+    const proof=native&&s.firstHandoff!==undefined
+      ?await native.replay(meta,b,anchor,expected,height=>request('block/'+height))
+      :verifyTip(meta,b,anchor,expected);
+    if(native)check(proof.hybrid,'Expected a hybrid certificate.');
     return {b,proof};
   }
   async function checkedTip(){
@@ -194,6 +254,7 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     check(!txid||txs.length===1,'Transaction missing from certified block.');
     return '<div class="ct-block">'+item('Block #'+b.height,b.height?proof.signatures+' vote signatures verified':'Verified genesis')+
       '<code>'+safe(b.hash)+'</code>'+item('Transactions',b.txs.length)+
+      (native&&'handoff' in b?item('Verified handoff','New committee from #'+(b.height+1)):'')+
       txs.map(t=>{
         const payments=t.action.payments??(t.action.to?[{to:t.action.to,amount:t.action.amount}]:[]);
         return '<div class="ct-tx">'+item(safe(t.action.type),txid||devnet||standalone?short(t.id):inspectLink(t.id,short(t.id)))+
@@ -274,7 +335,7 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
         const blocks=await Promise.all(Array.from({length:Math.min(s.height+1,5)},(_,n)=>certified(s,s.height-n)));
         el('recent').innerHTML=blocks.map(({b})=>'<a class="ct-peer" href="'+pilotSearch(String(b.height))+'">'+icon('box',17)+'<b>Block #'+b.height+'</b><span>'+b.txs.length+' TX · '+b.votes.length+' votes</span>'+icon('chevron-right',15)+'</a>').join('');
       }
-      if(el('identity')&&(!last||!bound)){
+      if(!native&&el('identity')&&(!last||!bound)){
         if(!bound)setupWallet();
         updateKey();
         if(active)scheduleLock();

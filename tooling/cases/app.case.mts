@@ -1,5 +1,5 @@
 import { start } from '../server.mjs';
-import { Orethium, generateWallet, signTx, amount, UNIT, validAddress } from '../sdk/index.mjs';
+import { Orethium, generateFastWallet, signTx, amount, UNIT, validAddress } from '../sdk/index.mjs';
 import { legacyAddress } from '../ledger/signatures.mjs';
 import { createWallet, unlock, sign } from '../web/crypto.js';
 import { qr } from '../client/browser.js';
@@ -20,7 +20,7 @@ test('Browser vault interop, capped supply, atomic batches, RPC and restart', as
   });
   const rpc = new Orethium(app.url);
   const pass = 'isolated-test-only!';
-  const { vault, wallet } = await createWallet(pass);
+  const { vault, wallet } = await createWallet(pass,4);
   await assert.rejects(() => unlock(vault, 'wrong-password'));
   const opened = await unlock(vault, pass);
   assert(typeof opened === 'object' && opened !== null && validAddress(opened.address));
@@ -29,10 +29,11 @@ test('Browser vault interop, capped supply, atomic batches, RPC and restart', as
   assert.match(opened.address.slice(3), /[A-Z]/);
   assert.match(opened.address.slice(3), /[a-z]/);
   assert.ok(validAddress(opened.address));
-  const legacy = { ...vault, address: legacyAddress(opened.publicKey) };
+  const original = await createWallet(pass);
+  const legacy = { ...original.vault, address: legacyAddress(original.wallet.publicKey) };
   const restored = await unlock(legacy, pass);
   assert(typeof restored === 'object' && restored !== null);
-  assert.equal(restored.address, opened.address);
+  assert.equal(restored.address, original.wallet.address);
   assert.ok(!validAddress(legacy.address));
   const wrong = opened.address.toUpperCase();
   assert.ok(!validAddress(wrong));
@@ -53,7 +54,7 @@ test('Browser vault interop, capped supply, atomic batches, RPC and restart', as
   assert.equal(emission.eras.length, 25);
   assert.equal(emission.reward, 3_802_570_652);
   assert.equal((await rpc.account(treasury)).balance, emission.issued - 50_040_000*UNIT);
-  const { address } = generateWallet();
+  const { address } = generateFastWallet();
   const paid = await rpc.faucet(opened.address);
   assert.equal(paid.votes.length, 4);
   assert.equal(paid.txs[0].action.to, opened.address);
@@ -73,7 +74,7 @@ test('Browser vault interop, capped supply, atomic batches, RPC and restart', as
   await rpc.submit([tx]);
   await assert.rejects(() => rpc.submit([tx]));
   assert.equal((await rpc.account(address)).balance, 1002005);
-  const x = generateWallet();
+  const x = generateFastWallet();
   await rpc.faucet(x.address);
   await assert.rejects(() =>
     rpc.submit([

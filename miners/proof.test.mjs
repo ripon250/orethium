@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {miningChallenge, validProof} from '../ledger/mining.mjs';
-import {parseRequest,parsePair,parseRelay,challenge,checker,classify} from './proof.js';
+import {parseRequest,parsePair,checkGateway,parseRelay,challenge,checker,classify} from './proof.js';
 import {shareChecker} from '../pool/work10.mjs';
 import {solve} from '../pool/worker.mjs';
 
@@ -25,6 +25,26 @@ test('local pairing rejects extra fields and requires a solo job bound to the re
     {job:{...request,network:'2'.repeat(64)}},{job:{...request,networkBits:18}},
     {job:{...request,from:'OTHYg4Mq2PsXpT36oUyFkO2qQ6tMa4U7hLyNzYqQcDgYxQpHkZkYvAqC6aCr7'}}])
     assert.throws(()=>check(patch));
+});
+test('native pairing checks an independent pin and a connected Suite 04 gateway before sending a token',()=>{
+  const pair={format:'OTH-PAIR-2',network:request.network,from:request.from,port:20030,token:'a'.repeat(64)};
+  assert.deepEqual(parsePair(JSON.stringify(pair)),pair);
+  assert.throws(()=>parsePair(JSON.stringify({...pair,format:'OTH-PAIR-3'})));
+  const pin='b'.repeat(64);
+  const gateway={chainId:'orethium-local-1',connected:true,gateway:true,publicLaunch:false,
+    validatorSuite:4,decimals:6,validatorCount:4,quorum:3,profile:'devnet',network:pair.network,genesis:pin,
+    treasury:'OTHYg4Mq2PsXpT36oUyFkO2qQ6tMa4U7hLyNzYqQcDgYxQpHkZkYvAqC6aCr7'};
+  const check=(patch,hash=pin)=>checkGateway(JSON.stringify({...gateway,...patch}),pair,hash);
+  check({});
+  check({profile:'testnet',validatorCount:7,quorum:5});
+  assert.throws(()=>check({},''));
+  assert.throws(()=>check({},'c'.repeat(64)));
+  assert.throws(()=>checkGateway('null',pair,pin));
+  assert.throws(()=>checkGateway(' '.repeat(32769),pair,pin));
+  assert.throws(()=>checkGateway(JSON.stringify(gateway),{...pair,format:'OTH-PAIR-1'},pin));
+  for(const patch of [{connected:false},{chainId:'mainnet'},{gateway:false},{readOnly:true},{publicLaunch:true},
+    {network:pin},{validatorSuite:3},{decimals:9},{validatorCount:3},{quorum:2},{profile:'testnet'},
+    {treasury:''},{treasury:pair.from},{genesis:pair.network}]) assert.throws(()=>check(patch));
 });
 test('offline challenge and proof match the native verifier', () => {
   const data = parseRequest(JSON.stringify(request));

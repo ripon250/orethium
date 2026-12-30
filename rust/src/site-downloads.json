@@ -1,0 +1,98 @@
+{
+  "rust": {
+    "group": "Developers",
+    "title": "Rust node tools",
+    "description": "Run a local four or seven validator chain with encrypted identities and hybrid votes. Includes the native GPU tool, offline wallet library and setup guide.",
+    "kind": "Windows x64 · ZIP"
+  },
+  "windows": {
+    "group": "Windows",
+    "title": "Desktop wallet",
+    "description": "Extract the whole folder before opening the wallet. Local node required.",
+    "kind": "x64 · ZIP"
+  },
+  "winminer": {
+    "group": "Windows",
+    "title": "Desktop miner",
+    "description": "Unlock your test wallet and start continuous CPU or WebGPU mining. Stop from the mining page.",
+    "kind": "x64 · ZIP"
+  },
+  "android": {
+    "group": "Android",
+    "title": "Mobile wallet",
+    "description": "Keep a separate test wallet on your Android device. Back up the encrypted wallet before changing installations.",
+    "kind": "Debug APK"
+  },
+  "droidminer": {
+    "group": "Android",
+    "title": "Phone miner",
+    "description": "Use an offline ticket or pair for continuous foreground mining via USB loopback. Stop if the phone gets warm.",
+    "kind": "Debug APK"
+  },
+  "portfolio": {
+    "group": "Android",
+    "title": "Portfolio",
+    "description": "Follow test balances and account activity with a read-only companion.",
+    "kind": "Debug APK"
+  },
+  "extension": {
+    "group": "Browser",
+    "title": "Wallet extension",
+    "description": "Extract the archive and select the folder containing manifest.json in a Chromium development profile.",
+    "kind": "Unpacked ZIP"
+  },
+  "offline": {
+    "group": "Browser",
+    "title": "Offline wallet",
+    "description": "Extract the wallet files together and review signing requests offline.",
+    "kind": "Local ZIP"
+  },
+  "miner": {
+    "group": "Browser",
+    "title": "Device miner",
+    "description": "Open locally for one offline job or pair with the wallet on this computer for continuous foreground mining.",
+    "kind": "Single HTML"
+  },
+  "ios": {
+    "group": "iOS",
+    "title": "iOS wallet",
+    "description": "Build and sign the wallet project in Xcode on macOS. No installable IPA is included.",
+    "kind": "Xcode source"
+  },
+  "iosminer": {
+    "group": "iOS",
+    "title": "iOS miner",
+    "description": "Build on macOS for offline tickets or paired foreground mining with a local relay. Requires Xcode and device signing.",
+    "kind": "Xcode source"
+  },
+  "source": {
+    "group": "Developers",
+    "title": "Full node & explorer",
+    "description": "Run devnet, seven-validator pilot, gateway, snapshot tools, self-hosted explorer and pool. Includes tests and operating guides.",
+    "kind": "Source ZIP"
+  },
+  "sdk": {
+    "group": "Developers",
+    "title": "Integration kit",
+    "description": "JavaScript, TypeScript declarations, Rust validator and wallet source, Python and PHP readers, API schema and merchant tools.",
+    "kind": "SDK ZIP"
+  },
+  "docs": {
+    "group": "Developers",
+    "title": "Offline documentation",
+    "description": "Protocol, mining, operator, exchange and integration guides in Markdown with the OpenAPI schema.",
+    "kind": "Docs ZIP"
+  },
+  "hashes": {
+    "group": "Verification",
+    "title": "File checksums",
+    "description": "Compare downloaded files with the approved local content hashes.",
+    "kind": "SHA-256"
+  },
+  "manifest": {
+    "group": "Verification",
+    "title": "Signed manifest",
+    "description": "Check both signatures and the hashes of all listed packages.",
+    "kind": "Hybrid verification · JSON"
+  }
+}

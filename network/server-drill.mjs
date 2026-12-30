@@ -15,11 +15,14 @@ import {keyVersion} from '../ledger/index.mjs';
 import {FAST,signatureSize} from '../ledger/envelope.mjs';
 import {committeeIds,quorumFor} from './protocol.mjs';
 
-export function standaloneDrill({count=4,privateMode=false,participating=/** @type {number[]} */ ([]) }={}) {
+export function standaloneDrill({count=4,privateMode=false,nativeReplica=false,participating=/** @type {number[]} */ ([]) }={}) {
   // An isolated server may read only its own home and the enrolled modules.
-  // A requested native verifier requires both its pinned executable and a
-  // child process. Never widen the drill's permissions or drop a verifier.
-  if (process.env.OTH_RUST_VALIDATOR!==undefined) {
+  // The default profile forbids all subprocesses. The explicit native
+  // profile revokes launch permission before reading any operator keys.
+  if(nativeReplica) {
+    assert.equal(process.env.OTH_RUST_VALIDATOR,'1');
+    assert.match(process.env.OTH_RUST_SHA256??'',/^[0-9a-f]{64}$/);
+  } else if (process.env.OTH_RUST_VALIDATOR!==undefined) {
     throw Error('The isolated server drill cannot launch a required Rust verifier. '+
       'Run node tools/native-check.mjs for native checks. Run npm run continuity in a separate '+
       'terminal without OTH_RUST_VALIDATOR for the isolated Suite 04 drill.');
@@ -54,12 +57,25 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
   async function releasePorts() {
     await Promise.all(held.splice(0).map(s=>new Promise(done=>s.close(done))));
   }
+  let genesis;
   function launch(args,password,home) {
     const modules=['network','ledger','transport','runtime','services/vault.mjs','web/tiers.js','web/publication.js','web/safe-intent.js','web/envelope.js','package.json'];
     const flags=home ? ['--permission','--allow-worker',...modules.map(m=>'--allow-fs-read='+join(source,m)),
       '--allow-fs-read='+home,'--allow-fs-write='+home] : [];
+    if(home && nativeReplica) {
+      assert(genesis);
+      const binary=join(source,'rust','target','release',process.platform==='win32'?'oth.exe':'oth');
+      flags.push('--allow-child-process','--allow-fs-read='+binary);
+      args=[...args,'--isolated-replica',genesis];
+    }
+    // Enrollment passphrases travel only on stdin. Keep the invoking
+    // wallet environment and preload configuration out of the server.
+    const env={...process.env};
+    delete env.OTH_KEY_PASSWORD;
+    delete env.NODE_OPTIONS;
+    delete env.NODE_PATH;
     const child=spawn(process.execPath,['--no-warnings',...flags,executable,...args],{
-      stdio:['pipe','pipe','pipe'],windowsHide:true,cwd:home ?? base
+      stdio:['pipe','pipe','pipe'],windowsHide:true,cwd:home ?? base,env
     });
     active.add(child);
     const output={text:'',error:''};
@@ -101,6 +117,7 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
         assert.equal(event.apiHost,host);
         assert.equal(event.scope,expectedScope);
         assert(event.listening);
+        assert.equal(event.childDenied,true);
         return;
       }
       await delay(40);
@@ -168,6 +185,8 @@ export function standaloneDrill({count=4,privateMode=false,participating=/** @ty
     const proposal=join(exchange.path,'plan.json');
     const config=await command(['plan',treasury,proposal,...cards]);
     assert.equal(config.validatorSuite,FAST);
+    assert.match(config.genesis,/^[0-9a-f]{64}$/);
+    genesis=config.genesis;
     assert.equal(config.scope,expectedScope);
     for(const p of peers)p.pin=config.pin;
     const copy=read(proposal);

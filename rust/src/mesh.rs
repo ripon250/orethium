@@ -25,13 +25,14 @@ use rustls::{
     sign::{self, CertifiedKey},
     version::TLS13,
 };
+use serde::Serialize;
 use serde_json::Value;
 use sha3::{Digest, Sha3_256};
 use std::{
     collections::BTreeSet,
     io::{self, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
-    sync::Arc,
+    sync::{Arc, Mutex},
     time::{Duration, Instant},
 };
 
@@ -43,9 +44,17 @@ const FRAME_LIMIT: usize = 5 * 1024 * 1024;
 const AUTH_BYTES: usize = 38_974;
 const AUTH_DEADLINE: Duration = Duration::from_secs(10);
 const IO_DEADLINE: Duration = Duration::from_secs(15);
+// Keep at most one outgoing TLS stream per enrolled peer. Reauthenticate
+// before the listener's 136-request limit or its per-frame idle timeout.
+pub(crate) const MAX_REQUESTS: usize = 136;
+const REUSE_REQUESTS: usize = 120;
+const MAX_IDLE: Duration = Duration::from_secs(8);
+const MAX_LIFETIME: Duration = Duration::from_secs(30);
 // Loopback gets a short timeout. A dead Windows listener can otherwise
 // consume several seconds per priority probe before a replacement can vote.
-const CONNECT_LIMIT: Duration = Duration::from_millis(350);
+// This budget covers only TCP connect on this machine. Mutual TLS, peer
+// authentication and message deadlines retain their independent budgets.
+const CONNECT_LIMIT: Duration = Duration::from_millis(50);
 
 /// Public DER SubjectPublicKeyInfo for a separate vault-generated TLS key.
 pub fn transport_public_key(seed: &[u8; 32]) -> Result<String> {
@@ -283,15 +292,51 @@ impl Wire {
 
 /// A single bounded serialization for the same immutable proposal on several
 /// independently authenticated channels. Never construct one from raw wire bytes.
+#[cfg_attr(test, derive(Clone, Debug, PartialEq))]
 pub(crate) struct PeerFrame(Vec<u8>);
 impl PeerFrame {
-    pub(crate) fn encode(message: &Value) -> Result<Self> {
-        let bytes = serde_json::to_vec(message)?;
-        if bytes.len() > FRAME_LIMIT {
+    pub(crate) fn encode(message: &impl Serialize) -> Result<Self> {
+        Self::with_payload(|bytes| Ok(serde_json::to_writer(bytes, message)?))
+    }
+
+    pub(crate) fn with_payload(write: impl FnOnce(&mut Vec<u8>) -> Result<()>) -> Result<Self> {
+        // Supply the length prefix together with the payload to avoid a
+        // separate four-byte TLS write on every round trip.
+        let mut bytes = vec![0; 4];
+        write(&mut bytes)?;
+        let size = bytes
+            .len()
+            .checked_sub(4)
+            .ok_or("Missing peer frame header")?;
+        if size == 0 || size > FRAME_LIMIT {
             return Err("Oversized peer frame".into());
         }
+        bytes[..4].copy_from_slice(&u32::try_from(size)?.to_be_bytes());
         Ok(Self(bytes))
     }
+}
+
+// Require the complete canonical reserialization, including object order,
+// escaping and lengths, without allocating another multi-megabyte buffer.
+struct MatchBytes<'a>(&'a [u8]);
+
+impl Write for MatchBytes<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        self.0 = self.0.strip_prefix(buf).ok_or(io::ErrorKind::InvalidData)?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+fn decode_message(bytes: &[u8]) -> Result<Value> {
+    let message: Value = serde_json::from_slice(bytes)?;
+    let mut remaining = MatchBytes(bytes);
+    if verify::write_wire(&mut remaining, &message).is_err() || !remaining.0.is_empty() {
+        return Err("Noncanonical peer JSON".into());
+    }
+    Ok(message)
 }
 
 /// A channel is returned only after authentication. A partial, oversized or
@@ -299,6 +344,9 @@ impl PeerFrame {
 pub struct Channel {
     peer: u8,
     wire: Option<Wire>,
+    owner: Arc<()>,
+    opened: Instant,
+    sent: usize,
 }
 
 impl Channel {
@@ -307,16 +355,16 @@ impl Channel {
     }
 
     pub fn send(&mut self, message: &Value) -> Result<()> {
-        let frame = PeerFrame::encode(message).inspect_err(|_| self.wire = None)?;
+        let frame = PeerFrame::with_payload(|bytes| verify::write_wire(bytes, message))
+            .inspect_err(|_| self.wire = None)?;
         self.send_frame(&frame)
     }
     pub(crate) fn send_frame(&mut self, message: &PeerFrame) -> Result<()> {
         let mut wire = self.wire.take().ok_or("Closed peer channel")?;
-        let bytes = &message.0;
         let frame = wire.frame();
-        frame.write_all(&u32::try_from(bytes.len())?.to_be_bytes())?;
-        frame.write_all(bytes)?;
+        frame.write_all(&message.0)?;
         frame.flush()?;
+        self.sent = self.sent.saturating_add(1);
         self.wire = Some(wire);
         Ok(())
     }
@@ -332,10 +380,7 @@ impl Channel {
         }
         let mut bytes = vec![0; size];
         frame.read_exact(&mut bytes)?;
-        let message: Value = serde_json::from_slice(&bytes)?;
-        if serde_json::to_vec(&message)? != bytes {
-            return Err("Noncanonical peer JSON".into());
-        }
+        let message = decode_message(&bytes)?;
         self.wire = Some(wire);
         Ok(message)
     }
@@ -351,6 +396,8 @@ pub struct Mesh {
     roster: [u8; 32],
     server: Arc<ServerConfig>,
     clients: Vec<Arc<ClientConfig>>,
+    owner: Arc<()>,
+    idle: Mutex<Vec<Option<(Instant, Channel)>>>,
 }
 
 fn provider() -> Result<Arc<CryptoProvider>> {
@@ -454,7 +501,46 @@ impl Mesh {
             roster,
             server: Arc::new(server),
             clients,
+            owner: Arc::new(()),
+            idle: Mutex::new((0..tls_keys.len()).map(|_| None).collect()),
         })
+    }
+
+    // A proposer needs a matching commit acknowledgement. A forwarding
+    // validator needs the participant's vote in its locally verified receipt.
+    // Retain only the authenticated stream, never a head or a vote.
+    pub(crate) fn park(&self, channel: Channel) {
+        if !Arc::ptr_eq(&channel.owner, &self.owner)
+            || channel.sent >= REUSE_REQUESTS
+            || channel.opened.elapsed() >= MAX_LIFETIME
+            || !matches!(channel.wire, Some(Wire::Outgoing(_)))
+        {
+            return;
+        }
+        if let Ok(mut idle) = self.idle.lock()
+            && let Some(slot) = idle.get_mut(usize::from(channel.peer - 1))
+        {
+            *slot = Some((Instant::now(), channel));
+        }
+    }
+
+    pub(crate) fn checkout(&self, host: Ipv4Addr, port: u16, id: u8) -> Option<Channel> {
+        // Ownership is exclusive. No mutex is held during a network operation.
+        let (since, channel) = self
+            .idle
+            .lock()
+            .ok()?
+            .get_mut(usize::from(id.checked_sub(1)?))?
+            .take()?;
+        let Some(Wire::Outgoing(link)) = &channel.wire else {
+            return None;
+        };
+        (channel.peer == id
+            && Arc::ptr_eq(&channel.owner, &self.owner)
+            && since.elapsed() < MAX_IDLE
+            && channel.opened.elapsed() < MAX_LIFETIME
+            && link.sock.stream.peer_addr().ok()? == SocketAddr::from((host, port)))
+        .then_some(channel)
     }
 
     fn identify(&self, tls: &CommonState) -> Result<u8> {
@@ -529,6 +615,9 @@ impl Mesh {
         Ok(Channel {
             peer,
             wire: Some(wire),
+            owner: self.owner.clone(),
+            opened: Instant::now(),
+            sent: 0,
         })
     }
 
@@ -551,6 +640,9 @@ impl Mesh {
         Ok(Channel {
             peer,
             wire: Some(wire),
+            owner: self.owner.clone(),
+            opened: Instant::now(),
+            sent: 0,
         })
     }
 
@@ -651,6 +743,67 @@ mod tests {
         let worker = thread::spawn(move || b.accept(listener.accept().unwrap().0));
         let caller = a.connect(port, 2).unwrap();
         (caller, worker.join().unwrap().unwrap())
+    }
+
+    #[test]
+    fn live_stream_is_exclusive_bound_to_mesh_and_expires() -> Result<()> {
+        let roster = Fixture::new();
+        let caller = roster.seat(1)?;
+        let replacement = roster.seat(1)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let peer = roster.seat(2)?;
+        let server = thread::spawn(move || -> Result<()> {
+            let mut link = peer.accept(listener.accept()?.0)?;
+            for height in 1..=3 {
+                assert_eq!(link.receive()?, json!({"op":"head"}));
+                link.send(&json!({"height":height}))?;
+            }
+            Ok(())
+        });
+        let mut channel = caller.connect(port, 2)?;
+        let take = || caller.checkout(Ipv4Addr::LOCALHOST, port, 2);
+        for height in 1..=3 {
+            channel.send(&json!({"op":"head"}))?;
+            assert_eq!(channel.receive()?, json!({"height":height}));
+            caller.park(channel);
+            assert!(caller.checkout(Ipv4Addr::LOCALHOST, port, 3).is_none());
+            channel = take().expect("expected the live link");
+            assert!(take().is_none());
+        }
+        server.join().unwrap()?;
+        replacement.park(channel);
+        assert!(replacement.checkout(Ipv4Addr::LOCALHOST, port, 2).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn only_live_links_with_a_request_budget_can_be_parked() -> Result<()> {
+        let roster = Fixture::new();
+        let caller = roster.seat(1)?;
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+        let port = listener.local_addr()?.port();
+        let peer = roster.seat(2)?;
+        let server = thread::spawn(move || -> Result<()> {
+            for _ in 0..3 {
+                peer.accept(listener.accept()?.0)?;
+            }
+            Ok(())
+        });
+        let take = || caller.checkout(Ipv4Addr::LOCALHOST, port, 2);
+        let mut exhausted = caller.connect(port, 2)?;
+        exhausted.sent = REUSE_REQUESTS;
+        caller.park(exhausted);
+        assert!(take().is_none());
+        let mut old = caller.connect(port, 2)?;
+        old.opened -= MAX_LIFETIME;
+        caller.park(old);
+        assert!(take().is_none());
+        caller.park(caller.connect(port, 2)?);
+        assert!(caller.checkout(Ipv4Addr::LOCALHOST, 0, 2).is_none());
+        assert!(take().is_none());
+        server.join().unwrap()?;
+        Ok(())
     }
 
     #[test]
@@ -778,6 +931,24 @@ mod tests {
             socket.read(&mut [0; 1]).unwrap_err().kind(),
             io::ErrorKind::TimedOut
         );
+    }
+
+    #[test]
+    fn framed_bytes_match_canonical_wire_and_all_input_must_be_consumed() -> Result<()> {
+        let payload = json!({"op":"vote","candidate":{"txs":[{
+            "memo":"quoted \"\nπ", "signature":"A".repeat(51_968)
+        }]}});
+        let frame = PeerFrame::encode(&payload)?;
+        let raw = serde_json::to_vec(&payload)?;
+        assert_eq!(frame.0[..4], (raw.len() as u32).to_be_bytes());
+        assert_eq!(&frame.0[4..], &raw);
+        assert_eq!(decode_message(&raw)?, payload);
+        assert!(PeerFrame::encode(&"A".repeat(FRAME_LIMIT)).is_err());
+        assert!(decode_message(&[raw, vec![b' ']].concat()).is_err());
+        for noncanonical in [r#"{"x":1,"x":1}"#, r#"{"s":"\u0061"}"#, " 1", "1\n"] {
+            assert!(decode_message(noncanonical.as_bytes()).is_err());
+        }
+        Ok(())
     }
 
     #[test]

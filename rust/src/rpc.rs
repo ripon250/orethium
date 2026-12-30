@@ -15,7 +15,13 @@ pub use dashboard::explorer;
 #[path = "portal.rs"]
 mod application;
 #[cfg(feature = "node")]
-pub use application::portal;
+#[path = "web_market_archive.rs"]
+mod web_market_archive;
+#[cfg(feature = "node")]
+#[path = "web_state.rs"]
+pub(crate) mod web_state;
+#[cfg(feature = "node")]
+pub use application::{portal, site};
 
 #[cfg(feature = "node")]
 #[path = "reader.rs"]
@@ -40,12 +46,21 @@ struct Query {
 }
 
 fn ports(list: &str) -> Result<Vec<u16>> {
+    parse_ports(list, 4)
+}
+
+#[cfg(feature = "node")]
+fn site_ports(list: &str) -> Result<Vec<u16>> {
+    parse_ports(list, 7)
+}
+
+fn parse_ports(list: &str, maximum: usize) -> Result<Vec<u16>> {
     let mut seen = BTreeSet::new();
     let mut out = Vec::new();
     for raw in list.split(',') {
         let port: u16 = raw.parse()?;
-        if port == 0 || port.to_string() != raw || !seen.insert(port) || out.len() >= 4 {
-            return Err("Supply one to four distinct loopback ports".into());
+        if port == 0 || port.to_string() != raw || !seen.insert(port) || out.len() >= maximum {
+            return Err(format!("Supply 1 to {maximum} distinct loopback ports").into());
         }
         out.push(port);
     }
@@ -62,12 +77,25 @@ struct Sources {
 
 impl Sources {
     fn new(pin: &str, list: &str) -> Result<Self> {
+        Self::connect(pin, ports(list)?)
+    }
+
+    #[cfg(feature = "node")]
+    fn new_site(pin: &str, list: &str) -> Result<Self> {
+        let sources = Self::connect(pin, site_ports(list)?)?;
+        if sources.clients.len() > sources.replica.progress()?.leader_order.len() {
+            return Err("More service sources than enrolled validator seats".into());
+        }
+        Ok(sources)
+    }
+
+    fn connect(pin: &str, ports: Vec<u16>) -> Result<Self> {
         if !valid_hash(pin) {
             return Err("Provide an independent genesis hash".into());
         }
         // Bound loopback stalls per HTTP exchange. Pinned enrollment makes
         // several requests before we can move to the next archive.
-        let clients: Vec<_> = ports(list)?
+        let clients: Vec<_> = ports
             .into_iter()
             .map(|port| Client::with_timeout(port, std::time::Duration::from_secs(2)))
             .collect();
@@ -99,6 +127,10 @@ impl Sources {
         peers.sort_by_key(|(height, _)| std::cmp::Reverse(*height));
         for (_, idx) in peers {
             if self.replica.sync(&self.clients[idx]).is_ok() {
+                #[cfg(feature = "node")]
+                if let Some(history) = self.replica.website.as_deref_mut() {
+                    history.reader_port = Some(self.clients[idx].port);
+                }
                 return Ok(self.clients[idx].port);
             }
         }
@@ -118,11 +150,13 @@ impl Sources {
         if !matches!(
             method,
             "oth_getHead"
+                | "oth_getOverview"
                 | "oth_getAccount"
                 | "oth_getSupply"
                 | "oth_getStake"
                 | "oth_getValidators"
                 | "oth_listTokens"
+                | "oth_listRecords"
                 | "oth_getToken"
                 | "oth_portfolio"
                 | "oth_getAccounts"
@@ -144,6 +178,31 @@ impl Sources {
         };
         let result = match (method, params) {
             ("oth_getHead", []) => json!({"head":progress}),
+            #[cfg(feature = "node")]
+            ("oth_getOverview", []) => {
+                // One refresh and one immutable tip for the entire landing page.
+                let state = self.replica.state();
+                let Some(index) = self.replica.recent.as_ref() else {
+                    return failure(id, -32002, "History index unavailable");
+                };
+                let Ok(mut view) = index.query(&progress, "oth_recentBlocks", &[json!(12)]) else {
+                    return failure(id, -32002, "Recent history unavailable");
+                };
+                let Ok(stake) = crate::views::state_query(&self.replica, "oth_getStake", &[])
+                else {
+                    return failure(id, -32002, "Stake data unavailable");
+                };
+                let Ok(emission) = crate::node::http::emission(state) else {
+                    return failure(id, -32002, "Mining data unavailable");
+                };
+                view["stake"] = stake;
+                view["emission"] = emission;
+                view["supply"] =
+                    json!({"cap":state["supply"],"issued":state["issued"],"decimals":6});
+                view["suite"] = json!(4);
+                view["publicLaunch"] = json!(false);
+                view
+            }
             ("oth_getAccount", [Value::String(address)]) if valid_address(address) => {
                 let Ok(row) = self.replica.account(address) else {
                     return failure(id, -32602, "Invalid account");
@@ -234,6 +293,25 @@ mod tests {
             "80\n",
         ] {
             assert!(ports(bad).is_err());
+        }
+    }
+    #[cfg(feature = "node")]
+    #[test]
+    fn extended_ports_for_enrolled_network_services_only() {
+        let list = "19801,19802,19803,19804,19805,19806,19807";
+        assert!(ports(list).is_err());
+        assert_eq!(site_ports(list).unwrap().len(), 7);
+        assert!(site_ports(&format!("{list},19808")).is_err());
+        for bad in [
+            "19801,19801",
+            "0",
+            "019801",
+            "",
+            "65536",
+            "19801,",
+            "localhost:19801",
+        ] {
+            assert!(site_ports(bad).is_err());
         }
     }
     #[test]

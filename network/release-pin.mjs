@@ -1,1 +1,1 @@
-export const windowsPin = '9d739ae8a2b626e0aa86b9bef2f8a1f4cabd8fb87ee1868fdcaf7f654c421505';
+export const windowsPin = '820809e0e07ffb202c5ad6bc4997e206b95db7bf2515dfb1b57024aa8567222c';

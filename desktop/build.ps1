@@ -21,10 +21,35 @@ function Confirm-MicrosoftSignature([string]$Path){
         throw 'Require an embedded Microsoft code signature'
     }
 }
+# Inspect the native header without loading code. Reject an accidental ARM64
+# or x86 wallet DLL before signing or reporting a usable Windows x64 package.
+function Confirm-X64Image([string]$Path) {
+    $stream=[IO.File]::OpenRead($Path)
+    try {
+        $inputBytes=[IO.BinaryReader]::new($stream,[Text.Encoding]::ASCII,$true)
+        try {
+            if($stream.Length -lt 64 -or $inputBytes.ReadUInt16() -ne 0x5a4d){throw 'Invalid Windows image'}
+            $stream.Position=60
+            $offset=$inputBytes.ReadUInt32()
+            if($offset -lt 64 -or $offset -gt $stream.Length-26){throw 'Invalid Windows header'}
+            $stream.Position=$offset
+            if($inputBytes.ReadUInt32() -ne 0x4550 -or $inputBytes.ReadUInt16() -ne 0x8664){
+                throw 'Require Windows x64 machine type'
+            }
+            $stream.Position=$offset+22
+            $flags=$inputBytes.ReadUInt16()
+            if(($flags -band 2) -eq 0 -or $inputBytes.ReadUInt16() -ne 0x20b -or
+               [bool]($flags -band 0x2000) -ne ([IO.Path]::GetExtension($Path) -ieq '.dll')){
+                throw 'Unexpected Windows image type'
+            }
+        } finally { $inputBytes.Dispose() }
+    } finally { $stream.Dispose() }
+}
 # Read-only verification. No file from the package is executed or loaded.
 function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
+    if(!$Vendor){Confirm-X64Image $Path}
     if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.23'){
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.30'){
         throw 'Unexpected desktop build'
     }
     if($Vendor){
@@ -94,7 +119,7 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
                 if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
             }
             foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
-            [pscustomobject]@{Build=23;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+            [pscustomobject]@{Build=30;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
                 PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
         }finally{$zip.Dispose()}
     }finally{$zipFile.Dispose()}
@@ -108,7 +133,7 @@ if($WalletSha256 -and !$WalletDll){throw 'Supply the pinned wallet library'}
 if(!$publish -and ($SignTool -or $TimestampUrl)){throw 'Supply a pinned publisher certificate for signing'}
 if($publish) {
     if(!$SignTool -or !$WalletSha256 -or !$WalletDll -or !$TimestampUrl -or
-        $TimestampUrl.Scheme -ne 'https' -or $TimestampUrl.UserInfo){throw 'Require pinned wallet, Windows SDK signtool.exe and HTTPS timestamp service'}
+        $TimestampUrl.Scheme -ne 'https' -or $TimestampUrl.UserInfo -or $TimestampUrl.Query -or $TimestampUrl.Fragment){throw 'Require pinned wallet, Windows SDK signtool.exe and HTTPS timestamp service'}
     if((Split-Path -Leaf $SignTool) -ine 'signtool.exe'){throw 'Require Microsoft-signed signtool.exe'}
     Confirm-MicrosoftSignature $SignTool
     $SignTool=(Resolve-Path -LiteralPath $SignTool).Path
@@ -119,6 +144,7 @@ if($publish) {
     $publisher=$matchesPin[0]
 }
 function Protect-Binary([string]$Path) {
+    Confirm-X64Image $Path
     if(!$publish){return}
     # /sha1 selects the previously SHA-256 pinned certificate from the Windows store.
     & $SignTool sign /sha1 $publisher.Thumbprint /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $Path

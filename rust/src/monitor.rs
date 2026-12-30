@@ -320,12 +320,16 @@ fn present_memo<'de, D: serde::Deserializer<'de>>(
 fn batch(line: &[u8], network: &str) -> Result<Vec<serde_json::Value>> {
     let rows: Vec<Payment> = serde_json::from_slice(line)
         .map_err(|_| "Expected an array of signed transfers with no extra fields")?;
-    validated(rows, network)
+    validated(rows, network, payqueue::Mode::Fixed)
 }
 
-fn validated(rows: Vec<Payment>, network: &str) -> Result<Vec<serde_json::Value>> {
-    if rows.is_empty() || rows.len() > 48 {
-        return Err("Expected 1 to 48 signed payments".into());
+fn validated(
+    rows: Vec<Payment>,
+    network: &str,
+    mode: payqueue::Mode,
+) -> Result<Vec<serde_json::Value>> {
+    if rows.is_empty() || rows.len() > mode.limit() {
+        return Err("Invalid signed payment count".into());
     }
     let mut ids = std::collections::BTreeSet::new();
     for row in &rows {
@@ -346,6 +350,9 @@ fn validated(rows: Vec<Payment>, network: &str) -> Result<Vec<serde_json::Value>
         .map(serde_json::to_value)
         .collect::<std::result::Result<Vec<_>, _>>()?;
     crate::journal::require_transfers04(&txs)?;
+    if crate::verify::transactions_len(&txs)? > payqueue::MAX_BATCH {
+        return Err("Payment group exceeds the wire limit".into());
+    }
     Ok(txs)
 }
 

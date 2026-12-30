@@ -2,7 +2,7 @@ import {test} from 'node:test';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
-import {approveTransfer04,generateFastWallet,generateWallet,signTransfers04,signTx} from '../sdk/index.mjs';
+import {approveTransfer04,generateFastWallet,generateWallet,signDenseTransfers04,signTransfers04,signTx} from '../sdk/index.mjs';
 import {signingBytes,verifyTx} from '../ledger/index.mjs';
 import {NativeGateway,NativePipelineError} from '../sdk/native.ts';
 import type {Action,Tx} from '../sdk/index.mjs';
@@ -277,4 +277,25 @@ test('early child termination rejects the native readiness wait',async()=>{
   const {helloLine}=await import('../tools/lab-ports.mts');
   const child=spawn(process.execPath,['-e','process.exit(1)'],{windowsHide:true});
   await assert.rejects(helloLine(child,10000),/ended before readiness/);
+});
+
+test('opt-in dense block keeps each hybrid approval, nonce and the original 48-row default',async()=>{
+  const wallet=generateFastWallet(), network=randomBytes(32).toString('hex');
+  const to=generateFastWallet().address;
+  const plan=Array.from({length:56},(_,i)=>({to,amount:i+1,memo:'ROW '+i}));
+  await assert.rejects(signTransfers04(wallet,network,20,plan),/48/);
+  await assert.rejects(signDenseTransfers04(wallet,network,20,plan.concat(plan[0])),/56/);
+  await assert.rejects(signDenseTransfers04(wallet,network,Number.MAX_SAFE_INTEGER-54,plan),/nonce/);
+  const pending=signDenseTransfers04(wallet,network,20,plan);
+  plan[55].amount=123456;
+  const rows=await pending;
+  assert.equal(rows.length,56);
+  assert(Buffer.byteLength(JSON.stringify(rows))<=3*1024*1024);
+  for(const [i,tx] of rows.entries()){
+    assert.equal(tx.nonce,i+20);
+    assert.equal(tx.action.amount,i+1);
+    assert.equal(Buffer.from(tx.signature,'base64')[0],4);
+    assert(verifyTx(tx));
+  }
+  assert.equal(new Set(rows.map(tx=>tx.id)).size,56);
 });

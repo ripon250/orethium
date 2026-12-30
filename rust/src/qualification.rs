@@ -112,7 +112,7 @@ fn context(data: &[u8], manifest: &str, pin: &str, time: u64) -> Result<Context>
     }
     let c: Context = serde_json::from_slice(data)?;
     if c.format != "OTH-REVIEW-1"
-        || c.build != 39
+        || c.build != 40
         || c.manifest != manifest
         || !strong_pin(&c.challenge)
         || !strong_pin(&c.genesis)
@@ -294,7 +294,7 @@ mod tests {
     fn rejects_old_build_and_invalid_time_and_pin() -> Result<()> {
         let source = "1".repeat(64);
         let reviewers = ROLES.map(|role| json!({"id":"r01","role":role,"publicKey":"dummy"}));
-        let mut row = json!({"format":"OTH-REVIEW-1","build":39,"manifestSHA256":source,"challenge":"2".repeat(64),
+        let mut row = json!({"format":"OTH-REVIEW-1","build":40,"manifestSHA256":source,"challenge":"2".repeat(64),
           "issuedAt":100,"expiresAt":200,"proposedGenesisSHA256":"3".repeat(64),
           "artifactCatalogSHA256":"4".repeat(64),"reviewers":reviewers});
         let check = |v: &Value, t| {
@@ -325,11 +325,11 @@ mod tests {
         assert!(check(&row, 150).is_err());
         row["build"] = json!(35);
         assert!(check(&row, 150).is_err());
-        for old in [36, 37, 38] {
+        for old in [36, 37, 38, 39] {
             row["build"] = json!(old);
             assert!(check(&row, 150).is_err());
         }
-        row["build"] = json!(39);
+        row["build"] = json!(40);
         row["reviewers"][1] = json!(["r01", "economics", "dummy"]);
         assert!(check(&row, 150).is_err());
         Ok(())
@@ -360,7 +360,7 @@ impl Change {
             &self.source,
             &self.challenge,
         ];
-        if self.build != 39
+        if self.build != 40
             || self.suite != 4
             || expected.len() != pins.len()
             || !pins
@@ -440,7 +440,7 @@ mod rotation_checks {
         let b = crate::HybridSigningKey::generate()?;
         let (ak, bk) = (a.public_key(), b.public_key());
         let mut c = Change {
-            build: 39,
+            build: 40,
             suite: 4,
             network: "1".repeat(64),
             previous: digest(&ak),

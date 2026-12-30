@@ -9,7 +9,7 @@ import { FAST, generateBundle, envelopeSigner } from '../ledger/envelope.mjs';
 import { createBlindJobs } from '../services/blind-jobs.mjs';
 import { start } from '../server.mjs';
 import { Orethium } from '../sdk/index.mjs';
-import { privateAddition, clientAdd, submitWith } from './provider.mjs';
+import { privateAddition, clientAdd, clientAddU16, submitWith } from './provider.mjs';
 
 const binary = process.env.OTH_PRIVATE_ADD;
 const native = { skip: binary === undefined && 'Set OTH_PRIVATE_ADD to run the optional Rust profile' };
@@ -26,6 +26,7 @@ function changed(base64, i) {
 }
 function config() {
   // Testing a freshly built binary only. Operators pin the digest externally.
+  assert(binary);
   const sha256 = createHash('sha256').update(readFileSync(binary)).digest('hex');
   const { publicKey, privateKey } = generateBundle(FAST);
   const { signAsync: sign } = envelopeSigner(FAST, publicKey, privateKey);
@@ -45,6 +46,33 @@ async function collect(rpc, job) {
   }
   throw Error('Private addition timed out');
 }
+
+test('abort during result delivery discards the response and cancels the job', async () => {
+  const controller = new AbortController();
+  const job = { signerId: '1'.repeat(64), expires: Date.now() + 60_000 };
+  const jobId = '2'.repeat(64);
+  const calls = [];
+  const rpc = async (method, params) => {
+    calls.push(method);
+    if (method === caps) return {
+      configured: true, format: 'OTH-TFHE-ADD-1', signerId: job.signerId,
+      externalDelegation: false, ledgerWrites: false,
+    };
+    if (method === submit) return { jobId };
+    assert.deepEqual(params, { jobId });
+    if (method === get) return { jobId, status: 'verified' };
+    if (method === result) {
+      controller.abort();
+      return {};
+    }
+    assert.equal(method, cancel);
+  };
+  const send = submitWith({ rpc });
+  await assert.rejects(send(job, controller.signal), /Private addition rejected/);
+  assert.deepEqual(calls, [caps, submit, get, result, cancel]);
+  await assert.rejects(send(job, controller.signal), /Private addition rejected/);
+  assert.equal(calls.length, 5);
+});
 
 test('real TFHE addition and STARK via session-protected RPC, with no ledger writes', native, async () => {
   const { provider, client } = config();
@@ -78,10 +106,70 @@ test('real TFHE addition and STARK via session-protected RPC, with no ledger wri
     };
     assert.equal(await clientAdd({ ...client, network: before.network, tip: before.tip, submit: callback }, 3, 3), 6);
     assert.equal(await clientAdd({ ...client, network: before.network, tip: before.tip, submit: submitWith(api) }, 0, 1), 1);
+    const requests = [];
+    const remote = submitWith(api);
+    const submitWide = async (job, signal) => {
+      assert.deepEqual(Object.keys(job).sort(),
+        ['authorization', 'ciphertext', 'expires', 'format', 'network', 'nonce', 'signerId', 'tip']);
+      assert.equal(job.network, before.network);
+      assert.equal(job.tip, before.tip);
+      assert.equal(job.format, profile.format);
+      requests.push(job);
+      return remote(job, signal);
+    };
+    assert.equal(await clientAddU16({
+      ...client, network: before.network, tip: before.tip, submit: submitWide,
+    }, 65535, 1), 65536);
+    assert.equal(requests.length, 8);
+    for (const key of ['ciphertext', 'nonce', 'authorization']) {
+      assert.equal(new Set(requests.map(job => job[key])).size, 8);
+    }
+    assert.equal(new Set(requests.map(job => job.expires)).size, 1);
     assert.equal((await api.status()).tip, before.tip);
   } finally {
     if (app) await app.close();
     dir.remove();
+  }
+});
+
+test('wide input range and dual authorization are checked before submission', native, async () => {
+  const { client } = config();
+  const invalid = { ...client, submit: () => assert.fail('Invalid digit reached the queue') };
+  for (const value of [-1, 65536, 1.5, NaN, '1', null, undefined]) {
+    await assert.rejects(clientAddU16(invalid, value, 1), /Private addition rejected/);
+    await assert.rejects(clientAddU16(invalid, 0, value), /Private addition rejected/);
+  }
+  for (const i of [1, 3310]) {
+    const sign = async msg => changed(await client.sign(msg), i);
+    await assert.rejects(clientAddU16({ ...invalid, sign }, 65535, 65535), /Private addition rejected/);
+  }
+});
+
+test('wide addition fails closed after one accepted digit on replay or interruption', native, async () => {
+  const { client, provider } = config();
+  for (const mode of ['replay', 'next-tip', 'cancel']) {
+    const head = { network, tip };
+    const queue = createBlindJobs({ current: () => head, provider });
+    let calls = 0, first;
+    try {
+      const send = async (job) => {
+        calls++;
+        if (calls === 1) {
+          first = (await collect(queue.dispatch, job)).proof;
+          return first;
+        }
+        assert.equal(calls, 2);
+        if (mode === 'replay') return first;
+        if (mode === 'cancel') throw Error('Cancelled');
+        head.tip = 'f'.repeat(64);
+        return collect(queue.dispatch, job);
+      };
+      const reason = { replay: /Private addition rejected/, 'next-tip': /stale tip/, cancel: /Cancelled/ };
+      await assert.rejects(clientAddU16({ ...client, submit: send }, 0, 0), reason[mode]);
+      assert.equal(calls, 2);
+    } finally {
+      await queue.close();
+    }
   }
 });
 

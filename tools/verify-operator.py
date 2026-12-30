@@ -1,6 +1,6 @@
-"""Replay a disposable operator upgrade and loss of an archive provider.
+"""Replay a disposable operator upgrade or verify explicitly supplied evidence.
 Pass an independently trusted new executable and (optionally) the prior one.
-Never opens an existing deployment. stdout contains only public measurements.
+The default drill never opens an existing deployment. Output is public metadata.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
@@ -12,6 +12,7 @@ from pathlib import Path
 import secrets
 import shutil
 import socket
+import stat
 import subprocess
 import tempfile
 import time
@@ -203,11 +204,18 @@ def exercise(exe, previous, root):
 
 def record_rotation(directory, challenge, proof):
     """Consume a public challenge only after the native verifier succeeded."""
-    check(len(challenge) == 64 and all(c in "0123456789abcdef" for c in challenge),
-          "Expected a lowercase SHA-256 sized challenge")
     check(proof.get("renewalVerified") is True and proof.get("suite") == 4
           and all(proof.get(k) is False for k in ("authorized", "installationChanged", "publicLaunch")),
           "Unexpected rotation proof")
+    return save_receipt(directory, challenge, proof)
+
+
+def is_digest(value):
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
+
+
+def save_receipt(directory, challenge, proof):
+    check(is_digest(challenge), "Expected a lowercase SHA-256 sized challenge")
     check(directory.is_dir() and not directory.is_symlink(), "Use a dedicated local directory")
     target = directory / (challenge + ".receipt")
     # Never clear a partial receipt automatically. A crash consumes the
@@ -226,6 +234,81 @@ def record_rotation(directory, challenge, proof):
         finally:
             os.close(fd)
     return dict(proof, recorded=True, challenge=challenge)
+
+
+def read_evidence(path, limit, *, hash_only=False):
+    """Read one stable, bounded regular file. Hash large artifacts in chunks."""
+    def stamp(info):
+        check(stat.S_ISREG(info.st_mode) and 0 < info.st_size <= limit, "Unexpected evidence file")
+        # Some Windows Python versions report creation time for path ctime
+        # and change time for descriptor ctime. Compare birth times there.
+        identity = getattr(info, "st_birthtime_ns", None) if os.name == "nt" else info.st_ctime_ns
+        return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, identity
+
+    before = stamp(path.lstat())
+    result = hashlib.sha256() if hash_only else bytearray()
+    remaining = before[2]
+    with path.open("rb") as stream:
+        check(stamp(os.fstat(stream.fileno())) == before, "Evidence changed before read")
+        while remaining:
+            chunk = stream.read(min(remaining, 1024 * 1024))
+            check(chunk, "Incomplete evidence")
+            if hash_only:
+                result.update(chunk)
+            else:
+                result.extend(chunk)
+            remaining -= len(chunk)
+        check(not stream.read(1) and stamp(os.fstat(stream.fileno())) == before, "Evidence changed")
+    check(stamp(path.lstat()) == before, "Evidence replaced")
+    return result.hexdigest() if hash_only else bytes(result)
+
+
+def field_policy(context, block, proof, artifacts, tip, maximum_age):
+    """Additional local policy applied only to a native-verified field packet."""
+    seats = len(context["committee"])
+    hosts = [row for row in context["reviewers"] if row["role"] == "host"]
+    check(seats in (4, 7) and len(hosts) >= (2 * seats // 3 + 1)
+          and proof["hostReports"] == len(hosts)
+          and proof["deviceReports"] == len(context["reviewers"]) - len(hosts) > 0
+          and proof["verifiedReports"] == len(context["reviewers"]) and proof["suite"] == 4
+          and all(proof[k] is False for k in ("physicalIndependenceVerified", "releaseGateChanged", "publicLaunch")),
+          "Expected a host review quorum and a separate device report")
+    check(is_digest(tip) and block["hash"] == tip, "Mismatch with the separately observed tip")
+    check(artifacts.is_dir() and not artifacts.is_symlink(), "Expected a local artifact directory")
+    pins = {}
+    for row in context["reviewers"]:
+        who = row["id"]
+        check(len(who) == 3 and who[0] == "r" and who[1:].isascii() and who[1:].isdigit()
+              and who not in pins, "Invalid reviewer identifier")
+        measured = read_evidence(artifacts / (who + ".artifact"), 128 * 1024 * 1024, hash_only=True)
+        check(measured == row["artifactSHA256"], "Artifact differs from signed report")
+        pins[who] = measured
+    # Recheck after the complete packet and all artifact bytes have been read.
+    now = time.time_ns() // 1_000_000
+    age = now - block["timestamp"]
+    check(1 <= maximum_age <= 86400 and 0 <= age <= maximum_age * 1000 and now < context["expiresAt"],
+          "Signed block is stale, in the future or outside the review window")
+    return dict(proof, format="OTH-CORROBORATION-1", network=context["network"], seats=seats,
+                tip=tip, height=block["height"], blockAgeMs=age, checkedAt=now,
+                sourceSHA256=context["manifestSHA256"], artifacts=pins, authorized=False)
+
+
+def corroborate(exe, request, maximum_age):
+    source, context, pin, block, reports, artifacts, tip, receipts = request
+    check(all(is_digest(x) for x in (source, pin, tip)), "Supply trusted source, context and tip pins")
+    raw_context = read_evidence(Path(context), 128 * 1024)
+    raw_block = read_evidence(Path(block), 1024 * 1024)
+    check(hashlib.sha256(raw_context).hexdigest() == pin, "Wrong roster or context pin")
+    # The Rust verifier checks the exact bytes we interpret, including the
+    # full committee, distinct key components, certificate and detached reports.
+    with tempfile.TemporaryDirectory() as scratch:
+        ctx, head = Path(scratch) / "context", Path(scratch) / "block"
+        ctx.write_bytes(raw_context)
+        head.write_bytes(raw_block)
+        proof, = call(exe, "field", source, ctx, pin, head, reports)
+    verified = json.loads(raw_context)
+    policy = field_policy(verified, json.loads(raw_block), proof, Path(artifacts), tip, maximum_age)
+    return save_receipt(Path(receipts), verified["challenge"], dict(policy, contextSHA256=pin))
 
 
 def check_progress(exe, request, prior, maximum_age):
@@ -273,6 +356,47 @@ def check_recording():
               "Prior receipt was changed")
 
 
+def check_field_policy():
+    # Synthetic policy tests only. These objects never enter a signed packet
+    # or a receipt directory. Production code requires native verification.
+    with tempfile.TemporaryDirectory() as folder:
+        root = Path(folder)
+        now = time.time_ns() // 1_000_000
+        tip = secrets.token_hex(32)
+        head = dict(timestamp=now, hash=tip, height=9)
+        for seats, count in ((4, 3), (7, 5)):
+            panel = []
+            for index in range(count + 1):
+                who = f"r{index:02d}"
+                data = secrets.token_bytes(64)
+                (root / (who + ".artifact")).write_bytes(data)
+                panel.append(dict(id=who, role="host" if index < count else "android",
+                                  artifactSHA256=hashlib.sha256(data).hexdigest()))
+            ctx = dict(committee=list(range(seats)), reviewers=panel, network=secrets.token_hex(32),
+                       manifestSHA256=secrets.token_hex(32), expiresAt=now + 120_000)
+            proof = dict(hostReports=count, verifiedReports=len(panel), deviceReports=1, suite=4,
+                         physicalIndependenceVerified=False, releaseGateChanged=False, publicLaunch=False)
+
+            def verify(c=ctx, b=head, r=proof, t=tip):
+                return field_policy(c, b, r, root, t, 60)
+
+            check(verify()["tip"] == tip, "Expected matching evidence")
+            altered = dict(ctx, reviewers=panel[1:])
+            fewer = dict(proof, hostReports=count - 1, verifiedReports=count)
+            cases = [dict(c=altered, r=fewer), dict(t="0" * 64), dict(b=dict(head, timestamp=now - 61_000)),
+                     dict(b=dict(head, timestamp=now + 61_000)), dict(c=dict(ctx, expiresAt=now)),
+                     dict(r=dict(proof, suite=3)), dict(r=dict(proof, publicLaunch=True)),
+                     dict(c=dict(ctx, reviewers=[panel[1], *panel[1:]])), {}]
+            for case in cases:
+                if not case:
+                    (root / "r00.artifact").write_bytes(b"changed")
+                try:
+                    verify(**case)
+                except RuntimeError:
+                    continue
+                raise RuntimeError("Invalid corroboration accepted")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
@@ -280,11 +404,20 @@ if __name__ == "__main__":
     mode.add_argument("--previous", type=Path)
     mode.add_argument("--progress", nargs=3, metavar=("FOLDER", "COMMITMENT", "LOG"))
     mode.add_argument("--record-rotation", nargs=11, metavar="ARG")
+    mode.add_argument("--corroborate", nargs=8, metavar="ARG",
+                      help="SOURCE CONTEXT PIN BLOCK REPORTS ARTIFACTS TIP RECEIPTS")
     parser.add_argument("--prior", nargs=2, metavar=("ROWS", "SHA256"))
     parser.add_argument("--maximum-age", type=int)
     opts = parser.parse_args()
-    if not opts.progress and (opts.prior or opts.maximum_age is not None):
-        parser.error("Use --prior and --maximum-age only with --progress")
+    if opts.prior and not opts.progress:
+        parser.error("Use --prior only with --progress")
+    if opts.maximum_age is not None and not (opts.progress or opts.corroborate):
+        parser.error("Use --maximum-age with --progress or --corroborate")
+    if opts.corroborate:
+        age = 120 if opts.maximum_age is None else opts.maximum_age
+        check(1 <= age <= 86400, "Supply an age of one second to one day")
+        print(json.dumps(corroborate(opts.candidate.resolve(strict=True), opts.corroborate, age)))
+        raise SystemExit(0)
     if opts.progress:
         report = check_progress(opts.candidate.resolve(strict=True), opts.progress, opts.prior,
                                 120 if opts.maximum_age is None else opts.maximum_age)
@@ -296,6 +429,7 @@ if __name__ == "__main__":
         print(json.dumps(record_rotation(Path(directory), inputs[5], proof)))
         raise SystemExit(0)
     check_recording()
+    check_field_policy()
     with tempfile.TemporaryDirectory() as tmp:
         print(json.dumps(exercise(opts.candidate.resolve(strict=True),
                                   (opts.previous or opts.candidate).resolve(strict=True),

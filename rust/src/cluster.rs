@@ -394,21 +394,29 @@ pub fn capacity(args: &[String]) -> Result<()> {
 }
 
 pub fn command(args: &[String]) -> Result<()> {
+    use crate::monitor::payqueue::{self, Mode};
     match args {
         [op, path, pin, seat] if op == "rejoin" => recover_one(Path::new(path), pin, seat),
         [op, rest @ ..] if op == "progress" => operations::exercise_log::command(rest),
         [op, rest @ ..] if op == "exercise" => operations::exercise(rest),
-        [op, path, pin, wait, flag] if op == "queue" && flag == "--adaptive" => {
+        [op, path, pin, wait, flags @ ..] if op == "queue" => {
+            let mode = match flags {
+                [] => Mode::Fixed,
+                [flag] if flag == "--adaptive" => Mode::Adaptive,
+                [flag] if flag == "--dense" => Mode::Dense,
+                _ => return Err("Expected one queue mode".into()),
+            };
             let wait = Duration::from_millis(quantity(wait, 1000)?);
-            crate::monitor::payqueue::run(&local(Path::new(path), pin)?, wait, true)
+            payqueue::run(&local(Path::new(path), pin)?, wait, mode)
         }
-        [op, path, pin, wait] if op == "queue" => {
-            let wait = Duration::from_millis(quantity(wait, 1000)?);
-            crate::monitor::payqueue::run(&local(Path::new(path), pin)?, wait, false)
-        }
-        [op, path, pin] if op == "reconcile" => {
+        [op, path, pin, flags @ ..] if op == "reconcile" => {
+            let mode = match flags {
+                [] => Mode::Fixed,
+                [flag] if flag == "--dense" => Mode::Dense,
+                _ => return Err("Unexpected reconciliation option".into()),
+            };
             let cfg = local(Path::new(path), pin)?;
-            println!("{}", crate::monitor::payqueue::reconcile(&cfg)?);
+            println!("{}", payqueue::reconcile(&cfg, mode)?);
             Ok(())
         }
         [op, path, pin] if op == "stream" => crate::monitor::stream(&local(Path::new(path), pin)?),

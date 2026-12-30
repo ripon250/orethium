@@ -8,14 +8,14 @@ import { statSync } from 'node:fs'
 import { budget, disposable } from './build-space.mjs'
 import { join, resolve } from 'node:path'
 import { createServer } from 'node:net'
-import { generateFastWallet, signTx, signTransfers04 } from '../sdk/index.mjs'
+import { generateFastWallet, signTx, signDenseTransfers04, signTransfers04 } from '../sdk/index.mjs'
 const flags=process.argv.slice(4)
 const soak=flags.includes('--soak')
 const serial=flags.includes('--serial')
 const pipeline=flags.includes('--pipeline')
 const multi=flags.includes('--multi')
 const size=Number(flags.find(v=>v.startsWith('--size='))?.split('=')[1]??32)
-assert(!flags.some(v=>!['--soak','--serial','--pipeline','--multi','--size=8','--size=16','--size=32','--size=48','--four','--seven'].includes(v)))
+assert(!flags.some(v=>!['--soak','--serial','--pipeline','--multi','--size=8','--size=16','--size=32','--size=48','--size=56','--four','--seven'].includes(v)))
 assert(!(flags.includes('--four')&&flags.includes('--seven')) && !(serial && pipeline))
 if (!process.argv[2]) throw Error('Pass the compiled oth path')
 const name=resolve(process.argv[2])
@@ -132,7 +132,7 @@ async function test(count) {
       const wallet=wallets[i%wallets.length]
       const nonce=Math.floor(i/wallets.length)*size+1
       const batch=serial?Array.from({length:size},(_,k)=>signTx(wallet,nonce+k,{type:'transfer',to:dest,amount:1000,network}))
-        :await signTransfers04(wallet,network,nonce,Array.from({length:size},()=>({to:dest,amount:1000})))
+        :await (size===56?signDenseTransfers04:signTransfers04)(wallet,network,nonce,Array.from({length:size},()=>({to:dest,amount:1000})))
       return {batch,signingMs:performance.now()-at}
     }
     let initial=usage(),wallStart=0,wallEnd=0,lastTip=''

@@ -401,17 +401,29 @@ function loadBalances(){
       Array.isArray(report.tokens) && report.tokens.every((t: unknown)=>Array.isArray(t)&&t.length===2&&
         typeof t[0]==='string' && /^[A-Z][A-Z0-9]{1,11}$/.test(t[0])&&t[0]!=='OTH'&&amount(t[1])&&
         !seen.has(t[0])&&seen.add(t[0])), 'Check the balance snapshot and address.')
+    if(snapshot) {
+      matchSnapshot(report.network)
+      check(report.height>=snapshot.height && (report.height!==snapshot.height||report.tip===snapshot.tip),
+        'Snapshot goes backwards or conflicts at the same height. Verify the block on your node before clearing the saved view.')
+    }
     snapshot=report
     home()
   })
 }
+// An imported view can only restrict this session. It cannot establish that a
+// network, transfer or balance is authentic, even if the identifiers agree.
+function matchSnapshot(network:string){
+  check(!snapshot || snapshot.network===network,
+    'Network differs from the imported balances. Verify the network on your node. To change networks, clear the snapshot first.')
+}
 function balances(){
   if(!snapshot)return btn('balances','Import balances',saveIcon)
   return '<div class="panel"><div class="eyebrow" id="snapshotHeight"></div>'+
-    btn('balances','Refresh snapshot',saveIcon)+'</div>'
+    btn('balances','Refresh snapshot',saveIcon)+btn('clearSnapshot','Clear snapshot','','text')+'</div>'
 }
 function fillBalances(){
   if(!snapshot)return
+  $('clearSnapshot').onclick=()=>{snapshot=null;home()}
   $('snapshotHeight').textContent='Unverified snapshot · #'+snapshot.height
   $('balances').before(line('Available OTH',fmt(snapshot.available)),line('Staked OTH',fmt(snapshot.staked)),
     ...snapshot.tokens.map(([symbol,n])=>line(symbol,fmt(n))),
@@ -566,6 +578,7 @@ function invoice() {
     const request={format:'OTH-PAY-1',to:activeVault().address,network:field('network').value.trim(),
       amount:Number(whole)*1e6+Number(fraction.padEnd(6,'0')),reference:field('reference').value.trim(),expiresAt:Date.now()+3600000}
     readRequest(request,request.network,validAddress)
+    matchSnapshot(request.network)
     const text=JSON.stringify(request)
     page(head('Payment request','Share this unsigned JSON with the payer. Open the file in Connect to inspect the request before paying.')+
       '<div class="stack"><div class="panel" id="invoiceDetails"></div>'+
@@ -607,6 +620,7 @@ function manual() {
 function review(req:unknown) {
   const order=readHandoff(req,activeVault().address,validAddress,policy().tag===current)
   const {nonce,action}=order
+  matchSnapshot(action.network)
   const native=mobile && policy().tag===current
   page('<div class="eyebrow">Review action</div><h1 id="transferAmount"></h1>'+
     '<p>Check all fields and the network against a trusted local node. The wallet cannot verify balances offline.</p>'+

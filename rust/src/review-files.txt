@@ -144,9 +144,11 @@ docs/BUILD-36.md
 docs/BUILD-37.md
 docs/BUILD-38.md
 docs/BUILD-39.md
+docs/BUILD-40.md
 docs/COMPATIBILITY-37.md
 docs/COMPATIBILITY-38.md
 docs/COMPATIBILITY-39.md
+docs/COMPATIBILITY-40.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
@@ -160,6 +162,7 @@ docs/JOURNAL-36.md
 docs/JOURNAL-37.md
 docs/JOURNAL-38.md
 docs/JOURNAL-39.md
+docs/JOURNAL-40.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -183,6 +186,7 @@ docs/OPERATORS-36.md
 docs/OPERATORS-37.md
 docs/OPERATORS-38.md
 docs/OPERATORS-39.md
+docs/OPERATORS-40.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -359,6 +363,7 @@ rust/mobile/tests/handoff.mjs
 rust/mobile/tests/verify.mjs
 rust/node-interop.mjs
 rust/operator-interop.mjs
+rust/proof-check.mjs
 rust/rpc-interop.mjs
 rust/src/accounts.rs
 rust/src/admission.rs
@@ -399,6 +404,7 @@ rust/src/portal.css
 rust/src/portal.html
 rust/src/portal.rs
 rust/src/preflight.rs
+rust/src/proof_queue.rs
 rust/src/protected.rs
 rust/src/qualification.rs
 rust/src/query.rs

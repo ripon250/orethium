@@ -1,4 +1,4 @@
-# Mainnet readiness decision · Build 39 · v0.11.0
+# Mainnet readiness decision · Build 40 · v0.11.0
 
 **Decision — Hold mainnet and public testnet. Continue isolated local testing.**
 
@@ -17,7 +17,7 @@ The [key delivery exercise](../transport/QKD.md) uses a simulated KME on one com
 
 ## Reproduce the local decision
 
-Follow the [native readiness procedure](../docs/BUILD-39.md#native-source-and-evidence-review) for the Rust release. The [compatibility dashboard](http://127.0.0.1:19748/operations/release) requires a separately started Node environment. Run these commands in the project root. [The release toolkit](../release-tools/README.md) documents the selected source files and rehearsal fixtures.
+Follow the [native readiness procedure](../docs/BUILD-40.md#native-source-and-evidence-review) for the Rust release. The [compatibility dashboard](http://127.0.0.1:19748/operations/release) requires a separately started Node environment. Run these commands in the project root. [The release toolkit](../release-tools/README.md) documents the selected source files and rehearsal fixtures.
 
 ```sh
 node release-tools/cli.mjs rehearse

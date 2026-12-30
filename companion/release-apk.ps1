@@ -202,7 +202,7 @@ function Confirm-Apk([string]$Path){
     $launcher=if($Name -eq 'phoneminer'){'MinerActivity'}else{'MainActivity'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='39' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='40' versionName='0\.11\.0' ") -or
         !($details -cmatch "^launchable-activity: name='dev\.orethium\.$Name\.$launcher' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
@@ -242,7 +242,7 @@ function Open-ReviewInputs {
     $lines=[Collections.Generic.List[string]]::new()
     $lines.Add('OTH-APK-REVIEW-1')
     $lines.Add("package=dev.orethium.$Name")
-    $lines.Add('build=39')
+    $lines.Add('build=40')
     $lines.Add("apk=$($InputSha256.ToLowerInvariant())")
     $lines.Add("publisher=$($PublisherSha256.ToLowerInvariant())")
     foreach($item in $files.GetEnumerator()){
@@ -279,7 +279,7 @@ try {
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        $review=[ordered]@{Package="dev.orethium.$Name";Build=39;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
+        $review=[ordered]@{Package="dev.orethium.$Name";Build=40;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
         if($expiry){
             $review.CertificateSha256=$PublisherSha256.ToLowerInvariant()
             $review.CertificateExpiresUtc=$expiry
@@ -322,7 +322,7 @@ try {
        (Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during verification'}
     if(!$verifyOnly){[IO.File]::Move($signed,$dest)}
     [pscustomobject]@{
-        Package="dev.orethium.$Name"; Build=39; Mode=$PSCmdlet.ParameterSetName
+        Package="dev.orethium.$Name"; Build=40; Mode=$PSCmdlet.ParameterSetName
         InputSha256=$InputSha256; Sha256=$hash; CertificateSha256=$expectedSigner
         CertificateExpiresUtc=$expiry; Entries=$output.Count; PayloadVerified=$true
         SignatureV3Verified=$true; PublisherVerified=!$VerifyDevelopment

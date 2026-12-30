@@ -1,5 +1,14 @@
 # Orethium changelog
 
+## 0.11.0-dev.40 · Local Devnet
+
+- Add an opt-in dense Rust payment queue and a matching SDK call with explicit byte and count limits. Keep default batch sizes and all individual signatures.
+- Improve journal range matching and serialization. Keep the V11 decoder and verify older archives before relying on them.
+- Run the opt-in encrypted addition queue, prover and verifier as Rust processes. Add a 16-bit client path. The local worker cannot spend coins.
+- Verify evidence against a separately trusted tip, recorded artifacts and a fresh challenge. Refuse stale or reused packets.
+- Reject stale wallet refreshes, verify mining credits before adding them to local totals and tighten device qualification.
+- Rebuild local clients and regenerate checksums and development signatures. No public launch is authorized.
+
 ## 0.11.0-dev.39.1 · Portable verification
 
 - Provision a fresh random passphrase for each disposable proof-queue test on every platform. The initial Build 39 candidate relied on Windows key storage in two tests. The release verification links point to this revision. No validator binary or ledger change is required.

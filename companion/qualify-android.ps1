@@ -27,7 +27,7 @@ if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK digest
 if($LASTEXITCODE -ne 0){throw 'Invalid APK alignment'}
 $metadata=& "$BuildTools/aapt.exe" dump badging $apkPath
 if($LASTEXITCODE -ne 0 -or
-   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='39' versionName='0\.11\.0' ")) -or
+   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='40' versionName='0\.11\.0' ")) -or
    !($metadata -ceq "sdkVersion:'28'") -or !($metadata -ceq "targetSdkVersion:'36'") -or
    ($metadata -match '^application-(debuggable|testOnly)')){throw 'Unexpected APK identity, SDK or flags'}
 $permission=if($Name -eq 'localwallet'){'USE_BIOMETRIC'}else{'INTERNET'}
@@ -76,7 +76,10 @@ function Get-SelectedTransport {
     if($ids.Count -ne 1 -or $ids[0] -cnotmatch '^transport_id:([1-9][0-9]{0,18})$'){
         throw 'Require ADB with a unique transport ID'
     }
-    return $Matches[1]
+    $id=$Matches[1]
+    $claims=@($listing -cmatch ('(?:^|\s)transport_id:'+$id+'(?:\s|$)'))
+    if($claims.Count -ne 1){throw 'Require ADB with a unique transport ID'}
+    return $id
 }
 $transport=Get-SelectedTransport
 function Invoke-Device([string[]]$Arguments) {
@@ -127,16 +130,20 @@ if($Mode -eq 'Physical'){
 } elseif($Serial -cnotmatch '^emulator-[0-9]+$' -or $abi -cne 'x86_64' -or $qemu -cne '1'){
     throw 'Require an x86_64 Android emulator'
 }
-function Confirm-Installation {
+function Confirm-Installation([string]$ExpectedPath) {
     $files=@(Invoke-Device @('shell','pm','path',$package))
     if($files.Count -ne 1 -or $files[0] -cnotmatch '^package:(/data/app/[A-Za-z0-9._=~/-]+/base\.apk)$'){
         throw 'Require a monolithic installed APK'
     }
     $installed=$Matches[1]
+    if($installed -cmatch '/\.\.?/|//' -or ($ExpectedPath -and $installed -cne $ExpectedPath)){
+        throw 'Installed package location changed or is ambiguous'
+    }
     $hash=@(Invoke-Device @('shell','sha256sum',$installed))
     if($hash.Count -ne 1 -or $hash[0] -notmatch ('^'+$InputSha256+'\s+'+[regex]::Escape($installed)+'$')){throw 'Installed APK bytes do not match'}
+    return $installed
 }
-Confirm-Installation
+$installedPath=Confirm-Installation
 $hardware='not-run'
 if($Mode -eq 'Physical' -and $Name -eq 'localwallet'){
     # Keep the same OS boot and installation through both operations.
@@ -149,14 +156,14 @@ if($Mode -eq 'Physical' -and $Name -eq 'localwallet'){
     if($timer.Elapsed.TotalSeconds -gt 180 -or $reply -cne $challenge){throw 'No matching device completion code within three minutes'}
     $hardware='operator-confirmed-round-trip'
 }
-Confirm-Installation
+$null=Confirm-Installation -ExpectedPath $installedPath
 Confirm-Transport
 if((Read-BootId) -cne $bootId){throw 'Device restarted or changed during qualification'}
 if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK changed during qualification'}
 [pscustomobject]@{
-    Build=39; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
+    Build=40; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
     InstalledApkSha256=$InputSha256; CertificateSha256=$CertificateSha256
     DevelopmentCertificate=$development; HardwareCheck=$hardware
-    BootContinuityChecked=$true; TransportContinuityChecked=$true; InstalledApkRechecked=$true; ManifestPolicyChecked=$true
+    BootContinuityChecked=$true; TransportContinuityChecked=$true; InstalledApkRechecked=$true; InstallationPathChecked=$true; ManifestPolicyChecked=$true
     SecurityPatch=$patchDate; RemoteAttestation=$false; CheckedUtc=[datetime]::UtcNow.ToString('o')
 }

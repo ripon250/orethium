@@ -42,6 +42,9 @@ async function pairedRun() {
     if(body.token!==token) errors.push('Incorrect work token');
     if(mode==='expired') return res.writeHead(403).end(JSON.stringify({error:'Pair expired'}));
     if(mode==='hanging') return;
+    if(mode==='rollback') return res.end(JSON.stringify({job:null,claims:1,earned:MINING_REWARD}));
+    if(mode==='overcredit') return res.end(JSON.stringify({job:null,claims,earned:claims*MINING_REWARD+1}));
+    if(mode==='missing') return res.end(JSON.stringify({job:null,claims:claims+1,earned:claims*MINING_REWARD}));
     if(body.solution!==undefined) {
       if(mode==='stale') {
         mode='refreshed';
@@ -90,6 +93,15 @@ async function pairedRun() {
     await client.waitForTimeout(1750);
     assert.equal(posts.length,count);
     assert.equal(claims,2);
+    for (const bad of ['rollback','overcredit','missing']) {
+      mode=bad;
+      await client.click('#start');
+      await client.waitForFunction(()=>document.getElementById('state')!.textContent==='Relay stopped');
+      assert.match(fixtureValue(await client.textContent('#issue')),/Inconsistent reward totals/);
+      assert.equal(await client.textContent('#earned'),'7,605.141304 OTH');
+      assert.equal(await client.textContent('#claims'),'2');
+      assert(await client.isDisabled('#stop'));
+    }
     mode='stale';
     await client.click('#start');
     await client.waitForFunction(()=>document.getElementById('bits')!.textContent==='22');
@@ -122,7 +134,7 @@ async function pairedRun() {
     assert.deepEqual(errors,[]);
     return {scope:'Synthetic loopback relay and disposable browser only',manualStart:true,manualStop:true,
       claims,proofs:posts.filter(p=>p.solution!==undefined).map(p=>p.solution),
-      waiting:true,noDuplicate:true,staleTargetRefresh:true,thermalAndHideAbort:true,mismatchAndExpiryStop:true};
+      rewardContinuity:true,waiting:true,noDuplicate:true,staleTargetRefresh:true,thermalAndHideAbort:true,mismatchAndExpiryStop:true};
   } finally {
     server.closeAllConnections();
     server.close();

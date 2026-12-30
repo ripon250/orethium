@@ -1,6 +1,6 @@
 # Orethium local API changes in 0.11
 
-## Build 39 native APIs
+## Build 40 native APIs
 
 Use the native OpenAPI document at /api/openapi.json on the local Rust site. Match the chain and genesis independently before signing. All browser POSTs in this section require the current X-OTH-Local session, same origin and application/json. Amounts are in micro-OTH.
 
@@ -19,14 +19,14 @@ A batch accepts oth_getHead, oth_getSupply, oth_getAccount, oth_getMining, oth_g
 
 The [encrypted computation profile](runtime/CONFIDENTIAL.md) runs in the separate local Node job service with a Rust provider. It has no ledger permissions. Legacy Node endpoints and response shapes below apply only to the compatibility environment on port 19748 unless expressly marked native.
 
-GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-39.md#build-39-native-services).
+GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-40.md#build-40-native-services).
 
 
 The native CLI works offline for source and evidence review. Run `oth source ROOT` to compute the local review digest. Pass an independent 64-character lowercase SHA-256 digest as the last argument to require a match. Only the compiled inventory is read. Verify the source ZIP digest separately.
 
-The [readiness procedure](docs/BUILD-39.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-39.md).
+The [readiness procedure](docs/BUILD-40.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-40.md).
 
-The [native guide](docs/BUILD-39.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-40.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|
@@ -436,18 +436,18 @@ The local `oth cluster queue DIRECTORY COMMITMENT WAIT_MS` command receives one 
 
 To check uncertain receipts, pass one JSON array of 1 to 48 unique uppercase IDs on stdin to `oth cluster reconcile DIRECTORY COMMITMENT`. Check the exit code first. The `OTH-RECONCILE-34` response carries the verified head, matching seat numbers, a finalized count and ordered receipts. Check each ID and status. Missing indexed results can refer to older confirmed payments. Check verified history before taking further action. The existing gateway method and its shorter independent queue retain their own limits.
 
-### Build 39 queue scheduling
+### Build 40 queue scheduling
 
-Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 39 operator guide.
+Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 40 operator guide.
 
-## Build 39 operator interfaces
+## Build 40 operator interfaces
 
 The local site exposes the Linux x64 package as GET /api/downloads/linux. The signed inventory now includes 16 entries plus the descriptor. The operator-only rejoin, auto-plan, auto-stage, prepare-field, prepare-review and rotation commands are offline or local shell interfaces. They are intentionally unavailable as remote administrative RPC methods. Use the operator guide and journal manual. Wallet and existing payment API formats are unchanged.
 
 ### Offline archive commands
 
-Run `oth archive migrate` for fully verified format conversion and `oth archive recover` for multiple mounted providers. See [arguments, pin handling and verification](docs/COMPATIBILITY-39.md). Neither command is exposed as an RPC method. Failure returns a nonzero process status. The JSON success response contains head, digest, bytes and publicLaunch. Recovery adds manifestSha3 and partsBySource. Migration adds sourceDigest, sourceBytes and format.
+Run `oth archive migrate` for fully verified format conversion and `oth archive recover` for multiple mounted providers. See [arguments, pin handling and verification](docs/COMPATIBILITY-40.md). Neither command is exposed as an RPC method. Failure returns a nonzero process status. The JSON success response contains head, digest, bytes and publicLaunch. Recovery adds manifestSha3 and partsBySource. Migration adds sourceDigest, sourceBytes and format.
 
-## Build 39 offline operator commands
+## Build 40 offline operator commands
 
-Use [inspect-release](docs/BUILD-39.md#verify-a-local-release) for a pinned runtime and signed catalog check, [archive serve and fetch](docs/COMPATIBILITY-39.md#fetch-a-public-snapshot) for bounded public snapshot retrieval and [cluster progress](docs/OPERATORS-39.md#check-a-running-trial) for incremental observations. These commands are local operator interfaces. They do not expose signing secrets or administrative RPCs to the web application.
+Use [inspect-release](docs/BUILD-40.md#verify-a-local-release) for a pinned runtime and signed catalog check, [archive serve and fetch](docs/COMPATIBILITY-40.md#fetch-a-public-snapshot) for bounded public snapshot retrieval and [cluster progress](docs/OPERATORS-40.md#check-a-running-trial) for incremental observations. These commands are local operator interfaces. They do not expose signing secrets or administrative RPCs to the web application.

@@ -58,7 +58,7 @@ function Confirm-X64Image([string]$Path) {
 function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
     if(!$Vendor){Confirm-X64Image $Path}
     if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.39'){
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.40'){
         throw 'Unexpected desktop build'
     }
     if($Vendor){
@@ -128,7 +128,7 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
                 if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
             }
             foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
-            [pscustomobject]@{Build=39;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+            [pscustomobject]@{Build=40;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
                 PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
         }finally{$zip.Dispose()}
     }finally{$zipFile.Dispose()}
@@ -184,7 +184,7 @@ function Get-PublisherReview {
     $files.Add('tool/signtool.exe',$SignToolSha256.ToLowerInvariant())
     $rows=[Collections.Generic.List[string]]::new()
     $rows.Add('OTH-WINDOWS-REVIEW-1')
-    $rows.Add('build=39')
+    $rows.Add('build=40')
     $rows.Add("publisher=$($PublisherCertificateSha256.ToLowerInvariant())")
     $rows.Add("timestamp=$($TimestampUrl.AbsoluteUri)")
     foreach($entry in $files.GetEnumerator()){$rows.Add("$($entry.Key)=$($entry.Value)")}
@@ -193,7 +193,7 @@ function Get-PublisherReview {
     $hash=[Convert]::ToHexString($digest).ToLowerInvariant()
     if($ReviewSha256 -and $ReviewSha256 -ne $hash){throw 'Desktop review digest mismatch'}
     return [pscustomobject]@{
-        Build=39; ReviewSha256=$hash; ReviewRecord=$record; Entries=$files.Count
+        Build=40; ReviewSha256=$hash; ReviewRecord=$record; Entries=$files.Count
         ReviewMatched=[bool]$ReviewSha256; SignToolVerified=[bool]$SignTool
         PublisherVerified=$false; Signed=$false
     }

@@ -24,8 +24,8 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth cluster rejoin DIRECTORY COMMITMENT SEAT   Recover one offline seat from live peers and serve it
   oth cluster progress DIRECTORY COMMITMENT LOG [PREVIOUS_ROWS PREVIOUS_SHA256]
   oth cluster exercise NEW_DIRECTORY SEATS BASE_PORT BLOCKS BATCH_SIZE WINDOW_SECONDS
-  oth cluster queue DIRECTORY COMMITMENT WAIT_MS [--adaptive]   Group one signed payment per line (1 to 1000 ms)
-  oth cluster reconcile DIRECTORY COMMITMENT   Check a JSON array of receipt IDs on stdin
+  oth cluster queue DIRECTORY COMMITMENT WAIT_MS [--adaptive|--dense]   Group one signed payment per line (1 to 1000 ms)
+  oth cluster reconcile DIRECTORY COMMITMENT [--dense]   Check a JSON array of receipt IDs on stdin
   oth cluster stream DIRECTORY COMMITMENT     Process signed batches from newline-delimited JSON
   oth cluster observe DIRECTORY COMMITMENT SAMPLES INTERVAL_MS NEW_LOG
   oth cluster inspect DIRECTORY COMMITMENT LOG EXTERNAL_ANCHOR
@@ -91,6 +91,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth verify [GENESIS_HASH]     Check commitments, transaction signatures and votes
   oth validate GENESIS_HASH [--watch]   Replay finalized native blocks, optionally follow the tip
   oth replica GENESIS_HASH      Validate proposals and certificates over stdio
+  oth proof-rpc WORKER WORKER_SHA256 PUBLIC_BASE64 NETWORK TIP   Private proof stream over stdio
   oth rpc GENESIS_HASH PORTS    Read pinned state via JSON-RPC over stdio
   oth gateway GENESIS_PIN SOURCE_PORTS LISTEN_PORT  Verify reads and relay signed transactions locally
   oth explorer GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]   Read-only local HTML explorer
@@ -209,6 +210,8 @@ fn run() -> Result<()> {
         #[cfg(feature = "node")]
         ("node", args) => orethium_local::node::command(args)?,
         ("replica", [pin]) => orethium_local::validator::serve(pin)?,
+        #[cfg(feature = "node")]
+        ("proof-rpc", args) => orethium_local::proof_queue::serve(args)?,
         ("rpc", [pin, ports]) => orethium_local::rpc::serve(pin, ports)?,
         #[cfg(feature = "node")]
         ("reader", args) => orethium_local::rpc::reader(args)?,

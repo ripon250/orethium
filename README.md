@@ -15,21 +15,23 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 37 · Test assets only**
+**Experimental Devnet · 0.11.0, Build 38 · Test assets only**
 
-[Build 37 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.37) · [Setup](docs/BUILD-37.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-37.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+[Build 38 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.38) · [Setup](docs/BUILD-38.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-38.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 ## Upgrade an operator
 
-[Compatibility and replay](docs/COMPATIBILITY-37.md) explains how to verify an older public snapshot, convert its encoding with the Rust CLI and recover missing parts from independent copies. Upgrade every reader before creating new shared private archive generations. Neither a release checksum nor a valid replay proves independent operator custody.
+See [Build 38 verification](docs/BUILD-38.md#verify-a-local-release) for the Rust release check, [archive connections](docs/COMPATIBILITY-38.md#fetch-a-public-snapshot) for multi-source recovery and [trial progress](docs/OPERATORS-38.md#check-a-running-trial) to track a long exercise. The seven seats on one computer share a failure domain. Public operation still needs independent hosts, signers and review.
+
+[Compatibility and replay](docs/COMPATIBILITY-38.md) explains how to verify an older public snapshot, convert its encoding with the Rust CLI and recover missing parts from independent copies. Upgrade every reader before creating new shared private archive generations. Neither a release checksum nor a valid replay proves independent operator custody.
 
 ## Run the native Devnet
 
-Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20037/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
+Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20038/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
 
-Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 37 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Older clients cannot read V10 records.
+Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 38 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Upgrade all readers before writing V11 journal records. Keep a separate, verified backup for rollback.
 
-Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-37.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
+Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-38.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
 
 ## Previous release and compatibility network
 
@@ -57,7 +59,7 @@ The project explores a specific question. **What would it take to require two di
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone --branch v0.11.0-dev.37 https://github.com/ripon250/orethium.git
+git clone --branch v0.11.0-dev.38 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```
@@ -70,7 +72,7 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 37 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 38 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe

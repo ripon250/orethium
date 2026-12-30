@@ -209,7 +209,7 @@ fn count(dir: &Path) -> Result<usize> {
         .checked_sub(1)
         .ok_or_else(|| "Missing trial plan".into())
 }
-fn binary_pin() -> Result<String> {
+pub(crate) fn binary_pin() -> Result<String> {
     let mut file = fs::File::open(std::env::current_exe()?)?;
     let mut h = Sha256::new();
     use std::io::Read;

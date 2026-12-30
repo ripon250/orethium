@@ -10,8 +10,8 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using Microsoft.Win32;
 
-[assembly: System.Reflection.AssemblyVersion("0.11.0.37")]
-[assembly: System.Reflection.AssemblyFileVersion("0.11.0.37")]
+[assembly: System.Reflection.AssemblyVersion("0.11.0.38")]
+[assembly: System.Reflection.AssemblyFileVersion("0.11.0.38")]
 [assembly: System.Reflection.AssemblyProduct("Orethium Local Devnet")]
 
 internal sealed class OrethiumApp : Form {
@@ -20,7 +20,7 @@ internal sealed class OrethiumApp : Form {
 #else
     const string Page = "/wallet", Product = "Wallet";
 #endif
-    const string Origin = "http://127.0.0.1:20037";
+    const string Origin = "http://127.0.0.1:20038";
 #if WALLET
     TransferDialog transfer;
 #endif
@@ -148,7 +148,7 @@ internal sealed class OrethiumApp : Form {
                 web.AddWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All,CoreWebView2WebResourceRequestSourceKinds.All);
                 web.WebResourceRequested+=(s,e)=>{
                     string raw=e.Request.Uri;
-                    if(raw=="ws://127.0.0.1:20037/api/events" && e.ResourceContext==CoreWebView2WebResourceContext.Websocket)return;
+                    if(raw=="ws://127.0.0.1:20038/api/events" && e.ResourceContext==CoreWebView2WebResourceContext.Websocket)return;
                     if(raw.StartsWith("blob:"+Origin+"/",StringComparison.Ordinal)||raw.StartsWith("data:image/",StringComparison.Ordinal))return;
                     if(Local(raw)) {
                         string path=new Uri(raw).AbsolutePath;
@@ -167,7 +167,7 @@ internal sealed class OrethiumApp : Form {
                                 var type=Path.GetExtension(path);
                                 string mime=type==".js"?"text/javascript":type==".css"?"text/css":type==".png"?"image/png":
                                     type==".svg"?"image/svg+xml":type==".woff2"?"font/woff2":"text/html";
-                                const string csp="default-src 'self'; connect-src 'self' ws://127.0.0.1:20037; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'";
+                                const string csp="default-src 'self'; connect-src 'self' ws://127.0.0.1:20038; img-src 'self' blob: data:; media-src 'self' blob:; object-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'self'";
                                 e.Response=env.CreateWebResourceResponse(new MemoryStream(content,false),200,"OK",
                                     "Content-Type: "+mime+"\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: "+csp);
                                 return;

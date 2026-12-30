@@ -27,7 +27,7 @@ test('eight detached reviews bind exact files and source without approving a rel
     write('genesis', genesis);
     write('catalog', catalog);
     const now = Date.now();
-    const context = {format:'OTH-REVIEW-1', build:36, challenge:challenge(), issuedAt:now-60000,
+    const context = {format:'OTH-REVIEW-1', build:38, challenge:challenge(), issuedAt:now-60000,
       expiresAt:now+600000, proposedGenesisSHA256:hash(genesis), artifactCatalogSHA256:hash(catalog),
       reviewers, manifestSHA256:manifest().sha256};
     const pin = hash(JSON.stringify(context));
@@ -159,7 +159,7 @@ test('eight detached reviews bind exact files and source without approving a rel
       return {newPin, run:() => reviewEvidence(['verify', inputs[0], newPin, ...inputs.slice(2)])};
     };
     for (const edit of [
-      {build:22}, {build:23}, {build:25}, {build:28}, {build:29}, {build:30}, {build:31}, {build:32}, {build:33}, {build:34}, {build:35}, {issuedAt:now+90000}, {expiresAt:now-1}, {expiresAt:now+15*86400000},
+      {build:22}, {build:23}, {build:25}, {build:28}, {build:29}, {build:30}, {build:31}, {build:32}, {build:33}, {build:34}, {build:35}, {build:36}, {build:37}, {issuedAt:now+90000}, {expiresAt:now-1}, {expiresAt:now+15*86400000},
       {manifestSHA256:challenge()}, {challenge:'0'.repeat(64)}, {challenge:undefined},
       {reviewers:reviewers.slice(1)}, {proposedGenesisSHA256:challenge()}, {artifactCatalogSHA256:challenge()},
     ]) assert.throws(changed(edit).run);

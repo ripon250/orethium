@@ -396,6 +396,7 @@ pub fn capacity(args: &[String]) -> Result<()> {
 pub fn command(args: &[String]) -> Result<()> {
     match args {
         [op, path, pin, seat] if op == "rejoin" => recover_one(Path::new(path), pin, seat),
+        [op, rest @ ..] if op == "progress" => operations::exercise_log::command(rest),
         [op, rest @ ..] if op == "exercise" => operations::exercise(rest),
         [op, path, pin, wait, flag] if op == "queue" && flag == "--adaptive" => {
             let wait = Duration::from_millis(quantity(wait, 1000)?);

@@ -215,6 +215,10 @@ export async function start({
       });
       res.end(JSON.stringify(obj));
     }
+    // The compatibility server may spend longer than a pooled client's
+    // idle window signing or replaying blocks. End local API responses on
+    // their own connection. Static site and upgrade requests are unaffected.
+    if(req.url?.startsWith('/api/'))res.shouldKeepAlive=false;
     securityHeaders(res);
     try {
       if (req.headers.host !== address || req.socket.remoteAddress !== '127.0.0.1')

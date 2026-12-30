@@ -1,4 +1,4 @@
-# Mainnet readiness decision · Build 37 · v0.11.0
+# Mainnet readiness decision · Build 38 · v0.11.0
 
 **Decision — Hold mainnet and public testnet. Continue isolated local testing.**
 

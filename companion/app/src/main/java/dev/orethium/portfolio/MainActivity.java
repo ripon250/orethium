@@ -303,8 +303,10 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(26819,"BUILD 37",4),
-        PILOT(26919,"BUILD 37 PILOT",7),
+        CURRENT(27019,"BUILD 38",4),
+        PILOT(27119,"BUILD 38 PILOT",7),
+        V37_DEVNET(26819,"BUILD 37",4),
+        V37_PILOT(26919,"BUILD 37 PILOT",7),
         V36_DEVNET(26619,"BUILD 36",4),
         V36_PILOT(26719,"BUILD 36 PILOT",7),
         V35_DEVNET(26419,"BUILD 35",4),

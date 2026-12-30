@@ -198,7 +198,13 @@ test('archive follows a real suite 04 node, indexes a signed transfer and serves
     await Promise.all([app.sync(),app.sync()]);
     assert.deepEqual(app.snapshot(),await client.request('snapshot'));
     const reader=new Orethium(app.url);
-    const history=await (await fetch(app.url+'/api/archive/state/1')).json();
+    const response=await fetch(app.url+'/api/archive/state/1');
+    assert.equal(response.headers.get('connection'),'close');
+    const history=await response.json();
+    const head=await fetch(writer.url+'/api/status');
+    assert.equal(head.status,200);
+    assert.equal(head.headers.get('connection'),'close');
+    await head.arrayBuffer();
     assert.equal(history.stateRoot,stateRoot(old));
     assert.deepEqual(history.state,old);
     const [item]=(await (await fetch(app.url+'/api/index/address/'+to)).json()).items;
@@ -234,6 +240,7 @@ test('seven-seat operator sync pins generation zero, fails over after forged dat
   const {pin,snapshot}=fixture(7),planPin='1'.repeat(64),calls=[];
   let h=2,bad=true;
   const server=createServer((req,res)=>{
+    assert.equal(req.headers.connection,'close');
     const {blocks,genesis,keys}=snapshot(h);
     const plan={pin:planPin,validatorSuite:4,generation:0};
     let data;

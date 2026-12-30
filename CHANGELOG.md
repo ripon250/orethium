@@ -1,5 +1,12 @@
 # Orethium changelog
 
+## 0.11.0-dev.38 · Local Devnet
+
+- Check the source tree, running binary and signed download set together with the Rust CLI. Use new challenges for Build 38 operator evidence.
+- Fetch a verified public history through separate archive connections and check a running trial against a recorded prefix.
+- Reduce repeated decoding work during hybrid verification. Reuse selected public data across journal frames. Upgrade all readers before writing V11 records.
+- Refresh the device kits and limit stale connection reuse on local compatibility reads. Public activation remains disabled.
+
 ## 0.11.0-dev.37 · Local Devnet
 
 - Verify and convert older public history with the Rust runtime. Recover public chunks from multiple read-only archives with independent pins.

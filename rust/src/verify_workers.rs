@@ -3,6 +3,7 @@
 use crate::Result;
 use std::{
     borrow::Cow,
+    cell::Cell,
     sync::{
         Arc, LazyLock,
         atomic::{AtomicUsize, Ordering},
@@ -13,12 +14,40 @@ use std::{
 
 type Job = Box<dyn FnOnce() + Send>;
 
+const MAX_WIDTH: usize = 4;
+static CPUS: LazyLock<usize> =
+    LazyLock::new(|| thread::available_parallelism().map_or(1, usize::from));
+
+thread_local! {
+    static WIDTH: Cell<usize> = const { Cell::new(MAX_WIDTH) };
+}
+
+// All loopback followers check the same proposal at about the same time.
+// Share the CPU budget between them instead of independently selecting four
+// lanes per seat. The caller counts as one. Keep one helper for overlapping
+// commitment validation with signature checks where hardware permits.
+fn local_width(cpus: usize, seats: usize) -> usize {
+    let followers = seats.saturating_sub(1).max(1);
+    cpus.div_ceil(followers)
+        .clamp(2, MAX_WIDTH)
+        .min(cpus.max(1))
+}
+
+pub(crate) fn with_local_voters<T>(seats: usize, run: impl FnOnce() -> T) -> T {
+    struct Reset(usize);
+    impl Drop for Reset {
+        fn drop(&mut self) {
+            WIDTH.set(self.0);
+        }
+    }
+    let _reset = Reset(WIDTH.replace(WIDTH.get().min(local_width(*CPUS, seats))));
+    run()
+}
+
 // At most three background lanes plus the caller. A saturated or unavailable
 // lane runs the same checks on the caller. No inter-worker dependencies.
 static LANES: LazyLock<Vec<SyncSender<Job>>> = LazyLock::new(|| {
-    let count = thread::available_parallelism()
-        .map_or(1, usize::from)
-        .min(4);
+    let count = (*CPUS).min(MAX_WIDTH);
     (1..count)
         .filter_map(|id| {
             let (send, receive) = sync_channel::<Job>(0);
@@ -68,16 +97,20 @@ pub(crate) fn ordered_during<'a, T: Clone + Send + Sync + 'static, U: Send + 'st
     check: fn(&T) -> U,
     validate: impl FnOnce(&[T]) -> Result<()>,
 ) -> Result<(Cow<'a, [T]>, Vec<U>)> {
-    if items.len() < 2 || LANES.is_empty() {
+    let limit = items.len().min(WIDTH.get());
+    if limit < 2 || LANES.is_empty() {
         validate(&items)?;
         let checked = items.iter().map(check).collect();
         return Ok((items, checked));
     }
     let items = Arc::new(items.into_owned());
     let cursor = Arc::new(AtomicUsize::new(0));
-    let width = items.len().min(LANES.len() + 1);
+    let width = limit.min(LANES.len() + 1);
     let mut pending = Vec::with_capacity(width - 1);
-    for lane in LANES.iter().take(width - 1) {
+    for lane in LANES.iter() {
+        if pending.len() == width - 1 {
+            break;
+        }
         let batch = items.clone();
         let next = cursor.clone();
         let (send, receive) = sync_channel(1);
@@ -121,6 +154,39 @@ pub(crate) fn ordered_during<'a, T: Clone + Send + Sync + 'static, U: Send + 'st
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn loopback_budget_is_scoped_and_retains_order_and_failures() -> Result<()> {
+        assert_eq!(local_width(1, 7), 1);
+        assert_eq!(local_width(12, 7), 2);
+        assert_eq!(local_width(12, 4), 4);
+        assert_eq!(local_width(18, 7), 3);
+        assert_eq!(local_width(64, 7), MAX_WIDTH);
+        let original = WIDTH.get();
+        with_local_voters(7, || -> Result<()> {
+            let limit = local_width(*CPUS, 7);
+            assert_eq!(WIDTH.get(), limit);
+            with_local_voters(4, || assert_eq!(WIDTH.get(), limit));
+            for n in [4, 7, 32, 48] {
+                let items: Vec<_> = (0..n).map(|i| (i, Arc::new(AtomicUsize::new(0)))).collect();
+                let (_, checks) = ordered(Cow::Borrowed(&items), |(i, visits)| {
+                    visits.fetch_add(1, Ordering::Relaxed);
+                    (*i, *i % 3 != 1, thread::current().id())
+                })?;
+                assert_eq!(checks.len(), n);
+                let mut threads = std::collections::HashSet::new();
+                for ((i, calls), (checked, passed, id)) in items.iter().zip(checks) {
+                    assert_eq!(calls.load(Ordering::Relaxed), 1);
+                    assert_eq!((*i, *i % 3 != 1), (checked, passed));
+                    threads.insert(id);
+                }
+                assert!(threads.len() <= limit);
+            }
+            Ok(())
+        })?;
+        assert_eq!(WIDTH.get(), original);
+        Ok(())
+    }
 
     #[test]
     fn worker_results_match_sequential_order_under_contention() {

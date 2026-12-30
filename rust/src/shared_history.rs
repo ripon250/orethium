@@ -79,7 +79,7 @@ impl Parts {
     // have different wrappers but can share their complete inner bytes.
     fn locate(bytes: &[u8]) -> Option<Self> {
         let n = bytes.len();
-        if n < MIN_OBJECT || !bytes.starts_with(b"\xffOTH") || !matches!(bytes[4], 7..=10) {
+        if n < MIN_OBJECT || !bytes.starts_with(b"\xffOTH") || !matches!(bytes[4], 7..=11) {
             return None;
         }
         // The first vote begins with its id. Requiring that next field as

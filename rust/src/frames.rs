@@ -1,7 +1,7 @@
 //! Lossless on-disk encoding. Both JSON and Build 27 V1 records remain
-//! readable. V1 through V7 are self-contained. Newer frames can refer
-//! to a bounded dictionary derived from one independent, authenticated
-//! journal frame. No signature or consensus field is omitted.
+//! readable. V1 through V7 are self-contained. V8 through V10 use one
+//! earlier independent record. V11 can also refer to its first dependent
+//! record. No signature or consensus field is omitted.
 use crate::Result;
 use base64_simd::{AsOut, STANDARD};
 use data_encoding::{HEXLOWER, HEXUPPER};
@@ -31,6 +31,8 @@ const V9: &[u8] = b"\xffOTH\x09";
 #[path = "frame_runs.rs"]
 mod frame_runs;
 const V10: &[u8] = b"\xffOTH\x0a";
+// V11 adds one bounded dictionary source to a V9 or V10 range frame.
+const V11: &[u8] = b"\xffOTH\x0b";
 const RUNS: u8 = 0xf5;
 const SOURCE_KEY: u8 = 0xf6;
 const V7: &[u8] = b"\xffOTH\x07";
@@ -354,6 +356,11 @@ pub(crate) fn delta(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
 }
 
 #[cfg(test)]
+pub(crate) fn previous_delta(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
+    encode_with::<10>(raw, Some(source.primary()))
+}
+
+#[cfg(test)]
 pub(crate) fn legacy(raw: Vec<u8>, source: Option<&Dictionary>) -> Result<Vec<u8>> {
     if source.is_some() {
         encode_with::<9>(raw, source)
@@ -367,8 +374,13 @@ pub(crate) fn delta_v8(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
     encode_with::<7>(raw, Some(source))
 }
 
+pub(crate) fn needs_second(frame: &[u8]) -> bool {
+    frame.starts_with(V11)
+}
+
 pub(crate) fn needs_source(frame: &[u8]) -> bool {
-    frame.starts_with(V8)
+    frame.starts_with(V11)
+        || frame.starts_with(V8)
         || frame.starts_with(V9)
         || (frame.starts_with(V10) && frame.get(V10.len()) == Some(&1))
 }
@@ -390,6 +402,7 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
     });
     let keys = if VERSION >= 4 { KEYS } else { &KEYS[..V3_KEYS] };
     let mut upgraded = false;
+    let mut extended = false;
     let mut tails: HashMap<_, Candidates<'_>> = HashMap::new();
     let mut tiles = Tiles::default();
     let mut previous_key = None;
@@ -528,6 +541,11 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
                 out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
                 out.extend_from_slice(&bytes);
             }
+            if matches!(out[tag], TAIL | RUNS)
+                && independent.is_some_and(|(id, _)| source.is_some_and(|dict| dict.uses_extra(id)))
+            {
+                extended = true;
+            }
         } else {
             continue;
         }
@@ -539,6 +557,11 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
     if upgraded {
         out[..V10.len()].copy_from_slice(V10);
         out.insert(V10.len(), u8::from(source.is_some()));
+    }
+    if extended {
+        let mode = out[4];
+        out[..V11.len()].copy_from_slice(V11);
+        out.insert(V11.len(), mode);
     }
     Ok(if out.len() < raw.len() { out } else { raw })
 }
@@ -555,12 +578,26 @@ pub(crate) fn unpack_with<'a>(
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
-    let v10 = stored.starts_with(V10);
-    if v10 && !matches!(stored.get(V10.len()), Some(0 | 1)) {
+    let extended = stored.starts_with(V11);
+    let source = if extended {
+        if !source.is_some_and(Dictionary::extended)
+            || !matches!(stored.get(V11.len()), Some(9 | 10))
+        {
+            return Err("Invalid or missing second journal source".into());
+        }
+        source
+    } else {
+        source.map(Dictionary::primary)
+    };
+    let mode = if extended { stored[V11.len()] } else { 0 };
+    let v10 = mode == 10 || stored.starts_with(V10);
+    let start = V10.len() + usize::from(extended);
+    if v10 && (!matches!(stored.get(start), Some(0 | 1)) || (extended && stored[start] != 1)) {
         return Err("Invalid range mode".into());
     }
+    let mut used_second = false;
     let mut expanded_ranges = false;
-    let v9 = stored.starts_with(V9);
+    let v9 = mode == 9 || stored.starts_with(V9);
     let mut external_tail = false;
     let v8 = needs_source(stored);
     let source = if v8 {
@@ -575,9 +612,9 @@ pub(crate) fn unpack_with<'a>(
     let keys = if v4 { KEYS } else { &KEYS[..V3_KEYS] };
     let v3 = v4 || stored.starts_with(V3);
     let (mut input, v2) = if v10 {
-        (&stored[V10.len() + 1..], true)
-    } else if let Some(body) = stored.strip_prefix(V9) {
-        (body, true)
+        (&stored[start + 1..], true)
+    } else if v9 {
+        (&stored[start..], true)
     } else if let Some(body) = stored.strip_prefix(V8) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V7) {
@@ -678,7 +715,15 @@ pub(crate) fn unpack_with<'a>(
             [RUNS, rest @ ..] if v10 => {
                 expanded_ranges = true;
                 if let Some(dict) = source {
-                    input = frame_runs::read(rest, limit, &mut out, &refs, &binary_ids, dict)?;
+                    input = frame_runs::read(
+                        rest,
+                        limit,
+                        &mut out,
+                        &refs,
+                        &binary_ids,
+                        dict,
+                        &mut used_second,
+                    )?;
                 } else {
                     let (sum, following) = rest
                         .split_at_checked(32)
@@ -712,6 +757,7 @@ pub(crate) fn unpack_with<'a>(
                 out.extend_from_slice(&prior[len..]);
                 input = &rest[n..];
                 external_tail = true;
+                used_second |= source.is_some_and(|dict| dict.uses_extra(id));
             }
             [TAIL, hi, lo, a, b, rest @ ..] if v4 => {
                 let id = usize::from(u16::from_be_bytes([*hi, *lo]));
@@ -736,7 +782,7 @@ pub(crate) fn unpack_with<'a>(
             }
             [SOURCE_KEY, id, rest @ ..] if v8 => {
                 let key = source
-                    .and_then(|dict| dict.key(*id))
+                    .and_then(|dict| dict.primary().key(*id))
                     .ok_or("Unknown source key")?;
                 if key.len() > limit - start {
                     return Err("Expanded independent key limit".into());
@@ -752,7 +798,7 @@ pub(crate) fn unpack_with<'a>(
                     &mut out,
                     &refs,
                     &binary_ids,
-                    source,
+                    source.map(Dictionary::primary),
                 )?;
             }
             [BLOB, hi, lo, rest @ ..] => {
@@ -793,6 +839,9 @@ pub(crate) fn unpack_with<'a>(
         if v4 {
             binary_ids.push(is_binary);
         }
+    }
+    if extended && !used_second {
+        return Err("Unused second journal source".into());
     }
     if v10 && !expanded_ranges {
         return Err("Empty range frame".into());
@@ -1036,6 +1085,47 @@ mod tests {
             unpack(&[V4, &[KEY, V3_KEYS as u8]].concat(), 64)?.as_ref(),
             br#""action":"#
         );
+        Ok(())
+    }
+
+    #[test]
+    fn v11_uses_only_the_first_dependent_dictionary_and_rejects_missing_sources() -> Result<()> {
+        let source = |byte| {
+            serde_json::json!({
+                "publicKey":BASE64.encode(&[42;2001]),
+                "signature":BASE64.encode(&vec![byte;38974]),
+            })
+        };
+        let base = std::sync::Arc::new(Dictionary::from_rows(&[source(1u8)]).unwrap());
+        let next = std::sync::Arc::new(Dictionary::extend(&base, &[source(2u8)]).unwrap());
+        assert!(Dictionary::extend(&next, &[source(3u8)]).is_none());
+        assert!(Dictionary::extend(&base, &[]).is_none());
+        let mut bytes = vec![2; 38974];
+        bytes[..153].fill(13);
+        let raw = serde_json::to_vec(&BASE64.encode(&bytes))?;
+        let prior = previous_delta(raw.clone(), &next)?;
+        let packed = delta(raw.clone(), &next)?;
+        assert!(needs_second(&packed));
+        assert!(packed.len() < prior.len());
+        for stored in [&prior, &packed] {
+            assert_eq!(unpack_with(stored, raw.len(), Some(&next))?.as_ref(), raw);
+        }
+        assert!(unpack(&packed, raw.len()).is_err());
+        assert!(unpack_with(&packed, raw.len(), Some(&base)).is_err());
+        assert!(unpack_with(&packed, raw.len() - 1, Some(&next)).is_err());
+        for n in 4..8 {
+            assert!(unpack_with(&packed[..n], raw.len(), Some(&next)).is_err());
+        }
+        let mut old = packed.clone();
+        old.remove(4);
+        assert!(unpack_with(&old, raw.len(), Some(&next)).is_err());
+        let mut retagged = packed.clone();
+        let offset = retagged.iter().position(|&b| b == TAIL).unwrap();
+        retagged[offset + 2] = 1;
+        assert!(unpack_with(&retagged, raw.len(), Some(&next)).is_err());
+        let mut unsupported = packed;
+        unsupported[5] = 8;
+        assert!(unpack_with(&unsupported, raw.len(), Some(&next)).is_err());
         Ok(())
     }
 

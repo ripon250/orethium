@@ -257,7 +257,19 @@ async function scan(browser, target, width, paths, surface) {
         }, path);
         await page.locator('#main h1').first().waitFor();
         if(path==='/'&&pilot.available)await page.locator('#validator-mesh[data-committee="7"]').waitFor();
-        if (pilotRoutes.includes(path)) {
+        if (pilotRoutes.includes(path) && state.nativeSite && state.validatorKeys.length===4) {
+          // Independently enrolled pilots have a different origin and storage.
+          // A Devnet link must carry neither session credentials nor wallet data.
+          const next=path.split('?')[0];
+          const link=page.locator('#pilot-open');
+          await link.waitFor();
+          assert.equal(await link.getAttribute('href'),'http://127.0.0.1:'+pilot.sitePort+(next==='/faucet'?'/network':next));
+          assert.equal(await page.locator('#pilot-genesis').textContent(),pilot.status.genesis);
+          assert.equal(await page.locator('[data-pilot-root] input').count(),0);
+        } else if (pilotRoutes.includes(path) && state.nativeSite && state.validatorKeys.length===7) {
+          assert.equal(state.blocks[0].hash,pilot.status.genesis);
+          await page.locator('.ct-picker').filter({hasText:/7 validators/i}).first().waitFor();
+        } else if (pilotRoutes.includes(path)) {
           await page.locator('#connection').filter({hasText:/gateway online/i}).waitFor();
           if(path.startsWith('/explorer')||path.startsWith('/network'))await page.locator('.ct-block').waitFor();
         }

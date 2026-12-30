@@ -133,35 +133,45 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
   const text=(id,value)=>{const target=el(id);if(target)target.textContent=String(value)};
   if(unavailable){
     // The four-seat website never forwards a pilot request across chains.
-    text('connection','Testnet offline');
-    text('pilot-error','This website is pinned to a four-validator Devnet. Open the separate seven-validator website to use testnet tools.');
-    el('pilot-error').hidden=false;
-    for(const control of root.querySelectorAll('input,button,textarea')){
-      if(control.id!=='advance')control.disabled=true;
-    }
-    for(const id of ['available','balance','result','replicas','recent','cap'])text(id,'Offline');
-    if(el('graph'))rehearsal().catch(()=>text('timeline','Local report unavailable'));
+    const top=root.querySelector('.ct-bar');
+    const banner=document.createElement('section');
+    banner.className='panel ct-card';
+    banner.innerHTML='<div class="rowtitle"><h2>'+icon('network',19)+'Independent testnet</h2></div>'+
+      '<p id="pilot-message">Checking the seven local validators…</p>'+
+      '<div class="ct-pin" id="pilot-pin" hidden><small>Testnet genesis</small><code id="pilot-genesis"></code></div>'+
+      '<div class="actions" id="pilot-actions"></div>';
+    if(top)root.replaceChildren(top,banner);
+    const unavailablePilot=()=>{
+      text('connection','Testnet offline');
+      text('pilot-message','The seven-validator pilot is unavailable. Check the separate pilot enrollment and reconnect. No wallet data has been shared.');
+    };
     // Native sites use separate origins, storage and signer sessions. Only an
     // explicit click may switch to the locally enrolled, verified committee.
-    void rpc('testnet/summary').then((item)=>{
-      const value=item;
+    void rpc('testnet/summary').then((reply)=>{
+      const value=reply;
       const port=value?.sitePort;
       const status=value?.status;
       if(!root.isConnected||!status?.connected||status.profile!=='testnet'||status.quorum!==5||
         !Array.isArray(value.providers)||value.providers.length!==7||typeof port!=='number'||
         !Number.isInteger(port)||port<1024||port>65535||String(port)===location.port||
-        typeof status.genesis!=='string'||!/^[0-9a-f]{64}$/.test(status.genesis))return;
+        typeof status.genesis!=='string'||!/^[0-9a-f]{64}$/.test(status.genesis))return unavailablePilot();
       const path=paths.includes(location.pathname)&&location.pathname!=='/faucet'?location.pathname:'/network';
       const anchor=document.createElement('a');
       anchor.href='http://127.0.0.1:'+port+path;
       anchor.className='btn primary';
       anchor.rel='noreferrer noopener';
-      anchor.textContent='Open local testnet ↗';
-      text('connection','Seven-validator pilot');
-      text('pilot-error','Separate wallet session. Check the pilot genesis before signing. '+status.genesis);
-      el('pilot-error').after(anchor);
-      for(const id of ['available','balance','result','replicas','recent','cap'])text(id,'Separate session');
-    }).catch(()=>{ /* Keep all cross-network actions disabled. */ });
+        anchor.id='pilot-open';
+        anchor.textContent='Open local testnet ↗';
+        text('connection','Seven-validator pilot');
+        text('pilot-message',location.pathname==='/faucet'?
+          'The testnet has no public faucet. Ask the local operator for test funds.':
+          'The testnet has its own balance and wallet session. Compare the genesis below before signing.');
+        text('pilot-genesis',status.genesis);
+        el('pilot-pin').hidden=false;
+        el('pilot-actions').append(anchor);
+        const ready=value.providers.filter(p=>p&&typeof p==='object'&&'ready' in p&&p.ready===true).length;
+        banner.insertAdjacentHTML('afterbegin',item('Synchronized providers',ready+' / 7')+item('Finality','5 votes'));
+      }).catch(unavailablePilot);
     return;
   }
   let closed=false,checking=false,last='',staged,meta,anchor,poll,disposable=false;

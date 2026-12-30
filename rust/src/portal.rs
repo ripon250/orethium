@@ -58,6 +58,7 @@ struct Pilot {
     site: u16,
     sources: Option<Sources>,
     last_attempt: Option<Instant>,
+    verified_summary: Option<(Instant, Value)>,
 }
 impl Pilot {
     fn configured(raw: &str, own: &str, seats: usize, local: u16, peers: &[u16]) -> Result<Self> {
@@ -85,9 +86,18 @@ impl Pilot {
             site,
             sources: None,
             last_attempt: None,
+            verified_summary: None,
         })
     }
+    // This is a presentation-only view. No balance, authority, transaction
+    // or wallet session can depend on this short-lived copy.
     fn summary(&mut self) -> Result<Value> {
+        if let Some((at, value)) = &self.verified_summary
+            && at.elapsed() < Duration::from_millis(500)
+        {
+            return Ok(value.clone());
+        }
+        self.verified_summary = None;
         if self.sources.is_none() {
             if self
                 .last_attempt
@@ -116,6 +126,7 @@ impl Pilot {
             return Err("Pilot enrollment mismatch".into());
         }
         report["sitePort"] = json!(self.site);
+        self.verified_summary = Some((Instant::now(), report.clone()));
         Ok(report)
     }
 }
@@ -510,7 +521,7 @@ fn serve(
             .checked_sub(Duration::from_secs(2))
             .unwrap_or_else(Instant::now);
         // Events are hints only. Every subsequent read uses verified state.
-        return http::stream_heads(socket, &key, || {
+        return http::stream_heads_for_site(socket, &key, website, || {
             let mut app = shared.lock().map_err(|_| "Portal offline")?;
             if sync.elapsed() >= Duration::from_secs(2) {
                 app.sources.refresh()?;
@@ -584,13 +595,19 @@ fn serve(
             .pilot
             .clone();
         if let Some(link) = link {
-            // Never hold a Devnet or signer lock during pilot I/O. A concurrent
-            // reload must not enqueue another replay behind a stalled endpoint.
-            let result = link
-                .try_lock()
-                .ok()
-                .and_then(|mut p| p.summary().ok())
-                .unwrap_or_else(|| json!({"available":false}));
+            // Never hold a signer lock while checking an independent network.
+            // Allow simultaneous readers to share one successful refresh, but
+            // keep a bounded wait when an endpoint fails to respond.
+            let until = Instant::now() + Duration::from_secs(2);
+            let result = loop {
+                match link.try_lock() {
+                    Ok(mut p) => break p.summary().unwrap_or_else(|_| json!({"available":false})),
+                    Err(std::sync::TryLockError::WouldBlock) if Instant::now() < until => {
+                        thread::sleep(Duration::from_millis(10))
+                    }
+                    Err(_) => break json!({"available":false}),
+                }
+            };
             return http::respond(socket, 200, result);
         }
     }
@@ -895,6 +912,23 @@ mod tests {
 #[cfg(test)]
 mod pilot_enrollment {
     use super::*;
+    #[test]
+    fn presentation_cache_expires_without_accepting_an_offline_pilot() {
+        let mut pilot = Pilot::configured(
+            &format!("{},25610,20130", "2".repeat(64)),
+            &"1".repeat(64),
+            4,
+            20030,
+            &[25310],
+        )
+        .unwrap();
+        pilot.last_attempt = Some(Instant::now());
+        pilot.verified_summary = Some((Instant::now(), json!({"height":7})));
+        assert_eq!(pilot.summary().unwrap()["height"], 7);
+        pilot.verified_summary.as_mut().unwrap().0 -= Duration::from_secs(1);
+        assert!(pilot.summary().is_err());
+        assert!(pilot.verified_summary.is_none());
+    }
     #[test]
     fn pilot_requires_separate_pin_and_ports() {
         let own = "1".repeat(64);

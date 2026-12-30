@@ -371,6 +371,15 @@ fn receive(stream: &mut TcpStream, node: &Seat) -> Result<(u16, Value)> {
 pub(crate) fn stream_heads(
     stream: &mut TcpStream,
     key: &str,
+    current: impl FnMut() -> Result<crate::validator::Progress>,
+) -> Result<()> {
+    stream_heads_for_site(stream, key, false, current)
+}
+
+pub(crate) fn stream_heads_for_site(
+    stream: &mut TcpStream,
+    key: &str,
+    website: bool,
     mut current: impl FnMut() -> Result<crate::validator::Progress>,
 ) -> Result<()> {
     use std::sync::OnceLock;
@@ -386,7 +395,10 @@ pub(crate) fn stream_heads(
             .get_or_init(|| Arc::new(AtomicUsize::new(0)))
             .clone(),
     );
-    if lease.0.fetch_add(1, Ordering::AcqRel) >= 4 {
+    // The website reserves 40 of its 48 slots for non-stream requests.
+    // Validators and standalone readers keep their smaller subscriber bound.
+    let limit = if website { 8 } else { 4 };
+    if lease.0.fetch_add(1, Ordering::AcqRel) >= limit {
         stream.write_all(
             b"HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n",
         )?;

@@ -448,7 +448,8 @@ pub(crate) fn respond(socket: &mut TcpStream, status: u16, value: Value) -> Resu
     if status == 101 {
         return Ok(());
     }
-    let bytes = serde_json::to_vec(&value)?;
+    let mut bytes = Vec::new();
+    crate::verify::write_wire(&mut bytes, &value)?;
     socket.set_write_timeout(Some(Duration::from_secs(5)))?;
     let reason = match status {
         200 => "OK",

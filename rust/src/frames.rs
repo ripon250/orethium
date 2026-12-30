@@ -1,5 +1,5 @@
 //! Lossless on-disk encoding. Both JSON and Build 27 V1 records remain
-//! readable. V2 adds 32-byte digests and short text dictionary entries. No
+//! readable. Live V4 adds quoted field references and exact binary tails. No
 //! dictionary survives a record. No signature or consensus field is omitted.
 use crate::Result;
 use base64_simd::{AsOut, STANDARD};
@@ -11,8 +11,14 @@ const V2: &[u8] = b"\xffOTH\x02";
 // V3 is local to live journals. Snapshot 28 always emits V2 so old
 // independently pinned snapshot digests continue to verify. Never reorder.
 const V3: &[u8] = b"\xffOTH\x03";
+// V4 is also live-only. References always name bytes already reconstructed
+// in this frame. Neither decoding nor random access needs an earlier block.
+const V4: &[u8] = b"\xffOTH\x04";
+const TAIL: u8 = 0xf9;
+const QUOTED_REF: u8 = 0x80;
 const KEY: u8 = 0xfa;
 const SHORT_REF: u8 = 0xfb;
+const V3_KEYS: usize = 28;
 const KEYS: &[&[u8]] = &[
     b"amount",
     b"from",
@@ -42,6 +48,9 @@ const KEYS: &[&[u8]] = &[
     b"block",
     b"reservation",
     b"previousHash",
+    b"action",
+    b"prevHash",
+    b"txs",
 ];
 const BLOB: u8 = 0xff;
 const REF: u8 = 0xfe;
@@ -67,19 +76,54 @@ fn binary(part: &[u8]) -> Option<Vec<u8>> {
 }
 
 pub(crate) fn pack(raw: Vec<u8>) -> Result<Vec<u8>> {
-    encode::<false>(raw)
+    encode::<2>(raw)
 }
 
 pub(crate) fn journal(raw: Vec<u8>) -> Result<Vec<u8>> {
-    encode::<true>(raw)
+    encode::<4>(raw)
 }
 
-fn encode<const COMPACT: bool>(raw: Vec<u8>) -> Result<Vec<u8>> {
+// A match must contain a complete 64-byte chunk of canonical Base64.
+// Compare actual encoded bytes, never a hash alone. Keep the search bounded
+// even when an entire record ends in the same repeating data.
+#[derive(Default)]
+struct Candidates<'a> {
+    recent: [Option<(&'a [u8], u16)>; 4],
+}
+impl<'a> Candidates<'a> {
+    fn insert(&mut self, part: &'a [u8], id: u16) -> Option<(u16, usize)> {
+        let mut best = None;
+        let mut shortest = part.len();
+        for &(prior, index) in self.recent.iter().flatten() {
+            let mut i = part.len();
+            while i > 64 && part[i - 64..i] == prior[i - 64..i] {
+                i -= 64;
+            }
+            if i < shortest {
+                shortest = i;
+                // The retained prefix must end at a complete Base64 quartet.
+                best = Some((index, i / 4 * 3));
+            }
+        }
+        self.recent.rotate_right(1);
+        self.recent[0] = Some((part, id));
+        best
+    }
+}
+fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
     // Reserved tag bytes cannot occur in UTF-8. Quote boundaries are just
     // cheap candidate ranges, including when a quote is escaped.
     let text = std::str::from_utf8(&raw)?;
     let mut out = Vec::with_capacity(raw.len());
-    out.extend_from_slice(if COMPACT { V3 } else { V2 });
+    out.extend_from_slice(match VERSION {
+        2 => V2,
+        3 => V3,
+        4 => V4,
+        _ => return Err("Invalid journal format".into()),
+    });
+    let keys = if VERSION == 4 { KEYS } else { &KEYS[..V3_KEYS] };
+    let mut tails: HashMap<_, Candidates<'_>> = HashMap::new();
+    let mut previous_key = None;
     let mut fields = HashMap::new();
     let mut count = 0usize;
     let mut last = 0;
@@ -93,13 +137,15 @@ fn encode<const COMPACT: bool>(raw: Vec<u8>) -> Result<Vec<u8>> {
         if begin < last {
             continue;
         }
-        if COMPACT
+        let field = previous_key.take();
+        if VERSION >= 3
             && begin > last
             && raw.get(i + 1) == Some(&b':')
-            && let Some(k) = KEYS.iter().position(|&key| key == part)
+            && let Some(k) = keys.iter().position(|&key| key == part)
         {
             out.extend_from_slice(&raw[last..begin - 1]);
             out.extend_from_slice(&[KEY, k as u8]);
+            previous_key = Some(k as u8);
             last = i + 2;
             continue;
         }
@@ -116,8 +162,20 @@ fn encode<const COMPACT: bool>(raw: Vec<u8>) -> Result<Vec<u8>> {
         if let Some(&(prior, id)) = fields.get(&key)
             && prior == part
         {
+            // For "field":"value" store the previous key marker and a
+            // single index, including both literal quotes in its expansion.
+            if VERSION == 4
+                && id <= 255
+                && begin == last + 1
+                && let Some(k) = field
+            {
+                out.truncate(out.len() - 2);
+                out.extend_from_slice(&[KEY, k | QUOTED_REF, id as u8]);
+                last = i + 1;
+                continue;
+            }
             out.extend_from_slice(&raw[last..begin]);
-            if COMPACT && id <= 255 {
+            if VERSION >= 3 && id <= 255 {
                 out.extend_from_slice(&[SHORT_REF, id as u8]);
             } else {
                 out.push(REF);
@@ -138,9 +196,21 @@ fn encode<const COMPACT: bool>(raw: Vec<u8>) -> Result<Vec<u8>> {
             }
         } else if let Some(bytes) = binary(part) {
             out.extend_from_slice(&raw[last..begin]);
-            out.push(BLOB);
-            out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
-            out.extend_from_slice(&bytes);
+            if VERSION == 4
+                && let Some((id, prefix)) = tails
+                    .entry((part.len(), &part[part.len() - 64..]))
+                    .or_default()
+                    .insert(part, count as u16)
+            {
+                out.push(TAIL);
+                out.extend_from_slice(&id.to_be_bytes());
+                out.extend_from_slice(&(prefix as u16).to_be_bytes());
+                out.extend_from_slice(&bytes[..prefix]);
+            } else {
+                out.push(BLOB);
+                out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+                out.extend_from_slice(&bytes);
+            }
         } else {
             continue;
         }
@@ -156,8 +226,12 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
-    let v3 = stored.starts_with(V3);
-    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V3) {
+    let v4 = stored.starts_with(V4);
+    let keys = if v4 { KEYS } else { &KEYS[..V3_KEYS] };
+    let v3 = v4 || stored.starts_with(V3);
+    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V4) {
+        (body, true)
+    } else if let Some(body) = stored.strip_prefix(V3) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V2) {
         (body, true)
@@ -170,9 +244,10 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     };
     let mut out = Vec::with_capacity(stored.len().saturating_mul(4).div_ceil(3).min(limit));
     let mut refs = Vec::<std::ops::Range<usize>>::new();
+    let mut binary_ids = Vec::new();
     let mut has_key = false;
     while !input.is_empty() {
-        let i = input.iter().position(|&v| v >= KEY).unwrap_or(input.len());
+        let i = input.iter().position(|&v| v >= TAIL).unwrap_or(input.len());
         if i > limit - out.len() {
             return Err("Expanded journal limit".into());
         }
@@ -182,9 +257,14 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
             break;
         }
         let start = out.len();
+        let is_binary = matches!(input[0], BLOB | TAIL);
         match input {
             [KEY, id, rest @ ..] if v3 => {
-                let key = KEYS.get(usize::from(*id)).ok_or("Unknown field marker")?;
+                let quoted = v4 && id & QUOTED_REF != 0;
+                let key_id = if quoted { id & !QUOTED_REF } else { *id };
+                let key = keys
+                    .get(usize::from(key_id))
+                    .ok_or("Unknown field marker")?;
                 if key.len() + 3 > limit - start {
                     return Err("Expanded field limit".into());
                 }
@@ -193,6 +273,21 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
                 out.extend_from_slice(b"\":");
                 has_key = true;
                 input = rest;
+                if quoted {
+                    let (index, following) =
+                        rest.split_first().ok_or("Missing quoted reference")?;
+                    let range = refs
+                        .get(usize::from(*index))
+                        .ok_or("Invalid quoted reference")?
+                        .clone();
+                    if range.len() + 2 > limit - out.len() {
+                        return Err("Expanded quoted reference limit".into());
+                    }
+                    out.push(b'"');
+                    out.extend_from_within(range);
+                    out.push(b'"');
+                    input = following;
+                }
                 continue;
             }
             [SHORT_REF, id, rest @ ..] if v3 => {
@@ -216,6 +311,27 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
                 out.extend_from_within(range);
                 input = rest;
                 continue;
+            }
+            [TAIL, hi, lo, a, b, rest @ ..] if v4 => {
+                let id = usize::from(u16::from_be_bytes([*hi, *lo]));
+                let n = usize::from(u16::from_be_bytes([*a, *b]));
+                let source = refs.get(id).ok_or("Unknown binary tail")?;
+                if binary_ids.get(id) != Some(&true)
+                    || n == 0
+                    || !n.is_multiple_of(3)
+                    || n > rest.len()
+                    || source.len() > limit - start
+                {
+                    return Err("Invalid binary tail".into());
+                }
+                let len = STANDARD.encoded_length(n);
+                if len + 64 > source.len() || !(source.len() - len).is_multiple_of(64) {
+                    return Err("Invalid binary tail boundary".into());
+                }
+                out.resize(start + len, 0);
+                let _ = STANDARD.encode(&rest[..n], out[start..].as_out());
+                out.extend_from_within(source.start + len..source.end);
+                input = &rest[n..];
             }
             [BLOB, hi, lo, rest @ ..] => {
                 let n = u16::from_be_bytes([*hi, *lo]) as usize;
@@ -247,6 +363,9 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
             return Err("Journal dictionary limit".into());
         }
         refs.push(start..out.len());
+        if v4 {
+            binary_ids.push(is_binary);
+        }
     }
     if refs.is_empty() && !has_key {
         return Err("Empty packed frame".into());
@@ -375,7 +494,7 @@ mod tests {
         let old = pack(raw.clone())?;
         let compact = journal(raw.clone())?;
         assert!(old.starts_with(V2));
-        assert!(compact.starts_with(V3));
+        assert!(compact.starts_with(V4));
         assert!(compact.len() < old.len());
         for frame in [old, compact] {
             assert_eq!(unpack(&frame, raw.len())?.as_ref(), raw);
@@ -392,7 +511,7 @@ mod tests {
            "timestamp":1234567890123u64,"entry":false,"signature":"x".repeat(33),"proposal":{"id":1}});
         let bytes = serde_json::to_vec(&doc)?;
         let frame = journal(bytes.clone())?;
-        assert!(frame.starts_with(V3));
+        assert!(frame.starts_with(V4));
         assert_eq!(&*unpack(&frame, bytes.len())?, bytes);
         Ok(())
     }
@@ -409,6 +528,109 @@ mod tests {
         assert!(unpack(&repeated, 449).is_err());
         assert_eq!(unpack(&repeated, 450).unwrap().len(), 450);
     }
+    #[test]
+    fn v4_binary_tails_roundtrip_all_padding_forms_and_chained_matches() -> Result<()> {
+        for n in [128, 129, 130, 2001, 38974, 65535] {
+            let mut bytes = vec![0xff; n];
+            let mut rows = Vec::new();
+            for i in 0..9 {
+                bytes[0] = i;
+                bytes[16] ^= 3;
+                rows.push(serde_json::json!({"signature":BASE64.encode(&bytes),
+                    "memo":"shared text \"value\" 🎁","network":"cc".repeat(32)}));
+            }
+            // A complete repeat can also point to a previously reconstructed tail.
+            rows.push(rows[8].clone());
+            let raw = serde_json::to_vec(&rows)?;
+            let old = encode::<3>(raw.clone())?;
+            let packed = journal(raw.clone())?;
+            assert!(old.starts_with(V3));
+            assert!(packed.starts_with(V4));
+            assert!(packed.len() < old.len());
+            assert_eq!(unpack(&old, raw.len())?.as_ref(), raw);
+            assert_eq!(unpack(&packed, raw.len())?.as_ref(), raw);
+            assert_eq!(journal(raw.clone())?, packed);
+            assert!(unpack(&packed, raw.len() - 1).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn v4_rejects_truncated_wrong_kind_forward_and_unaligned_tail_references() -> Result<()> {
+        let first = [V4, &[BLOB, 0, 144], &[0x7a; 144]].concat();
+        let valid = [first.as_slice(), &[TAIL, 0, 0, 0, 48], &[0x7b; 48]].concat();
+        let mut changed = [0x7a; 144];
+        changed[..48].fill(0x7b);
+        let original = BASE64.encode(&[0x7a; 144]) + &BASE64.encode(&changed);
+        assert_eq!(unpack(&valid, 384)?.as_ref(), original.as_bytes());
+        assert!(unpack(&valid, 383).is_err());
+        for end in first.len() + 1..valid.len() {
+            assert!(unpack(&valid[..end], 384).is_err());
+        }
+        for tail in [
+            [TAIL, 0, 0, 0, 0],
+            [TAIL, 0, 0, 0, 47],
+            [TAIL, 0, 0, 0, 51],
+            [TAIL, 0, 0, 0, 144],
+            [TAIL, 0, 1, 0, 48],
+            [TAIL, 255, 255, 0, 48],
+        ] {
+            let bad = [first.as_slice(), &tail, &[1; 144]].concat();
+            assert!(unpack(&bad, 2048).is_err());
+        }
+        let text_source = [V4, &[TEXT, 68], &[b'x'; 68], &[TAIL, 0, 0, 0, 3, 1, 2, 3]].concat();
+        assert!(unpack(&text_source, 256).is_err());
+        for version in [V1, V2, V3] {
+            assert!(unpack(&[version, &valid[V4.len()..]].concat(), 384).is_err());
+        }
+        Ok(())
+    }
+    #[test]
+    fn v4_quoted_field_references_obey_legacy_and_expansion_limits() -> Result<()> {
+        let prefix = [V4, &[TEXT, 5], b"first"].concat();
+        let good = [prefix.as_slice(), &[KEY, QUOTED_REF, 0]].concat();
+        let expected = br#"first"amount":"first""#;
+        assert_eq!(unpack(&good, expected.len())?.as_ref(), expected);
+        assert!(unpack(&good, expected.len() - 1).is_err());
+        assert!(unpack(&good[..good.len() - 1], 64).is_err());
+        assert!(unpack(&[prefix.as_slice(), &[KEY, QUOTED_REF, 1]].concat(), 64).is_err());
+        assert!(unpack(&[V3, &good[V4.len()..]].concat(), 64).is_err());
+        assert!(unpack(&[V3, &[KEY, V3_KEYS as u8]].concat(), 64).is_err());
+        assert_eq!(
+            unpack(&[V4, &[KEY, V3_KEYS as u8]].concat(), 64)?.as_ref(),
+            br#""action":"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn v4_live_transfers_preserve_all_individually_signed_payloads() -> Result<()> {
+        let sender = crate::HybridSigningKey::generate()?;
+        let recipient = crate::HybridSigningKey::generate()?.address()?;
+        let rows: Vec<_> = (1..=32)
+            .map(|nonce| {
+                sender.sign_transfer(
+                    &"ab".repeat(32),
+                    nonce,
+                    &recipient,
+                    42,
+                    "Journal comparison",
+                )
+            })
+            .collect::<Result<_>>()?;
+        let raw = serde_json::to_vec(&serde_json::json!({"txs":rows}))?;
+        let old = encode::<3>(raw.clone())?;
+        let packed = journal(raw.clone())?;
+        eprintln!(
+            "32 Suite 04 transfers, V3 {} bytes, V4 {} bytes",
+            old.len(),
+            packed.len()
+        );
+        assert!(packed.len() < old.len());
+        assert_eq!(unpack(&packed, raw.len())?.as_ref(), raw);
+        Ok(())
+    }
+
     #[test]
     fn non_binary_records_keep_the_original_encoding() -> Result<()> {
         let raw = serde_json::to_vec(&serde_json::json!({"memo":"@".repeat(1500)}))?;

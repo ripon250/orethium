@@ -49,6 +49,7 @@ fn start(args: &[&str], password: Option<&[u8]>) -> Result<(Service, Value)> {
             "OTH_SITE_DOWNLOADS",
             "OTH_SITE_CATALOG_SHA256",
             "OTH_MARKET_ARCHIVE",
+            "OTH_PILOT_LINK",
         ] {
             if let Some(val) = env::var_os(key) {
                 cmd.env(key, val);
@@ -180,7 +181,6 @@ pub fn command(args: &[String]) -> Result<()> {
             .join(",")
     };
     let all = sources(seats);
-    let subset = sources(4);
     let number = site.to_string();
     let mut web = vec!["site", genesis.as_str(), &all, &number];
     if faucet {
@@ -196,7 +196,7 @@ pub fn command(args: &[String]) -> Result<()> {
         if port == 0 {
             continue;
         }
-        let (service, msg) = start(&[role, genesis, &subset, &port.to_string()], None)?;
+        let (service, msg) = start(&[role, genesis, &all, &port.to_string()], None)?;
         if !pinned(&msg, genesis, port, role) {
             return Err("Unexpected replica policy".into());
         }
@@ -234,33 +234,33 @@ mod tests {
     use super::*;
     #[test]
     fn distinct_ports_and_disabled_replicas() {
-        assert!(ports(25200, 20029, 0, 0).is_ok());
-        assert!(ports(25200, 20029, 25219, 25218).is_ok());
+        assert!(ports(25300, 20030, 0, 0).is_ok());
+        assert!(ports(25300, 20030, 25319, 25318).is_ok());
         for bad in [
-            (25200, 25216, 0, 0),
-            (25200, 20029, 25210, 0),
-            (25200, 20029, 25219, 25219),
-            (25200, 20029, 0, 1),
-            (65520, 20029, 0, 0),
-            (25200, 20029, 20029, 0),
+            (25300, 25316, 0, 0),
+            (25300, 20030, 25310, 0),
+            (25300, 20030, 25319, 25319),
+            (25300, 20030, 0, 1),
+            (65520, 20030, 0, 0),
+            (25300, 20030, 20030, 0),
         ] {
             assert!(ports(bad.0, bad.1, bad.2, bad.3).is_err());
         }
     }
     #[test]
     fn require_pinned_roles_and_both_signatures() {
-        let mut msg = json!({"port":20029,"genesis":"a","suite":4,"publicLaunch":false});
-        assert!(pinned(&msg, "a", 20029, "site"));
-        assert!(!pinned(&msg, "b", 20029, "site"));
-        assert!(!pinned(&msg, "a", 20030, "site"));
+        let mut msg = json!({"port":20030,"genesis":"a","suite":4,"publicLaunch":false});
+        assert!(pinned(&msg, "a", 20030, "site"));
+        assert!(!pinned(&msg, "b", 20030, "site"));
+        assert!(!pinned(&msg, "a", 20031, "site"));
         msg["suite"] = json!(3);
-        assert!(!pinned(&msg, "a", 20029, "site"));
+        assert!(!pinned(&msg, "a", 20031, "site"));
         msg["suite"] = json!(4);
         msg["publicLaunch"] = json!(true);
-        assert!(!pinned(&msg, "a", 20029, "site"));
-        assert!(!pinned(&msg, "a", 20029, "gateway"));
+        assert!(!pinned(&msg, "a", 20030, "site"));
+        assert!(!pinned(&msg, "a", 20030, "gateway"));
         msg["writable"] = json!(true);
-        assert!(pinned(&msg, "a", 20029, "gateway"));
-        assert!(!pinned(&msg, "a", 20029, "reader"));
+        assert!(pinned(&msg, "a", 20030, "gateway"));
+        assert!(!pinned(&msg, "a", 20030, "reader"));
     }
 }

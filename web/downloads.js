@@ -20,10 +20,10 @@ const symbol=({id,group})=>group==='Verification'?'shield-check':group==='Develo
 export function downloadsPage({head,icon,a}){
   return head('Distribution','Downloads','',a('/developers','Developer guides','book-open','btn compact'))+
     `<div class="downloads11">
-      <section class="dl-intro"><div><small><i></i> Local candidate &nbsp; / &nbsp; v0.11.0 · Build 29</small>
+      <section class="dl-intro"><div><small><i></i> Local candidate &nbsp; / &nbsp; v0.11.0 · Build 30</small>
       <h2>Orethium <span>for your device</span></h2><p>Use test accounts only. Windows builds are unsigned. Android apps are debug builds. iOS downloads contain source projects. The Rust tools include a local wallet portal, worker pairing and pool settlement.</p>
       <div class="dl-extra"><a href="/wallet" class="btn compact">${icon('wallet',16)}Web wallet</a><a href="/mining" class="btn compact">${icon('cpu',16)}Web miner</a><a href="/network?net=testnet" class="btn compact">${icon('network',16)}Testnet</a><a href="/developers/node-roles" class="btn compact">${icon('server',16)}Node tools</a></div></div>${artwork}</section>
-      <p class="hint">Build 29 runs local services under one Rust supervisor and includes updated recovery checks and device packages. Verify the catalog before installing. Test assets only.</p>
+      <p class="hint">Build 30 includes native Rust services, compact validator storage and support for seven local providers. Verify the catalog before installing. Test assets only.</p>
       <div id="build-shelf" aria-live="polite"><p class="hint">Checking the signed build list…</p></div>
       <section class="dl-check"><div><h2>${icon('shield-check')} Verify a download</h2><p>Choose a file to compare its SHA-256 digest with this release. The file stays on your device.</p></div><label class="dl-choose">${icon('scan',16)} Choose a file<input type="file" id="dl-file"></label>
       <output id="dl-result" aria-live="polite"></output></section>

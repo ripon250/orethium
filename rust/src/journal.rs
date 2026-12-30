@@ -34,10 +34,24 @@ pub(crate) fn require_transfers04(rows: &[Value]) -> Result<()> {
             if wire.len() != size.div_ceil(3) * 4 {
                 return Err("Invalid Suite 04 field length".into());
             }
-            let bytes = crate::verify::decode64(wire)?;
-            if bytes.len() != size || bytes[0] != 4 {
+            // Screen the entire field in place instead of expanding then
+            // re-encoding every 38 KiB signature twice per voting round.
+            // Only the last quartet may contain padding or unused bits.
+            // Round-trip that quartet with the same canonical decoder as
+            // signature verification, and decode the tag from the first.
+            let codec = base64_simd::STANDARD;
+            let raw = wire.as_bytes();
+            if codec.decoded_length(raw).ok() != Some(size)
+                || codec.check(raw).is_err()
+                || crate::verify::decode64(wire.get(..4).ok_or("Invalid envelope tag")?)?.first()
+                    != Some(&4)
+            {
                 return Err("Standalone operator requires Suite 04".into());
             }
+            crate::verify::decode64(
+                wire.get(wire.len() - 4..)
+                    .ok_or("Invalid envelope suffix")?,
+            )?;
         }
     }
     Ok(())
@@ -919,6 +933,44 @@ mod tests {
             wire.replace_range(4..8, "AA==");
             body[field] = json!(wire);
             assert!(require_transfers04(std::slice::from_ref(&body)).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn in_place_suite_check_matches_full_field_round_trip() -> Result<()> {
+        let tx = json!({"publicKey":BASE64.encode(&[4u8;2001]),"signature":BASE64.encode(&vec![4;38974])});
+        for (field, size) in [("publicKey", 2001), ("signature", 38974)] {
+            let raw = tx[field].as_str().unwrap();
+            let mut variants = Vec::new();
+            for pos in [
+                0,
+                1,
+                3,
+                31,
+                raw.len() / 2,
+                raw.len() - 5,
+                raw.len() - 3,
+                raw.len() - 1,
+            ] {
+                for ch in ['A', 'Q', 'R', '=', '/', '?', '\n', '"', '\\'] {
+                    let mut wire = raw.to_owned();
+                    wire.replace_range(pos..=pos, &ch.to_string());
+                    variants.push(wire);
+                }
+            }
+            for pos in [3, raw.len() - 5] {
+                let mut wire = raw.to_owned();
+                wire.replace_range(pos..pos + 2, "π");
+                variants.push(wire);
+            }
+            for wire in variants {
+                let valid = crate::verify::decode64(&wire)
+                    .is_ok_and(|b| b.len() == size && b.first() == Some(&4));
+                let mut altered = tx.clone();
+                altered[field] = Value::String(wire);
+                assert_eq!(require_transfers04(&[altered]).is_ok(), valid);
+            }
         }
         Ok(())
     }

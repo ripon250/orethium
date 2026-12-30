@@ -222,6 +222,76 @@ pub(crate) fn encoded_len(value: &impl serde::Serialize) -> Result<usize> {
     Ok(count.0)
 }
 
+// Reproduce compact serde_json byte for byte for public transaction trees.
+// A successful STANDARD check proves a string has no JSON metacharacters.
+// This is only an encoding shortcut. Public keys and signatures are still
+// decoded and verified by the usual envelope checks.
+pub(crate) fn write_wire(writer: &mut impl std::io::Write, value: &Value) -> Result<()> {
+    match value {
+        #[cfg(feature = "node")]
+        Value::String(text)
+            if text.len() >= 2048 && base64_simd::STANDARD.check(text.as_bytes()).is_ok() =>
+        {
+            writer.write_all(b"\"")?;
+            writer.write_all(text.as_bytes())?;
+            writer.write_all(b"\"")?;
+        }
+        Value::Array(rows) => write_array(writer, rows)?,
+        Value::Object(fields) => {
+            writer.write_all(b"{")?;
+            for (i, (key, item)) in fields.iter().enumerate() {
+                if i != 0 {
+                    writer.write_all(b",")?;
+                }
+                serde_json::to_writer(&mut *writer, key)?;
+                writer.write_all(b":")?;
+                write_wire(writer, item)?;
+            }
+            writer.write_all(b"}")?;
+        }
+        _ => serde_json::to_writer(writer, value)?,
+    }
+    Ok(())
+}
+
+pub(crate) fn write_array(writer: &mut impl std::io::Write, values: &[Value]) -> Result<()> {
+    writer.write_all(b"[")?;
+    for (i, item) in values.iter().enumerate() {
+        if i != 0 {
+            writer.write_all(b",")?;
+        }
+        write_wire(writer, item)?;
+    }
+    writer.write_all(b"]")?;
+    Ok(())
+}
+
+#[test]
+fn fast_wire_matches_serde_for_binary_and_escaped_payloads() -> Result<()> {
+    let mut values = vec![
+        json!({}),
+        json!([]),
+        json!([true, false, null, 0, -2, 0.25, "𝄞"]),
+    ];
+    for size in [1533, 1534, 1535, 1536, 2001, 38974] {
+        let text = BASE64.encode(&(0..size).map(|i| i as u8).collect::<Vec<_>>());
+        values.push(json!({"signature":text}));
+        for i in [0, 31, text.len() / 2, text.len() - 1] {
+            for replace in ["\"", "\\", "\t", "\u{0000}", "\n", "π", "?", "="] {
+                let mut escaped = text.clone();
+                escaped.replace_range(i..=i, replace);
+                values.push(json!({"\"": {"sig":escaped}}));
+            }
+        }
+    }
+    let mut actual = Vec::new();
+    write_array(&mut actual, &values)?;
+    assert_eq!(actual, serde_json::to_vec(&values)?);
+    // Check that a failed write cannot be accepted as a complete encoding.
+    assert!(write_array(&mut &mut [0u8; 17][..], &values).is_err());
+    Ok(())
+}
+
 // Count large transaction lists without running the JSON string escape scan
 // over an already checked Base64 alphabet. Malformed or nonstandard envelopes
 // always take the normal encoder. This is a size calculation, never approval.
@@ -430,7 +500,35 @@ pub(crate) fn validate_committee(keys: &[String]) -> Result<()> {
     Ok(())
 }
 
+// A state's starting and ending committee are usually identical. Keep
+// only one expanded public roster per thread, indexed by the exact ordered
+// strings. Never retain signature results, authorization or ledger state.
+#[cfg(feature = "node")]
 fn validator_keys(keys: &[String]) -> Result<Vec<ValidatorKey>> {
+    struct Expansion {
+        encoded: Vec<String>,
+        keys: Vec<ValidatorKey>,
+    }
+    thread_local! {
+        static ROSTER: std::cell::RefCell<Option<Expansion>> = const { std::cell::RefCell::new(None) };
+    }
+    ROSTER.with_borrow_mut(|slot| {
+        if let Some(prior) = slot.as_ref().filter(|entry| entry.encoded == keys) {
+            return Ok(prior.keys.clone());
+        }
+        let expanded = expand_committee(keys)?;
+        *slot = Some(Expansion {
+            encoded: keys.to_vec(),
+            keys: expanded.clone(),
+        });
+        Ok(expanded)
+    })
+}
+
+#[cfg(not(feature = "node"))]
+use expand_committee as validator_keys;
+
+fn expand_committee(keys: &[String]) -> Result<Vec<ValidatorKey>> {
     quorum_for(keys.len())?;
     if keys.iter().collect::<BTreeSet<_>>().len() != keys.len() {
         return Err("Duplicate validator key".into());
@@ -2027,6 +2125,26 @@ mod tests {
             assert!(control(&mut book.clone(), &agent, usage.clone(), 3 * DAY + 2).is_err());
             control(&mut book, &agent, usage, 3 * DAY + 3).unwrap();
         }
+    }
+
+    #[cfg(feature = "node")]
+    #[test]
+    fn cached_roster_requires_the_full_ordered_key_bundle() -> Result<()> {
+        let mut wire = (0..4)
+            .map(|_| Ok(BASE64.encode(&crate::HybridSigningKey::generate()?.public_key())))
+            .collect::<Result<Vec<_>>>()?;
+        let original = validator_keys(&wire)?;
+        let repeated = validator_keys(&wire)?;
+        assert!(Arc::ptr_eq(&original[0].ml, &repeated[0].ml));
+        wire.swap(0, 1);
+        let swapped = validator_keys(&wire)?;
+        assert_eq!(swapped[0].ml.encode(), original[1].ml.encode());
+        let mut changed = decode64(&wire[0])?;
+        changed[1 + ML_KEY..].copy_from_slice(&decode64(&wire[1])?[1 + ML_KEY..]);
+        wire[0] = BASE64.encode(&changed);
+        assert!(validator_keys(&wire).is_err());
+        assert!(validator_keys(&wire[..3]).is_err());
+        Ok(())
     }
 
     #[test]

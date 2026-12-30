@@ -533,20 +533,30 @@ pub fn state_root(value: &Value) -> Result<String> {
     fn stream(hash: &mut Sha3_256, value: &Value) -> Result<()> {
         match value {
             Value::Object(map) => {
-                let mut keys: Vec<_> = map.keys().collect();
-                if keys.iter().any(|s| !s.is_ascii()) {
-                    keys.sort_unstable_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
-                } else {
-                    keys.sort_unstable();
-                }
+                // The default serde_json map already orders ASCII keys.
+                // Preserve UTF-16 ordering for Unicode and insertion-ordered
+                // maps without allocating a sorted key list for every account.
+                let already_sorted = map.keys().all(|k| k.is_ascii()) && map.keys().is_sorted();
                 hash.update(b"{");
-                for (i, key) in keys.into_iter().enumerate() {
+                let mut field = |i, (key, child): (&String, &Value)| -> Result<()> {
                     if i > 0 {
                         hash.update(b",");
                     }
                     hash.update(serde_json::to_vec(key)?);
                     hash.update(b":");
-                    stream(hash, &map[key])?;
+                    stream(hash, child)
+                };
+                if already_sorted {
+                    for (i, entry) in map.iter().enumerate() {
+                        field(i, entry)?;
+                    }
+                } else {
+                    let mut entries: Vec<_> = map.iter().collect();
+                    entries
+                        .sort_unstable_by(|(a, _), (b, _)| a.encode_utf16().cmp(b.encode_utf16()));
+                    for (i, entry) in entries.into_iter().enumerate() {
+                        field(i, entry)?;
+                    }
                 }
                 hash.update(b"}");
             }
@@ -1563,6 +1573,19 @@ pub fn apply_block(previous: &Value, txs: &[Value], height: u64, timestamp: u64)
 mod tests {
     use super::*;
     use crate::HybridSigningKey;
+
+    #[test]
+    fn state_commitment_keeps_utf16_order_and_nested_escapes() -> Result<()> {
+        let state = json!({"z":[{"\u{e000}":2,"😀":1}],"a":{"x":"line\n","a":false}});
+        let canonical = "{\"a\":{\"a\":false,\"x\":\"line\\n\"},\"z\":[{\"😀\":1,\"\u{e000}\":2}]}";
+        let expected = Sha3_256::new()
+            .chain_update(b"ORETHIUM/LOCAL-QUORUM/1/STATE\0")
+            .chain_update(canonical.as_bytes())
+            .finalize();
+        assert_eq!(state_root(&state)?, HEXLOWER.encode(&expected));
+        assert!(state_root(&json!({"a":0.5})).is_err());
+        Ok(())
+    }
 
     #[test]
     fn genesis_and_signed_payments_fail_closed() -> Result<()> {

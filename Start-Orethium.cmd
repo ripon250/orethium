@@ -1,19 +1,25 @@
 @echo off
 setlocal
 cd /d "%~dp0"
-where node.exe >nul 2>nul
-if errorlevel 1 (
- echo Install Node.js 24.21 or later to run Orethium.
- pause
- exit /b 1
+if /i "%~1"=="--compat" (
+  node.exe tools/devnet.mts
+  if errorlevel 1 exit /b 1
+  exit /b 0
 )
-echo Orethium local devnet - test assets only
-echo Native Rust committee. Use Start-Preview.cmd for the separate web Devnet.
-echo Wait for the local RPC and genesis record. Press Ctrl+C here to stop.
-node.exe tools/devnet.mts
+where pwsh.exe >nul 2>nul
 if errorlevel 1 (
- echo Check the node settings and available port before trying again.
- pause
- exit /b 1
+  echo PowerShell 7.4 or later is required for local Windows enrollment.
+  pause
+  exit /b 1
+)
+echo Orethium Build 30 - Native Rust services. Disposable test assets only.
+echo Verify the genesis printed below. Press Ctrl+C here to stop.
+set "enroll="
+if not exist "%LOCALAPPDATA%\Orethium\private-devnet-30" set "enroll=-Initialize"
+pwsh.exe -NoLogo -NoProfile -File "%~dp0Start-Rust.ps1" %enroll% -ReaderPort 25319 -GatewayPort 25318 -EnableMarketArchive
+if errorlevel 1 (
+  echo Check the verified binary, ports and saved enrollment before restarting.
+  pause
+  exit /b 1
 )
 endlocal

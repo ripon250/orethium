@@ -47,7 +47,7 @@ public final class MainActivity extends Activity {
     private TextView status, details;
     private Button refresh;
     private Reader reader=Reader.CURRENT;
-    private String address, pin, lastTip;
+    private String address, pin, lastTip, lastNetwork;
     private long lastHeight=-1;
     private int generation;
     private boolean active;
@@ -203,7 +203,7 @@ public final class MainActivity extends Activity {
         update(true);
     }
     private void forget(){
-        cancel(); address=null;pin=null;lastTip=null;lastHeight=-1;
+        cancel(); address=null;pin=null;lastTip=null;lastNetwork=null;lastHeight=-1;
         results.removeAllViews(); details.setText("");status.setText("");
         details.setVisibility(View.GONE); controls.setVisibility(View.GONE);
         form.setVisibility(View.VISIBLE);
@@ -222,12 +222,13 @@ public final class MainActivity extends Activity {
         main.removeCallbacks(timer); refresh.setEnabled(false);
         if(manual){status.setTextColor(MUTED);status.setText("CHECKING LOCAL READER…");}
         final int check=generation;
-        final String a=address,p=pin;
+        final String a=address,p=pin,expectedNetwork=lastNetwork,expectedTip=lastTip;
+        final long minimumHeight=lastHeight;
         final Reader selected=reader;
         pending=worker.submit(()->{
             Snapshot snap=null;
             String error="READER OFFLINE   /   CHECK USB & ADB REVERSE";
-            try {snap=selected.read(a,p);}
+            try {snap=selected.read(a,p,expectedNetwork,minimumHeight,expectedTip);}
             catch(Rejected e){error=e.getMessage();}
             catch(IOException e){/* Local connection unavailable. */}
             catch(Exception e){error="INVALID READER RESPONSE";}
@@ -236,17 +237,16 @@ public final class MainActivity extends Activity {
             main.post(()->{
                 if(check!=generation||!active)return;
                 pending=null; refresh.setEnabled(true);
-                if(loaded==null||loaded.height<lastHeight||
-                        (loaded.height==lastHeight&&lastTip!=null&&!loaded.tip.equals(lastTip))){
+                if(loaded==null){
                     results.removeAllViews();
                     status.setTextColor(GOLD);
-                    status.setText((loaded==null?message:"CHAIN TIP CHANGED UNEXPECTEDLY")+"\nRETRY IN 5 SECONDS");
+                    status.setText(message+"\nRETRY IN 5 SECONDS");
                 }else{
                     status.setTextColor(MINT);
                     status.setText("BLOCK #"+loaded.height+"   /   CHECKED "+
                             new SimpleDateFormat("HH:mm:ss",Locale.ROOT).format(new Date()));
                     if(!loaded.tip.equals(lastTip)||results.getChildCount()==0) display(loaded);
-                    lastHeight=loaded.height;lastTip=loaded.tip;
+                    lastHeight=loaded.height;lastTip=loaded.tip;lastNetwork=loaded.network;
                 }
                 main.postDelayed(timer,5000);
             });
@@ -290,7 +290,7 @@ public final class MainActivity extends Activity {
     }
 
     private static final class Snapshot {
-        String total,liquid,staked,vesting,orderEscrow,tip,controller;
+        String total,liquid,staked,vesting,orderEscrow,tip,controller,network;
         long height,nfts,nonce;
         final HashSet<String> symbols=new HashSet<>();
         final java.util.List<String[]> rows=new java.util.ArrayList<>();
@@ -300,7 +300,7 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(25219,"BUILD 29"),PREVIOUS(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
+        CURRENT(25319,"BUILD 30"),PREVIOUS(25219,"BUILD 29"),OLDER(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
         private final int localPort;
         private final String label;
@@ -423,14 +423,19 @@ public final class MainActivity extends Activity {
                     vesting>0?amount(vesting):null,amount(liquid)});
             }
         }
-        Snapshot read(String address,String pin)throws Exception{
+        Snapshot read(String address,String pin,String expectedNetwork,long minimumHeight,String expectedTip)throws Exception{
             JSONObject status=get("/api/status");
             identity(status,pin); // Do not disclose the watched address until the pin matches.
             String network=status.getString("network");
             Snapshot snap=new Snapshot();
             snap.height=number(status,"height");snap.tip=status.getString("tip");
             check(network.matches("[a-f0-9]{64}")&&snap.tip.matches("[a-f0-9]{64}")
-                    &&(snap.height>0||pin.equals(snap.tip)),WRONG);
+                    &&((snap.height==0)==pin.equals(snap.tip)),WRONG);
+            // Reject a switched or stale bridge before it learns the watched address.
+            check(expectedNetwork==null||expectedNetwork.equals(network),"READER NETWORK CHANGED");
+            check(snap.height>=minimumHeight &&
+                    (snap.height!=minimumHeight||snap.tip.equals(expectedTip)),"CHAIN TIP CHANGED UNEXPECTEDLY");
+            snap.network=network;
             int offset=0;long count=-1;
             do{
                 JSONObject page=get("/api/portfolio/"+address+"?limit=100&offset="+offset);

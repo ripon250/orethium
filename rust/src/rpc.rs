@@ -84,7 +84,7 @@ impl Sources {
     fn new_site(pin: &str, list: &str) -> Result<Self> {
         let sources = Self::connect(pin, site_ports(list)?)?;
         if sources.clients.len() > sources.replica.progress()?.leader_order.len() {
-            return Err("More website sources than enrolled validator seats".into());
+            return Err("More service sources than enrolled validator seats".into());
         }
         Ok(sources)
     }
@@ -297,7 +297,7 @@ mod tests {
     }
     #[cfg(feature = "node")]
     #[test]
-    fn extended_port_allowance_is_limited_to_the_site() {
+    fn extended_ports_for_enrolled_network_services_only() {
         let list = "19801,19802,19803,19804,19805,19806,19807";
         assert!(ports(list).is_err());
         assert_eq!(site_ports(list).unwrap().len(), 7);

@@ -49,8 +49,80 @@ struct Pair {
     claims: u64,
     earned: u64,
 }
+// A read-only view of a second, explicitly enrolled committee. Request data
+// cannot select a destination. No cookies, wallet keys, faucet or HTTP writes
+// cross the two origins. The replay cursor survives a temporary disconnection.
+struct Pilot {
+    genesis: String,
+    first: u16,
+    site: u16,
+    sources: Option<Sources>,
+    last_attempt: Option<Instant>,
+}
+impl Pilot {
+    fn configured(raw: &str, own: &str, seats: usize, local: u16, peers: &[u16]) -> Result<Self> {
+        let fields: Vec<_> = raw.split(',').collect();
+        let [pin, first, site] = fields.as_slice() else {
+            return Err("Expected pilot enrollment".into());
+        };
+        let first: u16 = first.parse()?;
+        let site: u16 = site.parse()?;
+        if seats != 4
+            || *pin == own
+            || !crate::valid_hash(pin)
+            || raw != format!("{pin},{first},{site}")
+            || !(1024..=65529).contains(&first)
+            || site < 1024
+            || site == local
+            || peers.contains(&site)
+            || (first..=first + 6).any(|p| p == site || p == local || peers.contains(&p))
+        {
+            return Err("Invalid or overlapping pilot enrollment".into());
+        }
+        Ok(Self {
+            genesis: pin.to_string(),
+            first,
+            site,
+            sources: None,
+            last_attempt: None,
+        })
+    }
+    fn summary(&mut self) -> Result<Value> {
+        if self.sources.is_none() {
+            if self
+                .last_attempt
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(2))
+            {
+                return Err("Waiting for pilot".into());
+            }
+            self.last_attempt = Some(Instant::now());
+            let list = (self.first..=self.first + 6)
+                .map(|n| n.to_string())
+                .collect::<Vec<_>>()
+                .join(",");
+            let mut src = Sources::new_site(&self.genesis, &list)?;
+            src.enable_website()?;
+            self.sources = Some(src);
+        }
+        let src = self.sources.as_mut().ok_or("Pilot unavailable")?;
+        src.refresh()?;
+        let mut report =
+            web_state::read(src, "/api/testnet/summary")?.ok_or("Pilot unavailable")?;
+        if report["available"] != true
+            || report["status"]["genesis"] != self.genesis
+            || report["status"]["quorum"] != 5
+            || report["status"]["connected"] != true
+        {
+            return Err("Pilot enrollment mismatch".into());
+        }
+        report["sitePort"] = json!(self.site);
+        Ok(report)
+    }
+}
+
 struct Portal {
     sources: Sources,
+    pilot: Option<Arc<Mutex<Pilot>>>,
     csrf: String,
     auth: web_auth::Identity,
     services: web_services::Local,
@@ -505,6 +577,23 @@ fn serve(
         )?;
         return Ok(socket.write_all(data)?);
     }
+    if website && frame.path == "/api/testnet/summary" {
+        let link = shared
+            .lock()
+            .map_err(|_| "Portal unavailable")?
+            .pilot
+            .clone();
+        if let Some(link) = link {
+            // Never hold a Devnet or signer lock during pilot I/O. A concurrent
+            // reload must not enqueue another replay behind a stalled endpoint.
+            let result = link
+                .try_lock()
+                .ok()
+                .and_then(|mut p| p.summary().ok())
+                .unwrap_or_else(|| json!({"available":false}));
+            return http::respond(socket, 200, result);
+        }
+    }
     if website && frame.path.starts_with("/api/compact/") {
         let data = {
             let mut app = shared.lock().map_err(|_| "Service unavailable")?;
@@ -645,7 +734,24 @@ fn run(args: &[String], website: bool) -> Result<()> {
     } else {
         None
     };
+    let pilot = if website {
+        std::env::var_os("OTH_PILOT_LINK")
+            .map(|v| {
+                Pilot::configured(
+                    v.to_str().ok_or("Pilot configuration")?,
+                    pin,
+                    head.leader_order.len(),
+                    port,
+                    &super::site_ports(list)?,
+                )
+            })
+            .transpose()?
+            .map(|v| Arc::new(Mutex::new(v)))
+    } else {
+        None
+    };
     let shared = Arc::new(Mutex::new(Portal {
+        pilot,
         sources,
         csrf: capability()?,
         auth: web_auth::Identity::default(),
@@ -783,5 +889,36 @@ mod tests {
             serde_json::from_str::<Worker>(r#"{"token":"a","epoch":0,"nonce":1,"solution":1}"#)
                 .is_ok()
         );
+    }
+}
+
+#[cfg(test)]
+mod pilot_enrollment {
+    use super::*;
+    #[test]
+    fn pilot_requires_separate_pin_and_ports() {
+        let own = "1".repeat(64);
+        let pin = "2".repeat(64);
+        let config =
+            |text: &str, n| Pilot::configured(text, &own, n, 20030, &[25310, 25311, 25312, 25313]);
+        let ok = format!("{pin},25610,20130");
+        assert!(config(&ok, 4).is_ok());
+        assert!(config(&ok, 7).is_err());
+        for bad in [
+            "0,20130",
+            "65530,20130",
+            "25610,25616",
+            "25610,20030",
+            "25305,20130",
+            "25610,25310",
+            "25610,+20130",
+            "25610,20130,9",
+            "25610,01234",
+            "25610,http://localhost",
+        ] {
+            assert!(config(&format!("{pin},{bad}"), 4).is_err());
+        }
+        assert!(config(&format!("{own},25610,20130"), 4).is_err());
+        assert!(config("bad,25610,20130", 4).is_err());
     }
 }

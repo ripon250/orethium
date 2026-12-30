@@ -130,26 +130,23 @@ fn request_votes(
 // Fields are in canonical JSON order. Borrow large payloads directly and
 // serialize each multicast frame once for all authenticated streams.
 fn proposal_frame(candidate: &Value, eligible: &[u8]) -> Result<PeerFrame> {
-    #[derive(Serialize)]
-    struct Request<'a> {
-        candidate: &'a Value,
-        eligible: &'a [u8],
-        op: &'static str,
-    }
-    PeerFrame::encode(&Request {
-        candidate,
-        eligible,
-        op: "vote",
+    PeerFrame::with_payload(|bytes| {
+        bytes.extend_from_slice(br#"{"candidate":"#);
+        crate::verify::write_wire(bytes, candidate)?;
+        bytes.extend_from_slice(br#","eligible":"#);
+        serde_json::to_writer(&mut *bytes, eligible)?;
+        bytes.extend_from_slice(br#","op":"vote"}"#);
+        Ok(())
     })
 }
 
 fn forward_frame(txs: &[Value]) -> Result<PeerFrame> {
-    #[derive(Serialize)]
-    struct Request<'a> {
-        op: &'static str,
-        txs: &'a [Value],
-    }
-    PeerFrame::encode(&Request { op: "forward", txs })
+    PeerFrame::with_payload(|bytes| {
+        bytes.extend_from_slice(br#"{"op":"forward","txs":"#);
+        crate::verify::write_array(bytes, txs)?;
+        bytes.push(b'}');
+        Ok(())
+    })
 }
 
 // A forwarded proposal is complete only after the local journal has verified

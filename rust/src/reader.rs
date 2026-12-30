@@ -1,6 +1,6 @@
 //! Independent, read-only by default HTTP and WebSocket gateway. A single replica per
 //! process ensures all connections share one monotonically verified history.
-use super::{REQUEST_LIMIT, Sources, ports};
+use super::{REQUEST_LIMIT, Sources, site_ports};
 use crate::{Result, node::http, validator::Progress};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -575,7 +575,7 @@ fn run(args: &[String], writable: bool) -> Result<()> {
         return Err("Expected GENESIS_PIN SOURCE_PORTS LISTEN_PORT".into());
     };
     let local: u16 = port.parse()?;
-    let upstream = ports(list)?;
+    let upstream = site_ports(list)?;
     if local.to_string() != *port || upstream.contains(&local) {
         return Err("Invalid reader port".into());
     }
@@ -590,7 +590,7 @@ fn run(args: &[String], writable: bool) -> Result<()> {
                 }
             })?;
     }
-    let mut source = Sources::new(pin, list)?;
+    let mut source = Sources::new_site(pin, list)?;
     source.refresh()?;
     let head = source.replica.progress()?;
     if head.genesis != *pin {

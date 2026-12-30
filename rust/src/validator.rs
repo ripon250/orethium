@@ -147,15 +147,6 @@ enum CheckedBody {
 // building an extra Value with megabytes of cloned signatures. Keep the
 // general canonicalizer for operator changes and preserve_order builds.
 fn canonical_body(block: &Block) -> Result<Vec<u8>> {
-    #[derive(Serialize)]
-    #[serde(rename_all = "camelCase")]
-    struct Body<'a> {
-        height: u64,
-        prev_hash: &'a str,
-        state_root: &'a str,
-        timestamp: u64,
-        txs: &'a [Value],
-    }
     if block.handoff.is_some() || block.height > MAX_SAFE || block.timestamp > MAX_SAFE {
         return super::canonical(&block.body());
     }
@@ -164,13 +155,21 @@ fn canonical_body(block: &Block) -> Result<Vec<u8>> {
             return super::canonical(&block.body());
         }
     }
-    Ok(serde_json::to_vec(&Body {
-        height: block.height,
-        prev_hash: &block.prev_hash,
-        state_root: &block.state_root,
-        timestamp: block.timestamp,
-        txs: &block.txs,
-    })?)
+    // Keep the canonical order explicit. All dynamic fields still pass
+    // through the normal encoder, including the two string commitments.
+    let mut bytes = Vec::new();
+    bytes.extend_from_slice(br#"{"height":"#);
+    serde_json::to_writer(&mut bytes, &block.height)?;
+    bytes.extend_from_slice(br#","prevHash":"#);
+    serde_json::to_writer(&mut bytes, &block.prev_hash)?;
+    bytes.extend_from_slice(br#","stateRoot":"#);
+    serde_json::to_writer(&mut bytes, &block.state_root)?;
+    bytes.extend_from_slice(br#","timestamp":"#);
+    serde_json::to_writer(&mut bytes, &block.timestamp)?;
+    bytes.extend_from_slice(br#","txs":"#);
+    super::write_array(&mut bytes, &block.txs)?;
+    bytes.push(b'}');
+    Ok(bytes)
 }
 
 /// In-memory state can only be initialized at pinned genesis. Reopen by
@@ -429,7 +428,11 @@ impl Replica {
         if let Some(change) = handoff {
             body["handoff"] = change.clone();
         }
-        let canonical = super::canonical(&body)?;
+        let canonical = if handoff.is_none() {
+            canonical_body(&block)?
+        } else {
+            super::canonical(&body)?
+        };
         block.hash = super::digest_canonical("BLOCK", &canonical);
         body["hash"] = json!(block.hash);
         self.check_position(&block)?;

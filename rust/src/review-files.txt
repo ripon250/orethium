@@ -123,9 +123,11 @@ docs/BUILD-26.md
 docs/BUILD-27.md
 docs/BUILD-28.md
 docs/BUILD-29.md
+docs/BUILD-30.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
+docs/JOURNAL-30.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -139,6 +141,7 @@ docs/OPERATORS-22.md
 docs/OPERATORS-23.md
 docs/OPERATORS-28.md
 docs/OPERATORS-29.md
+docs/OPERATORS-30.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md

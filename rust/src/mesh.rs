@@ -296,11 +296,18 @@ impl Wire {
 pub(crate) struct PeerFrame(Vec<u8>);
 impl PeerFrame {
     pub(crate) fn encode(message: &impl Serialize) -> Result<Self> {
+        Self::with_payload(|bytes| Ok(serde_json::to_writer(bytes, message)?))
+    }
+
+    pub(crate) fn with_payload(write: impl FnOnce(&mut Vec<u8>) -> Result<()>) -> Result<Self> {
         // Supply the length prefix together with the payload to avoid a
         // separate four-byte TLS write on every round trip.
         let mut bytes = vec![0; 4];
-        serde_json::to_writer(&mut bytes, message)?;
-        let size = bytes.len() - 4;
+        write(&mut bytes)?;
+        let size = bytes
+            .len()
+            .checked_sub(4)
+            .ok_or("Missing peer frame header")?;
         if size == 0 || size > FRAME_LIMIT {
             return Err("Oversized peer frame".into());
         }
@@ -326,7 +333,7 @@ impl Write for MatchBytes<'_> {
 fn decode_message(bytes: &[u8]) -> Result<Value> {
     let message: Value = serde_json::from_slice(bytes)?;
     let mut remaining = MatchBytes(bytes);
-    if serde_json::to_writer(&mut remaining, &message).is_err() || !remaining.0.is_empty() {
+    if verify::write_wire(&mut remaining, &message).is_err() || !remaining.0.is_empty() {
         return Err("Noncanonical peer JSON".into());
     }
     Ok(message)
@@ -348,7 +355,8 @@ impl Channel {
     }
 
     pub fn send(&mut self, message: &Value) -> Result<()> {
-        let frame = PeerFrame::encode(message).inspect_err(|_| self.wire = None)?;
+        let frame = PeerFrame::with_payload(|bytes| verify::write_wire(bytes, message))
+            .inspect_err(|_| self.wire = None)?;
         self.send_frame(&frame)
     }
     pub(crate) fn send_frame(&mut self, message: &PeerFrame) -> Result<()> {

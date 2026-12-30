@@ -2,18 +2,21 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=25200,
-    [ValidateRange(1024,65535)][int]$SitePort=20029,
+    [ValidateRange(1024,65519)][int]$BasePort=25300,
+    [ValidateRange(1024,65535)][int]$SitePort=20030,
     [ValidateRange(0,65535)][int]$ReaderPort=0,
     [ValidateRange(0,65535)][int]$GatewayPort=0,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-29'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-30'),
     [string]$Downloads,
     [string]$ManifestSHA256,
     [string]$Fund,
     [ValidateRange(1,9007199254740991)][long]$Sequence=1,
     [switch]$EnableLocalFaucet,
     [switch]$EnableMarketArchive,
+    [ValidateRange(0,65535)][int]$PilotSitePort=0,
+    [ValidateRange(0,65535)][int]$PilotRpcStart=0,
+    [string]$PilotGenesis,
     [switch]$Initialize
 )
 $ErrorActionPreference='Stop'
@@ -26,6 +29,11 @@ foreach ($extraPort in @($ReaderPort,$GatewayPort)) {
 }
 if ($ReaderPort -and $GatewayPort -eq $ReaderPort) {throw 'The reader and gateway need different ports.'}
 if ($EnableLocalFaucet -and $Seats -ne 4) {throw 'The browser faucet is for the private four-seat Devnet only.'}
+if ($PilotGenesis -or $PilotRpcStart -or $PilotSitePort) {
+    if ($Seats -ne 4 -or $PilotGenesis -cnotmatch '^[a-f0-9]{64}$' -or $PilotRpcStart -lt 1024 -or $PilotRpcStart -gt 65529 -or $PilotSitePort -lt 1024) {throw 'Use a pinned seven-seat pilot with a distinct four-seat Devnet.'}
+    $reserved=@($SitePort,$ReaderPort,$GatewayPort)+($BasePort..($BasePort+16))
+    if ($PilotSitePort -in $reserved -or $PilotSitePort -in ($PilotRpcStart..($PilotRpcStart+6)) -or @($reserved | Where-Object {$_ -in ($PilotRpcStart..($PilotRpcStart+6))}).Count) {throw 'The two local networks need separate ports.'}
+}
 if ($Downloads -or $ManifestSHA256) {
     if (!$Downloads -or $ManifestSHA256 -cnotmatch '^[a-f0-9]{64}$') {throw 'Supply a release directory and an independently verified lowercase SHA-256 digest.'}
     $Downloads=(Resolve-Path -LiteralPath $Downloads).ProviderPath
@@ -45,8 +53,9 @@ function Start-OrethiumNativeProcess([string[]]$Arguments,[bool]$WithSecret) {
     $info.RedirectStandardInput=$true
     $info.RedirectStandardOutput=$true
     $info.StandardInputEncoding=[Text.UTF8Encoding]::new($false)
-    foreach($variable in @('OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256','OTH_SITE_DATA','OTH_MARKET_ARCHIVE')) { [void]$info.Environment.Remove($variable) }
+    foreach($variable in @('OTH_PILOT_LINK','OTH_SITE_DOWNLOADS','OTH_SITE_CATALOG_SHA256','OTH_SITE_DATA','OTH_MARKET_ARCHIVE')) { [void]$info.Environment.Remove($variable) }
     if ($Arguments[0] -eq 'devnet') { $info.Environment['OTH_SITE_DATA']=$dir }
+    if ($Arguments[0] -eq 'devnet' -and $PilotGenesis) { $info.Environment['OTH_PILOT_LINK']="$PilotGenesis,$PilotRpcStart,$PilotSitePort" }
     if ($Arguments[0] -eq 'devnet' -and $EnableMarketArchive) { $info.Environment['OTH_MARKET_ARCHIVE']='1' }
     if ($Arguments[0] -eq 'devnet' -and $Downloads) {
         $info.Environment['OTH_SITE_DOWNLOADS']=$Downloads

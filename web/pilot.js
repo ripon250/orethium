@@ -141,6 +141,27 @@ export function mountPilot({root,rpc,nav,standalone=false,devnet=false,mesh=unde
     }
     for(const id of ['available','balance','result','replicas','recent','cap'])text(id,'Offline');
     if(el('graph'))rehearsal().catch(()=>text('timeline','Local report unavailable'));
+    // Native sites use separate origins, storage and signer sessions. Only an
+    // explicit click may switch to the locally enrolled, verified committee.
+    void rpc('testnet/summary').then((item)=>{
+      const value=item;
+      const port=value?.sitePort;
+      const status=value?.status;
+      if(!root.isConnected||!status?.connected||status.profile!=='testnet'||status.quorum!==5||
+        !Array.isArray(value.providers)||value.providers.length!==7||typeof port!=='number'||
+        !Number.isInteger(port)||port<1024||port>65535||String(port)===location.port||
+        typeof status.genesis!=='string'||!/^[0-9a-f]{64}$/.test(status.genesis))return;
+      const path=paths.includes(location.pathname)&&location.pathname!=='/faucet'?location.pathname:'/network';
+      const anchor=document.createElement('a');
+      anchor.href='http://127.0.0.1:'+port+path;
+      anchor.className='btn primary';
+      anchor.rel='noreferrer noopener';
+      anchor.textContent='Open local testnet ↗';
+      text('connection','Seven-validator pilot');
+      text('pilot-error','Separate wallet session. Check the pilot genesis before signing. '+status.genesis);
+      el('pilot-error').after(anchor);
+      for(const id of ['available','balance','result','replicas','recent','cap'])text(id,'Separate session');
+    }).catch(()=>{ /* Keep all cross-network actions disabled. */ });
     return;
   }
   let closed=false,checking=false,last='',staged,meta,anchor,poll,disposable=false;

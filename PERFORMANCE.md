@@ -1,18 +1,22 @@
 # Orethium performance measurements
 
-## Build 34 measurement procedure
+## Build 35 measurement procedure
+
+Run the two builds with the same driver and compare the same batch size first. Then repeat on 1,536 payments per run with both 32 and 48 payments per block. Reverse the order on the second pass. Count all finalized payments exactly once and time cold replay independently. Include latency regressions and results for rotating senders. CLI arrival pacing and the gateway queue are separate experiments. All tests require disposable wallets.
+
+The native `oth cluster exercise` command checks fault recovery, including treasury key opening, local shutdowns and complete restarts. Its duration is unsuitable for estimating peak throughput. The separate archival retention measurement includes the hot and archive file lengths. Offloading a prefix reduces hot storage while keeping the complete history.
 
 The current rate driver collects the recipient balance and receipt tip concurrently across the entire validator set after each block. It must verify every reply before continuing. A single retry is allowed only for a transient connection error on an eligible read within the original timeout. It reports the count in `stats.readRetries`. No retry is allowed for submission. Use the same version of this driver for both releases.
 
 Run both the default single-wallet test and a separate rotating-wallet test. For the latter add `--multi` and use 64 blocks per sample. This selects a different sender from a set of four wallets on successive blocks. Measure wall-clock throughput and include all complete runs. Record failed attempts separately. This workload cannot establish the rate of simultaneous submissions by independent clients.
 
 
-Compare the pinned Build 33 and Build 34 executables with the same driver, one host and the same warmed-up workload. Alternate the order and retain each run. Report median wall-clock TPS separately for four and seven seats. Count individually signed payments once. Measure the two-outage test separately from normal throughput. Include slow runs and regressions.
+Compare the pinned Build 34 and Build 35 executables with the same driver, one host and the same warmed-up workload. Alternate the order and retain each run. Report median wall-clock TPS separately for four and seven seats. Count individually signed payments once. Measure the two-outage test separately from normal throughput. Include slow runs and regressions.
 
-V8 compresses matching spans against an independent journal record. Keep the first record, all signatures, checksums and any fallback frames in the total. Compare the same workload and block size before changing batching. Larger batches spread certificate costs over more transactions and may increase confirmation latency. Measure physical active and cold files separately. Moving an old prefix to another volume changes active disk utilization. It does not reduce total history. Capacity estimates are based on verified, combined logical bytes. To reproduce the archive setup, follow [journal recovery](docs/JOURNAL-34.md).
+The journal encoder compresses matching spans against an independent journal record. Keep the first record, all signatures, checksums and any fallback frames in the total. Compare the same workload and block size before changing batching. Larger batches spread certificate costs over more transactions and may increase confirmation latency. Measure physical active and cold files separately. Moving an old prefix to another volume changes active disk utilization. It does not reduce total history. Capacity estimates are based on verified, combined logical bytes. To reproduce the archive setup, follow [journal recovery](docs/JOURNAL-35.md).
 
 
-Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-34.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
+Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-35.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
 
 ~~~powershell
 node tools/native-rate.mjs PATH_TO_VERIFIED_BINARY 32 --size=32 --pipeline

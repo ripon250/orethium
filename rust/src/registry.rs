@@ -1,7 +1,7 @@
 //! Registry, publication commitments and stake-snapshot council decisions.
 use super::*;
 use assets::positive;
-use sha2::{Digest as _, Sha256};
+use sha2::Sha256;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

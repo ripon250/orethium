@@ -24,7 +24,7 @@ pub mod validator;
 mod workers;
 
 #[cfg(feature = "node")]
-pub(crate) use workers::{ordered, ordered_during};
+pub(crate) use workers::ordered_during;
 
 #[cfg(not(feature = "node"))]
 pub(crate) fn ordered_during<'a, T: Clone, U>(
@@ -411,6 +411,39 @@ pub(crate) fn digest(domain: &str, value: &Value) -> Result<String> {
 
 fn domain_hasher(domain: &str) -> Sha3_256 {
     Sha3_256::new().chain_update(format!("{PREFIX}{domain}\0"))
+}
+
+#[test]
+fn sha3_256_matches_known_answers_at_stream_boundaries() {
+    // Empty, "abc", the 1600-bit A3 vector, then a block-sized byte
+    // counter independently checked with Node's crypto.createHash.
+    for (bytes, expected) in [
+        (
+            Vec::<u8>::new(),
+            "a7ffc6f8bf1ed76651c14756a061d662f580ff4de43b49fa82d80a4b80f8434a",
+        ),
+        (
+            b"abc".to_vec(),
+            "3a985da74fe225b2045c172d6bd390bd855f086e3e9d525b46bfe24511431532",
+        ),
+        (
+            vec![0xa3; 200],
+            "79f38adec5c20307a98ef76e8324afbfd46cfd81b22e3973c65fa1bd9de31787",
+        ),
+        (
+            (0u8..=255).cycle().take(1_768_000).collect(),
+            "9aebc944ce3184e8e3612bf2f30b6746aa54a3f917f90fe92e133cae1182f821",
+        ),
+    ] {
+        assert_eq!(HEXLOWER.encode(&Sha3_256::digest(&bytes)), expected);
+        for width in [135, 136, 137, 51_968] {
+            let mut digest = Sha3_256::new();
+            for part in bytes.chunks(width) {
+                digest.update(part);
+            }
+            assert_eq!(HEXLOWER.encode(&digest.finalize()), expected);
+        }
+    }
 }
 
 fn digest_canonical(domain: &str, bytes: &[u8]) -> String {
@@ -976,8 +1009,21 @@ fn verify_votes(block: &Block, keys: &[ValidatorKey]) -> Result<()> {
 }
 
 fn verify_ballots(hash: &str, votes: &[Vote], keys: &[ValidatorKey]) -> Result<()> {
+    verify_ballots_during(hash, votes, keys, || Ok(()))
+}
+
+// A fresh block must pass both independent checks. The caller can validate
+// its commitment during the normal, bounded vote verification. No vote or
+// transaction can become effective on the strength of a claimed hash alone.
+fn verify_ballots_during(
+    hash: &str,
+    votes: &[Vote],
+    keys: &[ValidatorKey],
+    validate_body: impl FnOnce() -> Result<()>,
+) -> Result<()> {
     let threshold = usize::from(quorum_for(keys.len())?);
     if !(threshold..=keys.len()).contains(&votes.len()) {
+        validate_body()?;
         return Err("Vote count outside committee quorum bounds".into());
     }
     let mut seen = BTreeSet::new();
@@ -1000,7 +1046,7 @@ fn verify_ballots(hash: &str, votes: &[Vote], keys: &[ValidatorKey]) -> Result<(
             signature: vote.signature.clone(),
         });
     }
-    let (_, results) = ordered(Cow::Owned(jobs), Ballot::verify)?;
+    let (_, results) = ordered_during(Cow::Owned(jobs), Ballot::verify, |_| validate_body())?;
     for checked in results {
         checked?;
     }

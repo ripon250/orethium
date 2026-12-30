@@ -212,22 +212,38 @@ fn exchange_using(
     peers: &mut [Session],
     request: impl Fn(&mut Channel) -> Result<Value> + Sync,
 ) -> Vec<(u8, Value)> {
-    let request = &request;
+    fan_out(peers, |s| {
+        let id = s.channel.peer();
+        request(&mut s.channel).map(|v| (id, v))
+    })
+}
+
+// The coordinator already has a stack and would otherwise wait for all
+// callers. Let it handle the last channel, after dispatching the others.
+// Each peer is still contacted once and joined in roster order. A failed
+// exchange never contributes an observation, vote or acknowledgement.
+fn fan_out<T: Send, U: Send>(
+    peers: &mut [T],
+    request: impl Fn(&mut T) -> Result<U> + Sync,
+) -> Vec<U> {
+    let Some((last, rest)) = peers.split_last_mut() else {
+        return Vec::new();
+    };
     thread::scope(|scope| {
-        peers
+        let workers = rest
             .iter_mut()
             .filter_map(|s| {
                 thread::Builder::new()
                     .stack_size(8 << 20)
-                    .spawn_scoped(scope, move || {
-                        let id = s.channel.peer();
-                        request(&mut s.channel).ok().map(|v| (id, v))
-                    })
+                    .spawn_scoped(scope, || request(s).ok())
                     .ok()
             })
-            .collect::<Vec<_>>()
+            .collect::<Vec<_>>();
+        let final_result = request(last).ok();
+        workers
             .into_iter()
             .filter_map(|join| join.join().ok()?)
+            .chain(final_result)
             .collect()
     })
 }
@@ -836,7 +852,7 @@ impl Seat {
                 let expected = &hash;
                 let enrolled = &keys;
                 let collecting = thread::Builder::new()
-                    .stack_size(4 << 20)
+                    .stack_size(8 << 20)
                     .spawn_scoped(scope, move || {
                         request_votes(destinations, &proposal, expected, enrolled)
                     })?;
@@ -1240,6 +1256,28 @@ mod compact_tests {
             assert!(check_submission(&state, 0, &[edited]).is_err());
         }
         Ok(())
+    }
+
+    #[test]
+    fn fanout_keeps_peer_order_and_waits_for_each_complete_reply() {
+        for count in [0, 1, 3, 6] {
+            let mut peers = (1..=count).map(|id| (id, 0)).collect::<Vec<_>>();
+            let responses = fan_out(&mut peers, |(id, calls)| {
+                *calls += 1;
+                if *id == 1 {
+                    thread::yield_now();
+                }
+                if *id == 2 {
+                    return Err("Unavailable".into());
+                }
+                Ok(*id)
+            });
+            assert_eq!(
+                responses,
+                (1..=count).filter(|id| *id != 2).collect::<Vec<_>>()
+            );
+            assert!(peers.iter().all(|(_, n)| *n == 1));
+        }
     }
 
     #[test]

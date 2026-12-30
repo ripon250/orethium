@@ -123,6 +123,7 @@ enum Update {
 // with a fresh checksum cannot replace an already verified block.
 struct BlockIndex {
     source: Option<Arc<Location>>,
+    end: u64,
     start: Cursor,
     digest: [u8; 32],
 }
@@ -252,6 +253,16 @@ impl EncodedRecord {
 }
 type RawFrame = (Vec<u8>, [u8; 32]);
 
+// The reader owns the file cursor and dictionary. The validation thread
+// receives only immutable boundary metadata and one decoded record at a
+// time. No speculative read grants a vote or advances durable state.
+struct ReplayFrame {
+    start: Cursor,
+    end: Cursor,
+    source: Option<Arc<Location>>,
+    entry: Record,
+}
+
 struct Log {
     history: Option<History>,
     file: File,
@@ -306,7 +317,48 @@ impl Log {
         Ok(())
     }
 
-    fn next(&mut self) -> Result<Option<Record>> {
+    fn replay_frames(
+        &mut self,
+        pipeline: bool,
+        mut consume: impl FnMut(ReplayFrame) -> Result<()>,
+    ) -> Result<()> {
+        const MIN_PIPELINE: u64 = 512 * 1024;
+        if !pipeline
+            || (self.file.metadata()?.len() < MIN_PIPELINE
+                && self
+                    .cold
+                    .as_ref()
+                    .is_none_or(|prefix| prefix.end < MIN_PIPELINE))
+        {
+            while let Some(row) = self.next()? {
+                consume(row)?;
+            }
+            return Ok(());
+        }
+        std::thread::scope(|scope| {
+            let (sender, receiver) = std::sync::mpsc::sync_channel(1);
+            let worker = std::thread::Builder::new()
+                .name("journal-reader".into())
+                .stack_size(4 << 20)
+                .spawn_scoped(scope, move || -> Result<()> {
+                    while let Some(row) = self.next()? {
+                        if sender.send(row).is_err() {
+                            // Validator rejected a record. Its error wins.
+                            break;
+                        }
+                    }
+                    Ok(())
+                })?;
+            // Dropping the iterator on failure also drops the receiver,
+            // unblocking the producer before joining it.
+            let validation = receiver.into_iter().try_for_each(consume);
+            let reads = worker.join().map_err(|_| "Journal reader interrupted")?;
+            validation?;
+            reads
+        })
+    }
+
+    fn next(&mut self) -> Result<Option<ReplayFrame>> {
         let start = self.cursor();
         let Some((bytes, _)) = self.raw_frame()? else {
             return Ok(None);
@@ -315,7 +367,12 @@ impl Log {
         let raw = frames::unpack_with(&bytes, MAX_ENTRY, source.as_deref())?;
         let entry: Record = serde_json::from_slice(&raw)?;
         self.install(entry.update(frames::needs_source(&bytes))?, start)?;
-        Ok(Some(entry))
+        Ok(Some(ReplayFrame {
+            start,
+            end: self.cursor(),
+            source: self.location(),
+            entry,
+        }))
     }
 
     fn seek_to(&mut self, start: Cursor) -> Result<()> {
@@ -566,6 +623,18 @@ impl Journal {
         path: &Path,
         root: Option<&Path>,
     ) -> Result<Self> {
+        Self::replay_mode(dir, seat, cfg, pin, path, root, true)
+    }
+
+    fn replay_mode(
+        dir: &Path,
+        seat: u8,
+        cfg: &Enrollment,
+        pin: Option<&str>,
+        path: &Path,
+        root: Option<&Path>,
+        pipeline: bool,
+    ) -> Result<Self> {
         if seat == 0 || usize::from(seat) > cfg.transport_keys.len() {
             return Err("Invalid voting identity".into());
         }
@@ -611,71 +680,102 @@ impl Journal {
         let mut permit: Option<Value> = None;
         let mut blocks = Vec::new();
         let mut recent = Recent::new();
-        let mut anchored = anchor.is_none();
-        loop {
-            let head = log.cursor();
-            if let Some(prefix) = &log.cold
-                && head.offset == prefix.end
-                && (prefix.pin != head.checksum
-                    || pending.is_some()
-                    || permit.is_some()
-                    || blocks.is_empty())
-            {
-                return Err("Invalid cold journal boundary".into());
-            }
-            // Old checkpoints behind the split cannot authenticate the prefix.
-            anchored |= anchor == Some(head.checksum)
-                && log.cold.as_ref().is_none_or(|p| head.offset >= p.end);
-            let Some(entry) = log.next()? else {
-                break;
-            };
-            match entry {
-                Record::Permit { target, signature } => {
-                    if pending.is_some() || permit.is_some() {
-                        return Err("Duplicate handoff permit".into());
+        let split = log.cold.as_ref().map(|p| Cursor {
+            offset: p.end,
+            checksum: p.pin,
+        });
+        let floor = log.cold.as_ref().and_then(|p| p.floor).or(split);
+        let mut passed_split = split.is_none();
+        let mut passed_floor = floor.is_none();
+        let mut anchored = anchor.is_none() || (floor.is_none() && anchor == Some(log.checksum));
+        log.replay_frames(
+            pipeline,
+            |ReplayFrame {
+                 start: head,
+                 end,
+                 source,
+                 entry,
+             }| {
+                match entry {
+                    Record::Permit { target, signature } => {
+                        if pending.is_some() || permit.is_some() {
+                            return Err("Duplicate handoff permit".into());
+                        }
+                        let msg = permit_message(seat, &replica, &target)?;
+                        let key = signer_key(&replica, seat)?;
+                        let bytes = BASE64.decode(signature.as_bytes())?;
+                        verify_envelope(&key, &msg, &bytes)?;
+                        permit = Some(target);
                     }
-                    let msg = permit_message(seat, &replica, &target)?;
-                    let key = signer_key(&replica, seat)?;
-                    let bytes = BASE64.decode(signature.as_bytes())?;
-                    verify_envelope(&key, &msg, &bytes)?;
-                    permit = Some(target);
-                }
-                Record::Reserve {
-                    proposal,
-                    proposer,
-                    eligible,
-                } => {
-                    require_suite04(&proposal)?;
-                    if proposal.get("handoff") != permit.as_ref() {
-                        return Err("Unauthorized stored proposal".into());
-                    }
-                    if pending.is_some() || !eligible.contains(&seat) {
-                        return Err("Invalid or conflicting vote reservation".into());
-                    }
-                    let time = proposal["timestamp"]
-                        .as_u64()
-                        .ok_or("Missing reservation time")?;
-                    replica.prepare_proposal(proposer, &eligible, &[], proposal.clone(), time)?;
-                    pending = Some(Reservation {
-                        start: head,
-                        digest: log.checksum,
+                    Record::Reserve {
                         proposal,
-                    });
+                        proposer,
+                        eligible,
+                    } => {
+                        require_suite04(&proposal)?;
+                        if proposal.get("handoff") != permit.as_ref() {
+                            return Err("Unauthorized stored proposal".into());
+                        }
+                        if pending.is_some() || !eligible.contains(&seat) {
+                            return Err("Invalid or conflicting vote reservation".into());
+                        }
+                        let time = proposal["timestamp"]
+                            .as_u64()
+                            .ok_or("Missing reservation time")?;
+                        replica.prepare_proposal(
+                            proposer,
+                            &eligible,
+                            &[],
+                            proposal.clone(),
+                            time,
+                        )?;
+                        pending = Some(Reservation {
+                            start: head,
+                            digest: end.checksum,
+                            proposal,
+                        });
+                    }
+                    Record::Finalize { .. } | Record::FinalizeReservedV1 { .. } => {
+                        let (start, block) = entry.restore(pending.take(), head)?;
+                        require_suite04(&block)?;
+                        remember(&mut recent, &block);
+                        replica.commit(block)?;
+                        blocks.push(BlockIndex {
+                            source,
+                            end: end.offset,
+                            start,
+                            digest: end.checksum,
+                        });
+                        permit = None;
+                    }
                 }
-                Record::Finalize { .. } | Record::FinalizeReservedV1 { .. } => {
-                    let (start, block) = entry.restore(pending.take(), head)?;
-                    require_suite04(&block)?;
-                    remember(&mut recent, &block);
-                    replica.commit(block)?;
-                    blocks.push(BlockIndex {
-                        source: log.location(),
-                        start,
-                        digest: log.checksum,
-                    });
-                    permit = None;
+
+                // A retained suffix is mandatory through its original staged
+                // tip. Independently authenticate that boundary or a later pin.
+                for (point, reached) in [(split, &mut passed_split), (floor, &mut passed_floor)] {
+                    if let Some(expected) = point
+                        && !*reached
+                        && end.offset >= expected.offset
+                    {
+                        if end.offset != expected.offset
+                            || end.checksum != expected.checksum
+                            || pending.is_some()
+                            || permit.is_some()
+                            || blocks.is_empty()
+                        {
+                            return Err("Invalid cold or retained journal boundary".into());
+                        }
+                        *reached = true;
+                    }
                 }
-            }
+                anchored |= passed_floor && anchor == Some(end.checksum);
+                Ok(())
+            },
+        )?;
+        if !passed_split || !passed_floor {
+            return Err("Incomplete cold or retained journal".into());
         }
+        cold::usage(&log)?;
         if !anchored {
             return Err(
                 "Journal does not contain the trusted checkpoint. Check for rollback.".into(),
@@ -832,7 +932,10 @@ impl Journal {
             Record::Finalize { block } => block,
             _ => return Err("Invalid archive index".into()),
         };
-        if self.log.checksum != index.digest || block["height"] != height {
+        if self.log.offset != index.end
+            || self.log.checksum != index.digest
+            || block["height"] != height
+        {
             return Err("Archive commitment mismatch".into());
         }
         self.log.offset = offset;
@@ -979,6 +1082,7 @@ impl Journal {
                 };
                 index.push(BlockIndex {
                     source: log.location(),
+                    end: log.offset,
                     start,
                     digest: log.checksum,
                 });
@@ -1939,13 +2043,15 @@ mod tests {
     }
 
     #[test]
-    fn v8_measures_complete_live_records_on_the_same_signed_batches() -> Result<()> {
+    fn v9_measures_complete_live_records_on_the_same_signed_batches() -> Result<()> {
         for size in [32u64, 48] {
             let f = Fixture::new()?;
             let mut log = f.open()?;
             let mut blocks = Vec::new();
             let mut v7_total = log.validated_length();
             let mut previous = log.log.checksum;
+            let mut previous_v8 = previous;
+            let mut v8_total = v7_total;
             for height in 1..=3 {
                 let rows = (1..=size)
                     .map(|n| {
@@ -1967,6 +2073,11 @@ mod tests {
                     eligible: LIVE.to_vec(),
                 };
                 let baseline = EncodedRecord::new(&record, previous)?;
+                let v8 = match log.log.source() {
+                    Some(dict) => frames::delta_v8(serde_json::to_vec(&record)?, &dict)?,
+                    None => baseline.bytes.clone(),
+                };
+                let digest_v8 = EncodedRecord::hash(previous_v8, &v8);
                 let vote = log.vote(
                     &f.voters[0],
                     head.leader_order[0],
@@ -1984,6 +2095,20 @@ mod tests {
                 else {
                     panic!("missing compact seal");
                 };
+                let mut legacy = Record::finalization(&block, log.pending.as_ref(), reservation)?.1;
+                let Record::FinalizeReservedV1 {
+                    reservation: sum_v8,
+                    ..
+                } = &mut legacy
+                else {
+                    unreachable!()
+                };
+                *sum_v8 = digest_v8;
+                let v8_seal = EncodedRecord::new(&legacy, digest_v8)?;
+                previous_v8 = v8_seal.sum;
+                let v8_bytes = (v8.len() + v8_seal.bytes.len() + 72) as u64;
+                v8_total += v8_bytes;
+                assert!(reservation.offset - start.offset <= v8.len() as u64 + 36);
                 *sum = baseline.sum;
                 let v7_seal = EncodedRecord::new(&seal, baseline.sum)?;
                 previous = v7_seal.sum;
@@ -2001,12 +2126,27 @@ mod tests {
                     "Live record: {}",
                     json!({
                         "payments":size,"height":height,"votes":3,"v7Bytes":old_bytes,
-                        "v8Bytes":new_bytes,"v7Cumulative":v7_total,"v8Cumulative":log.validated_length()
+                        "v8Bytes":v8_bytes,"v7Cumulative":v7_total,"v8Cumulative":v8_total,
+                        "v9Bytes":new_bytes,"v9Cumulative":log.validated_length()
                     })
                 );
             }
             let pin = log.pin()?;
             drop(log);
+            let mut times = [Vec::new(), Vec::new()];
+            for mode in [false, true, true, false, false, true] {
+                let now = std::time::Instant::now();
+                let loaded =
+                    Journal::replay_mode(&f.dir, 1, &f.cfg, Some(&pin), &f.path(), None, mode)?;
+                times[usize::from(mode)].push(now.elapsed().as_micros());
+                assert_eq!(loaded.pin()?, pin);
+                assert_eq!(loaded.progress()?.tip, blocks[2]["hash"]);
+                assert_eq!(loaded.progress()?.transactions, 3 * size);
+            }
+            eprintln!(
+                "Replay: {}",
+                json!({"payments":size,"blocks":3,"sequentialUs":times[0],"pipelineUs":times[1]})
+            );
             let mut replay = Journal::open_pinned(&f.dir, 1, &f.cfg, Some(&pin))?;
             assert_eq!(replay.pin()?, pin);
             for n in [3, 1, 2, 3] {
@@ -2078,6 +2218,131 @@ mod tests {
         assert!(log.progress().is_err());
         drop(log);
         assert!(f.open().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn retained_prefix_guards_the_hot_tip_restores_and_reuses_only_exact_archives() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let root = dir.with_extension("retained");
+        fs::create_dir(&root)?;
+        let hot = dir.join("new.oth");
+        let mut j = f.open()?;
+        let mut blocks = Vec::new();
+        for _ in 0..5 {
+            blocks.push(next_certified(&mut j, &f)?);
+        }
+        let archive_pin = j.pin()?;
+        let split = j.validated_length();
+        blocks.push(next_certified(&mut j, &f)?);
+        let pin = j.pin()?;
+        let total = j.validated_length();
+        // The validation consumer may reject early while the bounded reader
+        // already has another record queued. It must wake and join cleanly.
+        j.log.seek_to(j.blocks[0].start)?;
+        assert!(
+            j.log
+                .replay_frames(true, |_| Err("reject test record".into()))
+                .is_err()
+        );
+        drop(j);
+        let original = fs::read(f.path())?;
+        let stage = |trusted: &str, output: &Path, archive: &Path, count| {
+            cold::prepare_retained(f.open()?, &f.dir, &f.cfg, trusted, output, archive, count)
+        };
+        for count in [0, 6, 7, u64::MAX] {
+            assert!(stage(&pin, &hot, &root, count).is_err());
+        }
+        assert!(stage(&archive_pin, &hot, &root, 1).is_err());
+        assert!(stage(&pin, &hot, &dir, 1).is_err());
+        assert!(stage(&pin, &root.join("bad.oth"), &root, 1).is_err());
+        assert!(!hot.exists());
+        assert!(fs::read_dir(&root)?.next().is_none());
+        let info = stage(&pin, &hot, &root, 1)?;
+        assert_eq!(info["format"], "OTH-STORAGE-35");
+        assert_eq!(info["archivePin"], archive_pin);
+        assert_eq!(info["archiveHeight"], 5);
+        assert_eq!(info["keepBlocks"], 1);
+        assert_eq!(info["coldBytes"], split.to_string());
+        assert_eq!(info["journalPin"], pin);
+        let active = fs::read(&hot)?;
+        let hot_bytes = active.len() as u64;
+        assert_eq!(info["hotBytes"], hot_bytes.to_string());
+        assert!(hot_bytes < total / 3);
+        assert_eq!(
+            &active[active.len() - (total - split) as usize..],
+            &original[split as usize..]
+        );
+        assert!(stage(&pin, &hot, &root, 1).is_err());
+        let duplicate = dir.join("copy.oth");
+        let again = stage(&pin, &duplicate, &root, 1)?;
+        assert_eq!(again["newIndexBytes"], "0");
+        assert_eq!(again["newObjectBytes"], "0");
+        assert_eq!(again["addedBytes"], hot_bytes.to_string());
+        assert_eq!(fs::read(&duplicate)?, active);
+        eprintln!(
+            "Retention: {}",
+            json!({
+                "blocks":6, "keep":1, "logicalBytes":total, "archiveBytes":split,
+                "hotBytes":hot_bytes, "newObjectBytes":info["newObjectBytes"],
+                "indexBytes":info["coldIndexBytes"], "restagedBytes":again["addedBytes"]
+            })
+        );
+        let open =
+            |trusted: Option<&str>| Journal::replay(&f.dir, 1, &f.cfg, trusted, &hot, Some(&root));
+        assert!(open(None).is_err());
+        assert!(open(Some(&archive_pin)).is_err());
+        let full = dir.join("restored.oth");
+        let mut retained = open(Some(&pin))?;
+        assert_eq!(retained.storage_usage()?["mode"], "retained");
+        assert_eq!(retained.block(6)?, blocks[5]);
+        assert_eq!(retained.block(1)?, blocks[0]);
+        assert_eq!(retained.block(3)?, blocks[2]);
+        cold::prepare(retained, &f.dir, &f.cfg, &pin, &full, None)?;
+        assert_eq!(fs::read(&full)?, original);
+        let marker = active.len() - (total - split) as usize;
+        fs::write(&hot, &active[..marker])?;
+        assert!(open(Some(&archive_pin)).is_err());
+        assert!(open(Some(&pin)).is_err());
+        let mut changed = active.clone();
+        changed[marker - 1] ^= 1;
+        fs::write(&hot, &changed)?;
+        assert!(open(Some(&pin)).is_err());
+        fs::write(&hot, &active)?;
+        let index = root.join(format!("{archive_pin}.idx"));
+        let raw = fs::read(&index)?;
+        let mut altered = raw.clone();
+        altered[raw.len() - 1] ^= 1;
+        fs::write(&index, &altered)?;
+        assert!(open(Some(&pin)).is_err());
+        let bad = dir.join("invalid.oth");
+        assert!(stage(&pin, &bad, &root, 1).is_err());
+        assert_eq!(fs::read(&index)?, altered);
+        if bad.exists() {
+            fs::remove_file(&bad)?;
+        }
+        fs::write(&index, &raw)?;
+        let mut log = open(Some(&pin))?;
+        let next = next_certified(&mut log, &f)?;
+        let newer = log.pin()?;
+        drop(log);
+        let mut reopened = open(Some(&newer))?;
+        assert_eq!(reopened.block(7)?, next);
+        assert_eq!(reopened.block(6)?, blocks[5]);
+        let later = dir.join("later.oth");
+        cold::prepare(reopened, &f.dir, &f.cfg, &newer, &later, None)?;
+        let mut expected = original.clone();
+        expected.extend_from_slice(&fs::read(&hot)?[active.len()..]);
+        assert_eq!(fs::read(&later)?, expected);
+        assert_eq!(fs::read(f.path())?, original);
+        for path in [later, full, hot, duplicate] {
+            fs::remove_file(path)?;
+        }
+        for item in fs::read_dir(&root)? {
+            fs::remove_file(item?.path())?;
+        }
+        fs::remove_dir(root)?;
         Ok(())
     }
 

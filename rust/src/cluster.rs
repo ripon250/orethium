@@ -27,6 +27,9 @@ pub(crate) fn watch_parent() -> Result<()> {
     Ok(())
 }
 
+#[path = "operations.rs"]
+mod operations;
+
 struct Seat(Child);
 impl Drop for Seat {
     fn drop(&mut self) {
@@ -231,8 +234,9 @@ fn fund(dir: &Path, pin: &str, address: &str, sequence: &str) -> Result<()> {
 fn audit(dir: &Path, pin: &str) -> Result<()> {
     let cfg = local(dir, pin)?;
     let count = cfg.transport_keys.len();
-    let mut expected = None;
-    for seat in 1..=count as u8 {
+    // Replay every seat from genesis independently. Join in seat order.
+    // No single endpoint or majority can mask a failed audit.
+    let replay = |seat: u8| -> Result<Value> {
         let client = crate::Client::with_timeout(cfg.api(seat), Duration::from_secs(15));
         let mut replica = crate::validator::Replica::connect(&client, &cfg.pin)?;
         let head = replica.sync(&client)?;
@@ -249,11 +253,28 @@ fn audit(dir: &Path, pin: &str) -> Result<()> {
             return Err("Invalid replayed supply or root".into());
         }
         let result = json!({"head":head,"issued":issued,"mined":mined,"cap":crate::SUPPLY});
-        if expected.as_ref().is_some_and(|v| v != &result) {
-            return Err("Archives differ or the tip moved during replay".into());
+        Ok(result)
+    };
+    let expected = thread::scope(|scope| -> Result<Option<Value>> {
+        let mut tasks = Vec::with_capacity(count);
+        for id in 1..=count as u8 {
+            let f = &replay;
+            tasks.push(
+                thread::Builder::new()
+                    .name("audit-seat".into())
+                    .spawn_scoped(scope, move || f(id))?,
+            );
         }
-        expected = Some(result);
-    }
+        let mut expected = None;
+        for task in tasks {
+            let result = task.join().map_err(|_| "Audit replay interrupted")??;
+            if expected.as_ref().is_some_and(|v| v != &result) {
+                return Err("Archives differ or the tip moved during replay".into());
+            }
+            expected = Some(result);
+        }
+        Ok(expected)
+    })?;
     println!(
         "{}",
         json!({"scope":"local","archives":count,"suite":4,"commitment":pin,
@@ -318,9 +339,14 @@ pub fn capacity(args: &[String]) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     match args {
+        [op, rest @ ..] if op == "exercise" => operations::exercise(rest),
+        [op, path, pin, wait, flag] if op == "queue" && flag == "--adaptive" => {
+            let wait = Duration::from_millis(quantity(wait, 1000)?);
+            crate::monitor::payqueue::run(&local(Path::new(path), pin)?, wait, true)
+        }
         [op, path, pin, wait] if op == "queue" => {
             let wait = Duration::from_millis(quantity(wait, 1000)?);
-            crate::monitor::payqueue::run(&local(Path::new(path), pin)?, wait)
+            crate::monitor::payqueue::run(&local(Path::new(path), pin)?, wait, false)
         }
         [op, path, pin] if op == "reconcile" => {
             let cfg = local(Path::new(path), pin)?;

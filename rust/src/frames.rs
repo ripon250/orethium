@@ -1,5 +1,5 @@
 //! Lossless on-disk encoding. Both JSON and Build 27 V1 records remain
-//! readable. V1 through V7 are self-contained. V8 can additionally refer
+//! readable. V1 through V7 are self-contained. V8 and V9 can also refer
 //! to a bounded dictionary derived from one independent, authenticated
 //! journal frame. No signature or consensus field is omitted.
 use crate::Result;
@@ -21,12 +21,13 @@ const V4: &[u8] = b"\xffOTH\x04";
 // V5 also backs Snapshot 31. These encoding parameters are part of its
 // canonical representation. Add a new version before changing them.
 const V5: &[u8] = b"\xffOTH\x05";
-// V6 through V8 are live-only. Snapshot 31 retains its frozen V5 encoding.
+// V6 through V9 are live-only. Snapshot 31 retains its frozen V5 encoding.
 const V6: &[u8] = b"\xffOTH\x06";
 #[path = "frame_delta.rs"]
 mod frame_delta;
 pub(crate) use frame_delta::Dictionary;
 const V8: &[u8] = b"\xffOTH\x08";
+const V9: &[u8] = b"\xffOTH\x09";
 const SOURCE_KEY: u8 = 0xf6;
 const V7: &[u8] = b"\xffOTH\x07";
 // V7 uses two formerly unused high bits in the key marker to preserve
@@ -332,11 +333,16 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn delta(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
+    encode_with::<9>(raw, Some(source))
+}
+
+#[cfg(test)]
+pub(crate) fn delta_v8(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
     encode_with::<7>(raw, Some(source))
 }
 
 pub(crate) fn needs_source(frame: &[u8]) -> bool {
-    frame.starts_with(V8)
+    frame.starts_with(V8) || frame.starts_with(V9)
 }
 
 fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> Result<Vec<u8>> {
@@ -350,7 +356,7 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
         4 => V4,
         5 => V5,
         6 => V6,
-        7 if source.is_some() => V8,
+        7 | 9 if source.is_some() => V8,
         7 => V7,
         _ => return Err("Invalid journal format".into()),
     });
@@ -448,13 +454,25 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
                 None
             };
             let best = tail.map_or(bytes.len() + 3, |(_, prefix)| prefix + 5);
-            if let Some(id) = source.and_then(|dict| dict.find_key(part)) {
+            let key = source.and_then(|dict| dict.find_key(part));
+            let independent = if VERSION == 9 && key.is_none() {
+                source.and_then(|dict| dict.shorter_tail(part, best))
+            } else {
+                None
+            };
+            // Give the old tiled encoding priority on a tie. Preserve V8
+            // byte for byte unless a source suffix is strictly smaller.
+            let threshold = independent.map_or(best, |(_, prefix)| prefix + 6);
+            if let Some(id) = key {
                 out.extend_from_slice(&[SOURCE_KEY, id]);
             } else if VERSION >= 6
-                && tiles.write_if_smaller(part, &bytes, count as u16, best, &mut out, source)
+                && tiles.write_if_smaller(part, &bytes, count as u16, threshold, &mut out, source)
             {
                 // Already emitted the exact smaller representation.
-            } else if let Some((id, prefix)) = tail {
+            } else if let Some((id, prefix)) = independent.or(tail) {
+                if independent.is_some() {
+                    out[..V9.len()].copy_from_slice(V9);
+                }
                 out.push(TAIL);
                 out.extend_from_slice(&id.to_be_bytes());
                 out.extend_from_slice(&(prefix as u16).to_be_bytes());
@@ -487,6 +505,8 @@ pub(crate) fn unpack_with<'a>(
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
+    let v9 = stored.starts_with(V9);
+    let mut external_tail = false;
     let v8 = needs_source(stored);
     let source = if v8 {
         Some(source.ok_or("Missing V8 source")?)
@@ -499,7 +519,9 @@ pub(crate) fn unpack_with<'a>(
     let v4 = v5 || stored.starts_with(V4);
     let keys = if v4 { KEYS } else { &KEYS[..V3_KEYS] };
     let v3 = v4 || stored.starts_with(V3);
-    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V8) {
+    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V9) {
+        (body, true)
+    } else if let Some(body) = stored.strip_prefix(V8) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V7) {
         (body, true)
@@ -599,6 +621,27 @@ pub(crate) fn unpack_with<'a>(
                 input = rest;
                 continue;
             }
+            [TAIL, hi, lo, a, b, rest @ ..] if v9 && *hi >= 0x80 => {
+                let id = u16::from_be_bytes([*hi, *lo]);
+                let n = usize::from(u16::from_be_bytes([*a, *b]));
+                let prior = source
+                    .and_then(|dict| dict.value(id))
+                    .ok_or("Unknown independent suffix")?;
+                let len = STANDARD.encoded_length(n);
+                if n == 0
+                    || !n.is_multiple_of(3)
+                    || n > rest.len()
+                    || len + 64 > prior.len()
+                    || prior.len() > limit - start
+                {
+                    return Err("Invalid independent suffix".into());
+                }
+                out.resize(start + len, 0);
+                let _ = STANDARD.encode(&rest[..n], out[start..].as_out());
+                out.extend_from_slice(&prior[len..]);
+                input = &rest[n..];
+                external_tail = true;
+            }
             [TAIL, hi, lo, a, b, rest @ ..] if v4 => {
                 let id = usize::from(u16::from_be_bytes([*hi, *lo]));
                 let n = usize::from(u16::from_be_bytes([*a, *b]));
@@ -679,6 +722,9 @@ pub(crate) fn unpack_with<'a>(
         if v4 {
             binary_ids.push(is_binary);
         }
+    }
+    if v9 && !external_tail {
+        return Err("Missing independent suffix".into());
     }
     if refs.is_empty() && !has_key {
         return Err("Empty packed frame".into());
@@ -915,6 +961,45 @@ mod tests {
         assert_eq!(
             unpack(&[V4, &[KEY, V3_KEYS as u8]].concat(), 64)?.as_ref(),
             br#""action":"#
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn v9_external_suffix_only_on_strict_savings_and_no_recursive_sources() -> Result<()> {
+        let key = BASE64.encode(&[0x55; 2001]);
+        let a = vec![0x71; 38974];
+        let rows = vec![serde_json::json!({"publicKey":key,"signature":BASE64.encode(&a)})];
+        let dict = Dictionary::from_rows(&rows).unwrap();
+        let mut b = a.clone();
+        b[..33].fill(0x72);
+        let raw = serde_json::to_vec(&[BASE64.encode(&b)])?;
+        let old = delta_v8(raw.clone(), &dict)?;
+        let packed = delta(raw.clone(), &dict)?;
+        assert!(packed.starts_with(V9));
+        assert!(old.starts_with(V8));
+        assert!(packed.len() < old.len());
+        for value in [&packed, &old] {
+            assert_eq!(unpack_with(value, raw.len(), Some(&dict))?.as_ref(), raw);
+            assert!(unpack_with(value, raw.len() - 1, Some(&dict)).is_err());
+            assert!(unpack(value, raw.len()).is_err());
+        }
+        assert!(unpack_with(&[V9, &old[V8.len()..]].concat(), raw.len(), Some(&dict)).is_err());
+        assert!(unpack_with(&[V8, &packed[V9.len()..]].concat(), raw.len(), Some(&dict)).is_err());
+        for bad in [
+            [TAIL, 0x80, 1, 0, 0],
+            [TAIL, 0x80, 1, 0, 2],
+            [TAIL, 0x80, 1, 0, 9],
+            [TAIL, 0x80, 2, 0, 3],
+            [TAIL, 0xff, 0xff, 0, 3],
+        ] {
+            let frame = [V9, &bad, &[0; 3]].concat();
+            assert!(unpack_with(&frame, 1 << 20, Some(&dict)).is_err());
+        }
+        let unrelated = serde_json::to_vec(&[BASE64.encode(&[0x11; 38974])])?;
+        assert_eq!(
+            delta(unrelated.clone(), &dict)?,
+            delta_v8(unrelated, &dict)?
         );
         Ok(())
     }

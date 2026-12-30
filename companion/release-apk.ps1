@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][ValidateSet('localwallet','phoneminer','portfolio')][string]$Name,
     [Parameter(Mandatory)][string]$UnsignedApk,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InputSha256,
-    [Parameter(Mandatory,ParameterSetName='Sign')][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherSha256,
+    [Parameter(Mandatory,ParameterSetName='Sign')][Parameter(ParameterSetName='Preflight')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherSha256,
+    [Parameter(ParameterSetName='Preflight')][ValidateNotNullOrEmpty()][string]$PublisherCertificate,
     [Parameter(Mandatory)][string]$BuildTools,
     [Parameter(Mandatory)][string]$Jdk,
     [Parameter(Mandatory,ParameterSetName='Sign')][string]$KeyStore,
@@ -16,6 +18,9 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
 $PSNativeCommandUseErrorActionPreference=$false
 if($PSCmdlet.ParameterSetName -eq 'Preflight' -and !$Preflight){throw 'Explicit preflight switch required'}
+if($Preflight -and ($PSBoundParameters.ContainsKey('PublisherCertificate') -ne $PSBoundParameters.ContainsKey('PublisherSha256'))){
+    throw 'Supply both a public DER certificate and its independent publisher pin'
+}
 if($PublisherSha256 -eq '669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb'){
     throw 'Refusing the local development certificate'
 }
@@ -28,6 +33,44 @@ function Resolve-LocalFile([string]$Path){
         throw 'Require a regular file'
     }
     return $item.FullName
+}
+# Use the same public-key checks before a credential-free rehearsal and
+# after exporting the certificate from the actual signing alias.
+function Confirm-PublisherCertificate([string]$Path,[string]$Pin){
+    $file=Resolve-LocalFile $Path
+    if((Get-Item -LiteralPath $file).Length -gt 64KB){throw 'Unexpected certificate size'}
+    $der=[IO.File]::ReadAllBytes($file)
+    if([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($der)) -ne $Pin){
+        throw 'Publisher certificate mismatch'
+    }
+    try {
+        $type=[Security.Cryptography.X509Certificates.X509Certificate2]::GetCertContentType($der)
+        if($type -ne [Security.Cryptography.X509Certificates.X509ContentType]::Cert){
+            throw 'Unexpected certificate container'
+        }
+        $cert=[Security.Cryptography.X509Certificates.X509Certificate2]::new($der)
+    } catch {throw 'Require one public DER certificate'}
+    try {
+        if($cert.HasPrivateKey -or $cert.GetCertHashString('SHA256') -ne $Pin){
+            throw 'Require one public DER certificate'
+        }
+        $now=[datetime]::UtcNow
+        if($cert.Subject -match 'Android Debug' -or $cert.NotBefore.ToUniversalTime() -gt $now -or
+           $cert.NotAfter.ToUniversalTime() -le $now){
+            throw 'Require a currently valid non-debug certificate'
+        }
+        $usage=$cert.Extensions['2.5.29.15']
+        $basic=$cert.Extensions['2.5.29.19']
+        if(($null -ne $basic -and $basic.CertificateAuthority) -or
+           ($null -ne $usage -and !($usage.KeyUsages -band [Security.Cryptography.X509Certificates.X509KeyUsageFlags]::DigitalSignature))){
+            throw 'Require a signing certificate for an end entity'
+        }
+        return $cert.NotAfter.ToUniversalTime().ToString('o')
+    } finally { $cert.Dispose() }
+}
+$expiry=$null
+if($Preflight -and $PublisherCertificate){
+    $expiry=Confirm-PublisherCertificate $PublisherCertificate $PublisherSha256
 }
 $java=Resolve-LocalFile "$Jdk/bin/java.exe"
 $signer=Resolve-LocalFile "$BuildTools/lib/apksigner.jar"
@@ -130,7 +173,7 @@ function Confirm-Apk([string]$Path){
     $launcher=if($Name -eq 'phoneminer'){'MinerActivity'}else{'MainActivity'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='34' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='35' versionName='0\.11\.0' ") -or
         !($details -cmatch "^launchable-activity: name='dev\.orethium\.$Name\.$launcher' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
@@ -168,19 +211,17 @@ try {
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        [pscustomobject]@{Package="dev.orethium.$Name";Build=34;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
+        $review=[ordered]@{Package="dev.orethium.$Name";Build=35;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
+        if($expiry){
+            $review.CertificateSha256=$PublisherSha256.ToLowerInvariant()
+            $review.CertificateExpiresUtc=$expiry
+        }
+        [pscustomobject]$review
         return
     }
     & $keytool -exportcert -alias $Alias -keystore $store -storepass:env OTH_PUBLISH_STORE_PASS -file $certificate
-    if($LASTEXITCODE -ne 0 -or (Get-FileHash -LiteralPath $certificate).Hash -ne $PublisherSha256){
-        throw 'Publisher certificate mismatch'
-    }
-    $cert=[Security.Cryptography.X509Certificates.X509Certificate2]::new($certificate)
-    try {
-        if($cert.Subject -match 'Android Debug' -or $cert.NotBefore -gt (Get-Date) -or $cert.NotAfter -lt (Get-Date)){
-            throw 'Require a currently valid non-debug certificate'
-        }
-    } finally { $cert.Dispose() }
+    if($LASTEXITCODE -ne 0){throw 'Cannot export the publisher certificate'}
+    $expiry=Confirm-PublisherCertificate $certificate $PublisherSha256
     & $java -jar $signer sign --ks $store --ks-key-alias $Alias --ks-pass env:OTH_PUBLISH_STORE_PASS --key-pass env:OTH_PUBLISH_KEY_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $signed $copy
     if($LASTEXITCODE -ne 0){throw 'APK signing failed'}
     Confirm-Apk $signed
@@ -201,7 +242,7 @@ try {
     }
     $hash=(Get-FileHash -LiteralPath $signed).Hash
     [IO.File]::Move($signed,$dest)
-    [pscustomobject]@{Package="dev.orethium.$Name";Build=34;Sha256=$hash;CertificateSha256=$PublisherSha256;Entries=$output.Count;PayloadVerified=$true}
+    [pscustomobject]@{Package="dev.orethium.$Name";Build=35;Sha256=$hash;CertificateSha256=$PublisherSha256;CertificateExpiresUtc=$expiry;Entries=$output.Count;PayloadVerified=$true}
 } finally {
     foreach($path in $copy,$certificate,$signed){
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}

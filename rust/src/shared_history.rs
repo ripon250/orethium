@@ -69,6 +69,7 @@ pub(super) struct Stats {
     written: u64,
     reused: u64,
     index: u64,
+    new_index: u64,
 }
 
 impl Stats {
@@ -105,21 +106,66 @@ impl Stats {
         result["reusedObjectBytes"] = json!(self.reused_bytes.to_string());
         result["objectsWritten"] = json!(self.written);
         result["objectsReused"] = json!(self.reused);
-        result["addedBytes"] = json!((hot + self.index + self.new_bytes).to_string());
+        result["newIndexBytes"] = json!(self.new_index.to_string());
+        result["addedBytes"] = json!((hot + self.new_index + self.new_bytes).to_string());
     }
 }
 
-pub(super) fn build(log: &mut Log, first: &[u8], root: &Path) -> Result<Stats> {
-    // One immutable index for this seat and pin. All filenames derive from
-    // fixed-width hex digests. Journal data never controls path components.
-    let mut index = new_private(&index_path(root, &log.checksum))?;
-    index.write_all(&header(first, log.offset, &log.checksum))?;
-    let mut stats = Stats::default();
-    walk(log, first, |offset, bytes, sum| {
+// A retained generation may attach a previously authenticated prefix.
+// Compare every literal payload and seat checksum during staging even when
+// the index already exists. The original share command remains create-only.
+pub(super) struct Archive<'a> {
+    root: &'a Path,
+    index: File,
+    existing: Option<Reader>,
+    stats: Stats,
+    end: u64,
+}
+
+impl<'a> Archive<'a> {
+    pub(super) fn open(
+        root: &'a Path,
+        first: &[u8],
+        end: u64,
+        pin: &[u8],
+        reuse: bool,
+    ) -> Result<Self> {
+        let path = index_path(root, pin);
+        let (index, existing) = if reuse && path.try_exists()? {
+            regular(&path)?;
+            let mut file = File::open(&path)?;
+            file.try_lock_shared()
+                .map_err(|_| "Retained index unavailable")?;
+            let reader = Reader::open(root, &mut file, first, end, pin)?;
+            (file, Some(reader))
+        } else {
+            let mut file = new_private(&path)?;
+            file.write_all(&header(first, end, pin))?;
+            (file, None)
+        };
+        Ok(Self {
+            root,
+            index,
+            existing,
+            stats: Stats::default(),
+            end,
+        })
+    }
+
+    pub(super) fn append(&mut self, offset: u64, bytes: &[u8], sum: &[u8; 32]) -> Result<()> {
+        if let Some(reader) = &mut self.existing {
+            let (stored, prior) = reader.frame(&mut self.index, offset, self.end)?;
+            if stored != bytes || &prior != sum {
+                return Err("Retained archive does not match source".into());
+            }
+            self.stats.reused += 1;
+            self.stats.reused_bytes = reader.object_bytes();
+            return Ok(());
+        }
         let start = cut(bytes);
         let tail = &bytes[start..];
         let id = digest(tail);
-        stats.put(&object_path(root, &id), tail)?;
+        self.stats.put(&object_path(self.root, &id), tail)?;
         let mut row = [0u8; WIDTH];
         row[..8].copy_from_slice(&offset.to_be_bytes());
         row[8..12].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
@@ -127,12 +173,26 @@ pub(super) fn build(log: &mut Log, first: &[u8], root: &Path) -> Result<Stats> {
         row[44..76].copy_from_slice(&id);
         row[76..78].copy_from_slice(&(start as u16).to_be_bytes());
         row[78..78 + start].copy_from_slice(&bytes[..start]);
-        index.write_all(&row)?;
+        self.index.write_all(&row)?;
         Ok(())
+    }
+
+    pub(super) fn finish(mut self) -> Result<Stats> {
+        if self.existing.is_none() {
+            self.index.sync_all()?;
+            self.stats.new_index = self.index.metadata()?.len();
+        }
+        self.stats.index = self.index.metadata()?.len();
+        Ok(self.stats)
+    }
+}
+
+pub(super) fn build(log: &mut Log, first: &[u8], root: &Path) -> Result<Stats> {
+    let mut archive = Archive::open(root, first, log.offset, &log.checksum, false)?;
+    walk(log, first, |offset, bytes, sum| {
+        archive.append(offset, bytes, sum)
     })?;
-    index.sync_all()?;
-    stats.index = index.metadata()?.len();
-    Ok(stats)
+    archive.finish()
 }
 
 pub(super) struct Reader {

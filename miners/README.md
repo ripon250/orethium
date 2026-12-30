@@ -2,27 +2,27 @@
 
 The same foreground worker accepts solo wallet jobs and pool tickets on desktops, Android and iOS. No miner starts when the app opens. Work consumes CPU and battery. Stop if the device gets warm.
 
-## Verify build 34 before pairing
+## Verify build 35 before pairing
 
-On a trusted computer, keep the signed `Orethium-0.11.0-Builds.json` in the same directory as your download. From a trusted source checkout with the independently confirmed key pin, run `node tools/verify-downloads.mjs ../downloads Orethium-Miner-0.11.0-Offline.html`. Replace the directory and file name for other packages. The miner's Licenses panel shows build 34. For Android, check the installed package's build code and verify the signing identity before updating.
+On a trusted computer, keep the signed `Orethium-0.11.0-Builds.json` in the same directory as your download. From a trusted source checkout with the independently confirmed key pin, run `node tools/verify-downloads.mjs ../downloads Orethium-Miner-0.11.0-Offline.html`. Replace the directory and file name for other packages. The miner's Licenses panel shows build 35. For Android, check the installed package's build code and verify the signing identity before updating.
 
 Compare the full network ID and reward address with the local wallet before starting work. The totals on a paired device come from the wallet relay. Confirm a reward against its receipt in the wallet or explorer before relying on it.
 
 ## Continuous solo work
 
 1. Keep the local node and its wallet open. Use the wallet’s mining page to start a paired session. The wallet keeps both signing keys and checks each proof before signing a claim. Only pair devices you control.
-2. Use the native app for Rust pairings. The standalone HTML accepts offline jobs and older `OTH-PAIR-1` pairings. For Android, connect a trusted test device over USB and run `adb reverse tcp:20034 tcp:20034`, using the node’s actual port in both places. Other apps on the device could reach this port while forwarding is active. Use only a dedicated trusted test device. For iOS, use the simulator with a node on its Mac or a trusted loopback forward on a development device. A shared Wi-Fi network alone cannot connect these clients.
+2. Use the native app for Rust pairings. The standalone HTML accepts offline jobs and older `OTH-PAIR-1` pairings. For Android, connect a trusted test device over USB and run `adb reverse tcp:20035 tcp:20035`, using the node’s actual port in both places. Other apps on the device could reach this port while forwarding is active. Use only a dedicated trusted test device. For iOS, use the simulator with a node on its Mac or a trusted loopback forward on a development device. A shared Wi-Fi network alone cannot connect these clients.
 3. Paste the private pairing code, open the exported file or import a screenshot of its QR code. Review the exact mixed-case reward address, network and port. For `OTH-PAIR-2`, enter the 64-character lowercase genesis hash from an independently trusted operator record. Keep the code private and discard any copy after use. Opening or reviewing a request makes no network calls.
 4. Select **Start continuous mining**. Keep this app visible. The worker polls for solo jobs and returns each solution to the wallet. The totals reflect claims finalized for this session. Waiting for the next release or a pending claim is normal. A new slot opens about every ten minutes. The worker polls while it waits. Grant local network access if your browser prompts for it.
-5. Select **Stop** to end work on the device. A proof already sent may still finalize. Clear the request, end pairing in the wallet and remove USB forwarding with `adb reverse --remove tcp:20034` when finished. Hiding the miner or a severe thermal alert pauses work until another explicit start. An expired code needs a new pairing.
+5. Select **Stop** to end work on the device. A proof already sent may still finalize. Clear the request, end pairing in the wallet and remove USB forwarding with `adb reverse --remove tcp:20035` when finished. Hiding the miner or a severe thermal alert pauses work until another explicit start. An expired code needs a new pairing.
 
 Only the local `http://127.0.0.1:<port>/api/mining/worker` endpoint receives pairing tokens. Before each Rust relay request, the app checks a token-free `GET /api/status` on the same port against the genesis pin and the selected network. A public hash cannot authenticate a relay. Only use a trusted local device or tunnel. Pairing includes the fields `format`, `network`, `from`, `port` and a short-lived `token`. It grants access to the work relay for this wallet. No signing keys belong in this client. Requests are JSON POSTs with the token and optionally a solution, nonce and epoch. The worker checks the returned job against the reviewed wallet and network. It skips stale proofs and stops on relay errors. An unpaired job uses no network.
 
 ## Desktop and pool workers
 
-Open `phone.html` in a browser or double-click `Start-Miner.cmd` on Windows. The desktop layout puts job input and status side by side. Use the main node's Mining page for solo GPU or CPU work. For a direct terminal connection to a test pool use `node pool/worker.mjs run <worker-file>` in the project root. Type `MINE` once to continue across work ranges and rounds. Press Ctrl+C to stop. The pool operator can authorize automatic settlement in a separate terminal using the [operator guide](https://github.com/ripon250/orethium/blob/rust-devnet-34/pool/README.md).
+Open `phone.html` in a browser or double-click `Start-Miner.cmd` on Windows. The desktop layout puts job input and status side by side. Use the main node's Mining page for solo GPU or CPU work. For a direct terminal connection to a test pool use `node pool/worker.mjs run <worker-file>` in the project root. Type `MINE` once to continue across work ranges and rounds. Press Ctrl+C to stop. The pool operator can authorize automatic settlement in a separate terminal using the [operator guide](https://github.com/ripon250/orethium/blob/rust-devnet-35/pool/README.md).
 
-For an offline pool job export a public `OTH-POOL-1` ticket for 13-bit shares or an `OTH-POOL-2` ticket for 14–16 bit shares. Load its JSON into the app, confirm the pool account, worker name, payout address and network, and press **Start on this device**. Copy the full returned JSON packet to the desktop worker. Never transfer the operator key or worker credential to the phone. The [operator guide](https://github.com/ripon250/orethium/blob/rust-devnet-34/pool/README.md) explains enrollment, assignment, result submission and reward reconciliation. A ticket covers 65,536 candidates and ends at the first network proof or the end of the range. The device may find shares without finding a full proof. The pool operator controls the final payout.
+For an offline pool job export a public `OTH-POOL-1` ticket for 13-bit shares or an `OTH-POOL-2` ticket for 14–16 bit shares. Load its JSON into the app, confirm the pool account, worker name, payout address and network, and press **Start on this device**. Copy the full returned JSON packet to the desktop worker. Never transfer the operator key or worker credential to the phone. The [operator guide](https://github.com/ripon250/orethium/blob/rust-devnet-35/pool/README.md) explains enrollment, assignment, result submission and reward reconciliation. A ticket covers 65,536 candidates and ends at the first network proof or the end of the range. The device may find shares without finding a full proof. The pool operator controls the final payout.
 
 ## Distribution limits
 
@@ -32,7 +32,7 @@ Open `phone.html` in a browser that runs local JavaScript, or install the separa
 
 ## Complete one offline test claim
 
-1. On the desktop, open [Mining](http://127.0.0.1:20034/mining) with a local dual-signature wallet. Use the port printed by your installation if different. Select **Phone** to display a public work request for that wallet.
+1. On the desktop, open [Mining](http://127.0.0.1:20035/mining) with a local dual-signature wallet. Use the port printed by your installation if different. Select **Phone** to display a public work request for that wallet.
 2. Transfer the public request as a QR screenshot or JSON file, or paste the request text into the phone page and select **Review request**. The phone accepts PNG, JPEG and WebP images. Crop large screenshots around the code. Never provide a seed, signing key or backup.
 3. Compare the complete recipient, network ID, epoch and nonce against the desktop wallet. Offline validation cannot establish who sent the request or whether those values are still current.
 4. Press **Start on this device** to run one bounded CPU session. No work starts when a request is loaded. Select **Stop** at any time. Hiding the page stops the run and it stays stopped until another explicit start.
@@ -65,7 +65,7 @@ The default mode uses one foreground JavaScript task with short work intervals o
 
 ## Protocol and checks
 
-The UTF-8 `OTH-WORK-1` JSON object requires `format`, `network`, `from`, `nonce` and `epoch`. Wallet and pool jobs may also include `networkBits` from 19 through 22. Omission means 18. The network is 64 lowercase hexadecimal digits. The mixed-case OTH address must match the browser client's checksum. Nonce starts at 1 and epoch at 0. The client uses the local node's SHA-256 work format and checks the required leading zero bits. The network target and the lower pool share target are separate. A share below the network target will never end a search early. See [the shared ledger verifier](https://github.com/ripon250/orethium/blob/rust-devnet-34/ledger/mining.mjs), [the phone implementation](proof.js) and [the interoperability tests](proof.test.mjs).
+The UTF-8 `OTH-WORK-1` JSON object requires `format`, `network`, `from`, `nonce` and `epoch`. Wallet and pool jobs may also include `networkBits` from 19 through 22. Omission means 18. The network is 64 lowercase hexadecimal digits. The mixed-case OTH address must match the browser client's checksum. Nonce starts at 1 and epoch at 0. The client uses the local node's SHA-256 work format and checks the required leading zero bits. The network target and the lower pool share target are separate. A share below the network target will never end a search early. See [the shared ledger verifier](https://github.com/ripon250/orethium/blob/rust-devnet-35/ledger/mining.mjs), [the phone implementation](proof.js) and [the interoperability tests](proof.test.mjs).
 
 Run the following from the repository root with the locked Node.js dependencies installed. The browser check also needs Google Chrome. Supply `--save` to replace `evidence/phone.json` after a passing browser run.
 
@@ -89,7 +89,7 @@ On macOS open `ios/OrethiumMiner.xcodeproj` in Xcode, select your development si
 
 ### Check a signed iPhone lab build
 
-For private registered-device testing only, use a trusted Mac with Xcode and Python 3.10+. Export a distribution-signed Release app for iOS 16 or later with a single ARM64 `OrethiumMiner` executable, bundle ID `dev.orethium.phoneminer`, version 0.11.0 and build 34. Use an explicit App ID with a prefix matching the Team ID, no debugger permission and only the app's own keychain group. The download includes source only.
+For private registered-device testing only, use a trusted Mac with Xcode and Python 3.10+. Export a distribution-signed Release app for iOS 16 or later with a single ARM64 `OrethiumMiner` executable, bundle ID `dev.orethium.phoneminer`, version 0.11.0 and build 35. Use an explicit App ID with a prefix matching the Team ID, no debugger permission and only the app's own keychain group. The download includes source only.
 
 From the extracted iOS miner archive, set `APP` to the extracted .app directory. Obtain the Team ID and lowercase SHA-256 digest of the expected DER signing certificate independently. Use a separate trusted copy of the miner HTML and keep the files unchanged during verification.
 

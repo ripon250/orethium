@@ -53,7 +53,8 @@ fn drain<T, U>(items: &[T], cursor: &AtomicUsize, check: fn(&T) -> U) -> Vec<(us
 /// One result per input, in the original order even if a later lane fails
 /// first. An interrupted check fails the whole operation, never a partial zip.
 /// Owned proposal bodies are shared immutably and returned without cloning.
-pub(crate) fn ordered<T: Clone + Send + Sync + 'static, U: Send + 'static>(
+#[cfg(test)]
+fn ordered<T: Clone + Send + Sync + 'static, U: Send + 'static>(
     items: Cow<'_, [T]>,
     check: fn(&T) -> U,
 ) -> Result<(Cow<'_, [T]>, Vec<U>)> {

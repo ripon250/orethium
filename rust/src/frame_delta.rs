@@ -1,4 +1,4 @@
-//! One bounded, independent source for V8 live frames. Only canonical
+//! One bounded, independent source for V8 and V9 live frames. Only canonical
 //! public wire data participates. An index hit is never sufficient for a
 //! reference. Every byte must match before the encoder omits a literal.
 use super::{MAX_REFS, MIN_BINARY};
@@ -73,6 +73,49 @@ impl Dictionary {
         let id = self.slots[slot(part, 0)].checked_sub(BASE)?;
         let index = u8::try_from(id / 2).ok()?;
         (self.key(index)? == part).then_some(index)
+    }
+
+    pub(super) fn value(&self, id: u16) -> Option<&[u8]> {
+        self.values
+            .get(usize::from(id.checked_sub(BASE)?))
+            .map(AsRef::as_ref)
+    }
+
+    // A V9 candidate must strictly beat the best V8 representation. Compare
+    // complete encoded quartets, including the canonical terminal padding.
+    // Short probes can disqualify entries but never establish a match.
+    pub(super) fn shorter_tail(&self, part: &[u8], best: usize) -> Option<(u16, usize)> {
+        let mut limit = best.saturating_sub(5);
+        if limit <= 3 || part.len() < 68 {
+            return None;
+        }
+        let suffix = part.len() - 64;
+        let mut result = None;
+        for (i, val) in self.values.iter().enumerate().rev() {
+            let probe = (limit.div_ceil(3) * 4).min(part.len());
+            if val.len() != part.len()
+                || val[probe - 4..probe] != part[probe - 4..probe]
+                || val[suffix..] != part[suffix..]
+            {
+                continue;
+            }
+            let mut prefix = suffix;
+            while prefix > 64 && val[prefix - 64..prefix] == part[prefix - 64..prefix] {
+                prefix -= 64;
+            }
+            while prefix > 4 && val[prefix - 4..prefix] == part[prefix - 4..prefix] {
+                prefix -= 4;
+            }
+            let bytes = prefix / 4 * 3;
+            if bytes < limit {
+                result = Some((BASE | i as u16, bytes));
+                limit = bytes;
+                if limit == 3 {
+                    break;
+                }
+            }
+        }
+        result
     }
 
     pub(super) fn span(&self, id: u16, i: usize) -> Option<&[u8]> {

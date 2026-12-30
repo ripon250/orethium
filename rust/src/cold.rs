@@ -2,7 +2,7 @@
 //! placement only. The logical bytes, authority checks, pins and full replay
 //! remain identical. The operator installs prepared output while offline.
 //! No command truncates, replaces or removes a live or archived file.
-use super::{Enrollment, Journal, Log, RawFrame, Result, header, vault};
+use super::{Cursor, Enrollment, Journal, Log, RawFrame, Result, header, vault};
 #[path = "shared_history.rs"]
 mod shared_history;
 use data_encoding::HEXLOWER;
@@ -18,13 +18,16 @@ use std::{
 // cold volume therefore rejects this header instead of starting at genesis.
 const MAGIC: &[u8] = b"\xffOTH/COLD/32\0";
 const SHARED: &[u8; MAGIC.len()] = b"\xffOTH/COLD/33\0";
+const RETAINED: &[u8; MAGIC.len()] = b"\xffOTH/COLD/35\0";
 const EXTRA: usize = MAGIC.len() + 8 + 32;
+const GUARD: usize = 8 + 32;
 
 pub(super) struct Prefix {
     file: File,
     shared: Option<shared_history::Reader>,
     pub(super) end: u64,
     pub(super) pin: [u8; 32],
+    pub(super) floor: Option<Cursor>,
     hot_start: u64,
 }
 
@@ -81,7 +84,8 @@ impl Prefix {
         directory(root)?;
         let mut marker = [0; EXTRA];
         hot.read_exact(&mut marker)?;
-        let shared = marker.starts_with(SHARED);
+        let retained = marker.starts_with(RETAINED);
+        let shared = retained || marker.starts_with(SHARED);
         if !shared && !marker.starts_with(MAGIC) {
             return Err("Missing cold journal marker".into());
         }
@@ -91,6 +95,25 @@ impl Prefix {
             return Err("Invalid cold journal size".into());
         }
         let pin = digest.try_into()?;
+        let mut hot_start = (expected.len() + EXTRA) as u64;
+        let floor = if retained {
+            let mut guard = [0; GUARD];
+            hot.read_exact(&mut guard)?;
+            hot_start += GUARD as u64;
+            let offset = u64::from_be_bytes(guard[..8].try_into()?);
+            if offset <= end
+                || offset > i64::MAX as u64
+                || hot.metadata()?.len() < hot_start + (offset - end)
+            {
+                return Err("Truncated or invalid retained journal".into());
+            }
+            Some(Cursor {
+                offset,
+                checksum: guard[8..].try_into()?,
+            })
+        } else {
+            None
+        };
         let path = if shared {
             shared_history::index_path(root, digest)
         } else {
@@ -116,7 +139,8 @@ impl Prefix {
             shared,
             end,
             pin,
-            hot_start: (expected.len() + EXTRA) as u64,
+            hot_start,
+            floor,
         })
     }
 
@@ -157,7 +181,11 @@ pub(super) fn usage(log: &Log) -> Result<Value> {
         }
         prefix_bytes = cold.end;
         if let Some(shared) = &cold.shared {
-            mode = "shared";
+            mode = if cold.floor.is_some() {
+                "retained"
+            } else {
+                "shared"
+            };
             index = shared.index_len();
             object_refs = shared.object_bytes();
         } else {
@@ -240,6 +268,7 @@ enum Layout<'a> {
     Restore,
     Tiered(&'a Path),
     Shared(&'a Path),
+    Retained(&'a Path, u64),
 }
 
 pub(super) fn prepare(
@@ -269,6 +298,69 @@ pub(super) fn prepare_shared(
     root: &Path,
 ) -> Result<Value> {
     produce(journal, dir, cfg, pin, output, Layout::Shared(root))
+}
+
+// Only finalized, contiguous record ranges may cross a storage boundary.
+// A superseded reservation or permit belongs with its eventual certificate.
+// The independently pinned full tip remains mandatory after installation.
+fn retain(
+    log: &mut Log,
+    first: &[u8],
+    root: &Path,
+    output: &Path,
+    split: Cursor,
+) -> Result<(u64, shared_history::Stats)> {
+    let last = log.cursor();
+    if split.offset <= (first.len() + EXTRA + GUARD) as u64 || split.offset >= last.offset {
+        return Err("Invalid finalized storage boundary".into());
+    }
+    let mut archive =
+        shared_history::Archive::open(root, first, split.offset, &split.checksum, true)?;
+    let mut hot = new_private(output)?;
+    hot.write_all(first)?;
+    hot.write_all(RETAINED)?;
+    for point in [split, last] {
+        hot.write_all(&point.offset.to_be_bytes())?;
+        hot.write_all(&point.checksum)?;
+    }
+    let mut reached = false;
+    walk(log, first, |offset, bytes, sum| {
+        if reached {
+            hot.write_all(&(bytes.len() as u32).to_be_bytes())?;
+            hot.write_all(bytes)?;
+            hot.write_all(sum)?;
+        } else {
+            let next = offset + bytes.len() as u64 + 36;
+            if next > split.offset || (next == split.offset && *sum != split.checksum) {
+                return Err("Changed finalized storage boundary".into());
+            }
+            archive.append(offset, bytes, sum)?;
+            reached = next == split.offset;
+        }
+        Ok(())
+    })?;
+    if !reached {
+        return Err("Missing certified archive boundary".into());
+    }
+    let stats = archive.finish()?;
+    hot.sync_all()?;
+    let bytes = hot.metadata()?.len();
+    if bytes != (first.len() + EXTRA + GUARD) as u64 + (last.offset - split.offset) {
+        return Err("Changed retained suffix size".into());
+    }
+    Ok((bytes, stats))
+}
+
+pub(super) fn prepare_retained(
+    journal: Journal,
+    dir: &Path,
+    cfg: &Enrollment,
+    pin: &str,
+    output: &Path,
+    root: &Path,
+    keep: u64,
+) -> Result<Value> {
+    produce(journal, dir, cfg, pin, output, Layout::Retained(root, keep))
 }
 
 fn produce(
@@ -307,7 +399,39 @@ fn produce(
         Ok(())
     };
     let mut stats = None;
+    let mut retained = None;
     let root = match layout {
+        Layout::Retained(root, keep) => {
+            directory(root)?;
+            let canonical = root.canonicalize()?;
+            let source = dir.canonicalize()?;
+            if canonical.starts_with(&source)
+                || source.starts_with(&canonical)
+                || output
+                    .parent()
+                    .ok_or("Missing output directory")?
+                    .canonicalize()?
+                    .starts_with(&canonical)
+            {
+                return Err("Isolate the archive from both seat and hot file".into());
+            }
+            if keep == 0 || keep >= head.height {
+                return Err("Keep at least one block and archive at least one block".into());
+            }
+            let height = head.height - keep;
+            let block = journal
+                .blocks
+                .get(usize::try_from(height - 1)?)
+                .ok_or("Missing finalized boundary")?;
+            let split = Cursor {
+                offset: block.end,
+                checksum: block.digest,
+            };
+            let (hot, result) = retain(&mut journal.log, &first, root, output, split)?;
+            stats = Some(result);
+            retained = Some((hot, split, height, keep));
+            Some(root)
+        }
         Layout::Tiered(root) => {
             directory(root)?;
             let path = root.join(format!("{pin}.oth"));
@@ -339,7 +463,10 @@ fn produce(
         }
         Layout::Restore => return Err("Expected a tiered journal to restore".into()),
     };
-    let hot = if let Some(root) = root {
+    let hot = if let Some((hot, _, _, _)) = retained {
+        verify(output, root)?;
+        hot
+    } else if let Some(root) = root {
         let mut marker = first;
         marker.extend_from_slice(if stats.is_some() { SHARED } else { MAGIC });
         marker.extend_from_slice(&bytes.to_be_bytes());
@@ -359,16 +486,36 @@ fn produce(
     if let Some(stats) = stats {
         stats.report(&mut report, hot);
     }
+    if let Some((_, split, height, keep)) = retained {
+        report["format"] = json!("OTH-STORAGE-35");
+        report["archiveHeight"] = json!(height);
+        report["archivePin"] = json!(HEXLOWER.encode(&split.checksum));
+        report["coldBytes"] = json!(split.offset.to_string());
+        report["keepBlocks"] = json!(keep);
+    }
     Ok(report)
 }
 
 pub fn storage(args: &[String]) -> Result<()> {
+    let mut count = None;
     let (seat_dir, commitment, pin, output, root) = match args {
+        [op, dir, cfg, pin, dest, root, keep] if op == "retain" => {
+            let n = keep.parse::<u64>()?;
+            if n == 0 || n.to_string() != *keep {
+                return Err("Expected positive retained block count".into());
+            }
+            count = Some(n);
+            (dir, cfg, pin, dest, Some(Path::new(root)))
+        }
         [op, dir, cfg, pin, dest, root] if op == "stage" || op == "share" => {
             (dir, cfg, pin, dest, Some(Path::new(root)))
         }
         [op, dir, cfg, pin, dest] if op == "restore" => (dir, cfg, pin, dest, None),
-        _ => return Err("Expected storage stage, share or restore on a stopped seat".into()),
+        _ => {
+            return Err(
+                "Expected storage stage, share, retain or restore on a stopped seat".into(),
+            );
+        }
     };
     if !crate::valid_hash(pin) {
         return Err("Missing trusted journal checkpoint".into());
@@ -378,7 +525,17 @@ pub fn storage(args: &[String]) -> Result<()> {
     let seat = vault::open(dir, &cfg, &vault::read_password()?)?.id;
     regular(&dir.join("votes.oth"))?;
     let journal = Journal::open(dir, seat, &cfg)?;
-    let result = if args[0] == "share" {
+    let result = if let Some(keep) = count {
+        prepare_retained(
+            journal,
+            dir,
+            &cfg,
+            pin,
+            Path::new(output),
+            root.ok_or("Missing cold store")?,
+            keep,
+        )?
+    } else if args[0] == "share" {
         prepare_shared(
             journal,
             dir,

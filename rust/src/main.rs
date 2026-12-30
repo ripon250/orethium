@@ -12,12 +12,14 @@ use std::{
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
   oth storage share SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE SHARED_DIR
+  oth storage retain SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR KEEP_BLOCKS
   oth storage stage SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR
   oth storage restore SEAT_DIR COMMITMENT JOURNAL_PIN NEW_FULL_FILE
   oth trial begin NEW_DIR SECONDS SEATS RUNNER_SHA256   Start a private trial log
   oth trial append DIR ANCHOR RUNNER_SHA256 ELAPSED_MS   Check and append stage reports from stdin
   oth trial verify DIRECTORY EXTERNAL_ANCHOR   Verify a local trial without Node.js
-  oth cluster queue DIRECTORY COMMITMENT WAIT_MS   Group one signed payment per line (1 to 1000 ms)
+  oth cluster exercise NEW_DIRECTORY SEATS BASE_PORT BLOCKS BATCH_SIZE WINDOW_SECONDS
+  oth cluster queue DIRECTORY COMMITMENT WAIT_MS [--adaptive]   Group one signed payment per line (1 to 1000 ms)
   oth cluster reconcile DIRECTORY COMMITMENT   Check a JSON array of receipt IDs on stdin
   oth cluster stream DIRECTORY COMMITMENT     Process signed batches from newline-delimited JSON
   oth cluster observe DIRECTORY COMMITMENT SAMPLES INTERVAL_MS NEW_LOG
@@ -156,7 +158,9 @@ fn run() -> Result<()> {
         #[cfg(feature = "node")]
         ("archive", args) => orethium_local::archive::command(args)?,
         #[cfg(feature = "node")]
-        ("storage", [action, ..]) if matches!(action.as_str(), "stage" | "share" | "restore") => {
+        ("storage", [action, ..])
+            if matches!(action.as_str(), "retain" | "stage" | "share" | "restore") =>
+        {
             orethium_local::storage(params)?
         }
         #[cfg(feature = "node")]

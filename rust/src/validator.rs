@@ -214,12 +214,24 @@ fn body_hash(block: &Block) -> Result<String> {
 
 fn rows_hash(block: &Block, rows: &[Value]) -> Result<String> {
     use sha3::Digest;
+    // digest 0.11 exposes an incremental update API. Keep the original
+    // streaming JSON encoder and the exact block-domain prefix.
+    struct BlockSink(sha3::Sha3_256);
+    impl Write for BlockSink {
+        fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+            self.0.update(bytes);
+            Ok(bytes.len())
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
     // Feed the exact canonical bytes directly into RustCrypto. The public
     // commitment and all size limits stay identical, without a block-sized
     // scratch copy on each validator or historical replay.
-    let mut hash = super::domain_hasher("BLOCK");
-    write_body(block, rows, &mut hash)?;
-    Ok(data_encoding::HEXLOWER.encode(&hash.finalize()))
+    let mut sink = BlockSink(super::domain_hasher("BLOCK"));
+    write_body(block, rows, &mut sink)?;
+    Ok(data_encoding::HEXLOWER.encode(&sink.0.finalize()))
 }
 
 /// In-memory state can only be initialized at pinned genesis. Reopen by
@@ -333,7 +345,9 @@ impl Replica {
         Ok(())
     }
 
-    fn check_header(&self, block: &Block) -> Result<CheckedBody> {
+    // Classification alone never authorizes a fresh body. The caller must
+    // verify its commitment, alone or alongside the certificate.
+    fn classify_header(&self, block: &Block) -> Result<CheckedBody> {
         self.check_position(block)?;
         if block.handoff.is_none() && self.prepared.as_ref().is_some_and(|p| p.matches(block)) {
             return Ok(CheckedBody::ExactPrepared);
@@ -341,7 +355,6 @@ impl Replica {
         // A prepared body has already passed the same size rules. The exact
         // comparison includes all transaction bytes and the current parent.
         block.check_limits(4)?;
-        Self::check_commitment(block)?;
         Ok(CheckedBody::Fresh)
     }
 
@@ -450,7 +463,10 @@ impl Replica {
         now: u64,
     ) -> Result<(Block, CheckedBody)> {
         let block = self.elected(proposer, eligible, locks, body, now)?;
-        let checked = self.check_header(&block)?;
+        let checked = self.classify_header(&block)?;
+        if matches!(checked, CheckedBody::Fresh) {
+            Self::check_commitment(&block)?;
+        }
         Ok((block, checked))
     }
 
@@ -602,8 +618,15 @@ impl Replica {
         block: Block,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<Progress> {
-        let checked = self.check_header(&block)?;
-        verify_votes(&block, &self.keys)?;
+        let checked = self.classify_header(&block)?;
+        match checked {
+            CheckedBody::ExactPrepared => verify_votes(&block, &self.keys)?,
+            CheckedBody::Fresh => {
+                super::verify_ballots_during(&block.hash, &block.votes, &self.keys, || {
+                    Self::check_commitment(&block)
+                })?
+            }
+        }
         let prepared = self.prepared.take();
         let (next, block) = match checked {
             CheckedBody::ExactPrepared => (prepared.ok_or("Missing prepared state")?.next, block),
@@ -1064,9 +1087,45 @@ mod tests {
                 assert!(prepare(&mut follower, changed).is_err());
                 assert!(follower.prepared.is_none());
             }
-            prepare(&mut follower, candidate)?;
+            prepare(&mut follower, candidate.clone())?;
             assert!(follower.prepared.is_some());
             assert_eq!(follower.progress()?.height, 0);
+
+            // Full replay has no private prepared body. An authentic
+            // certificate cannot approve altered transaction bytes and a
+            // correct commitment cannot compensate for either bad signature.
+            let mut replay = Replica::from_genesis(&pin, replica.state.clone())?;
+            let mut sealed = candidate;
+            let commitment = sealed["hash"].as_str().unwrap();
+            let mut ballots = Vec::new();
+            for id in 1..=3u8 {
+                let sig = voters[usize::from(id) - 1]
+                    .sign_envelope(&super::super::vote_message(id, commitment))?;
+                ballots.push(json!({"id":id,"signature":BASE64.encode(&sig)}));
+            }
+            sealed["votes"] = Value::Array(ballots);
+            let mut wrong_body = sealed.clone();
+            wrong_body["txs"][7]["nonce"] = json!(9);
+            assert!(replay.commit(wrong_body).is_err());
+            for offset in [1, 3310] {
+                let mut altered = sealed.clone();
+                let mut bytes = BASE64.decode(
+                    altered["votes"][0]["signature"]
+                        .as_str()
+                        .unwrap()
+                        .as_bytes(),
+                )?;
+                bytes[offset] ^= 1;
+                altered["votes"][0]["signature"] = json!(BASE64.encode(&bytes));
+                assert!(replay.commit(altered).is_err());
+                assert_eq!(replay.progress()?.height, 0);
+                assert_eq!(replay.state(), replica.state());
+            }
+            let live = follower.commit(sealed.clone())?;
+            let recovered = replay.commit(sealed)?;
+            assert_eq!(live.tip, recovered.tip);
+            assert_eq!(recovered.transactions, 8);
+            assert_eq!(follower.state(), replay.state());
         }
         let mut certified = body.clone();
         let hash = body["hash"].as_str().unwrap();

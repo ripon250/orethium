@@ -213,6 +213,7 @@ try {
     assert.equal(queue(rows[0]+JSON.stringify({...next[1],signature:wire.toString('base64')})+'\n').status,1);
   }
   assert.equal((await call(0,'oth_getHead')).head.height,3);
+  assert.equal(command('queue',rows[0],'100','--unknown').status,1);
   const sent=queue(rows.join(''));
   assert.equal(sent.status,0,sent.stderr);
   const queued=JSON.parse(sent.stdout);
@@ -233,13 +234,77 @@ try {
   assert.equal(JSON.parse(absent.stdout).receipts[1].status,'outsideRecentIndex');
   assert.equal(queue(rows[0]).status,1);
   assert.equal((await call(0,'oth_getAccount',[target])).account.balance,1182);
-  console.log(JSON.stringify({verified:true,seats:4,queueHeight:4,reconciled48:true,queueTamperingRejected:true,tip:head.tip,height:1,duplicateRejected:true,
+  const adaptive=await signTransfers04(sender,head.network,52,
+    Array.from({length:7},()=>({to:target,amount:2})));
+  const adaptiveLines=adaptive.map(tx=>JSON.stringify(tx)+'\n').join('');
+  for(const offset of [1,38973]){
+    const wire=Buffer.from(adaptive[0].signature,'base64');
+    wire[offset]^=1;
+    const altered=JSON.stringify({...adaptive[0],signature:wire.toString('base64')})+'\n';
+    assert.equal(command('queue',altered,'40','--adaptive').status,1);
+  }
+  const grouped=command('queue',adaptiveLines,'40','--adaptive');
+  assert.equal(grouped.status,0,grouped.stderr);
+  const receipts35=grouped.stdout.trim().split(/\r?\n/).map(row=>JSON.parse(row));
+  assert.deepEqual(receipts35.flatMap(r=>r.ids),adaptive.map(tx=>tx.id));
+  assert(receipts35.every(r=>r.suite===4&&r.matching.length===4));
+  assert.equal((await call(0,'oth_getAccount',[target])).account.balance,1196);
+  assert.equal(command('queue',adaptiveLines,'40','--adaptive').status,1);
+  const audited=command('audit','');
+  assert.equal(audited.status,0,audited.stderr);
+  assert.equal(JSON.parse(audited.stdout).snapshot.head.tip,receipts35.at(-1).confirmed.tip);
+  console.log(JSON.stringify({verified:true,seats:4,adaptivePayments:7,adaptiveReplayRejected:true,concurrentReplay:true,queueHeight:4,reconciled48:true,queueTamperingRejected:true,tip:head.tip,height:1,duplicateRejected:true,
     streamHeight:3,observationsVerified:2,streamBothComponentsRejected:true,
     account:address,amount:1000000000,restoredIndex:true,corruptEnrollmentRejected:true,monitor:true,coldRestored:true}));
 } finally {
   await app?.close();
   temp.remove();
 }
+
+// Exercise a disposable native-only network and restore its hot suffix.
+const lab=mkdtempDisposableSync(join(tmpdir(),'oth-exercise-'));
+try {
+  const dir=join(lab.path,'lab'),seat=join(dir,'seat-1');
+  const input=randomBytes(32).toString('hex')+'\n';
+  const args=['cluster','exercise',dir,'4',String(await labPorts(4)),'8','1','0'];
+  const run=(argv,deny=false,env=process.env)=>{
+    const r=spawnSync(executable,argv,{input,encoding:'utf8',windowsHide:true,timeout:200000,env});
+    assert.equal(r.status,deny?1:0,r.stderr);
+    return r.stdout.trim().split(/\r?\n/).filter(Boolean).map(x=>JSON.parse(x));
+  };
+  const rows=run(args);
+  const {commitment:pin}=rows[0];
+  assert.equal(rows.length,10);
+  assert.equal(rows[0].format,'OTH-EXERCISE-35');
+  assert.deepEqual(rows.slice(1,-1).map(r=>r.offlineSeat),[null,1,1,null,null,4,4,null]);
+  const summary=rows.at(-1);
+  assert.equal(summary.stage,'complete');
+  assert.equal(summary.payments,8);
+  assert.equal(summary.suite,4);
+  assert.equal(summary.replayedSeats,4);
+  assert.equal(summary.recoveries,2);
+  assert.equal(summary.publicLaunch,false);
+  run(args,true);
+  const inspect=['node','inspect',seat,pin];
+  const [{journalPin}]=run(inspect);
+  const cold=join(lab.path,'cold'),hot=join(lab.path,'hot.oth');
+  mkdirSync(cold,{mode:0o700});
+  const retain=['storage','retain',seat,pin,journalPin,hot,cold];
+  run([...retain,'8'],true);
+  const [retained]=run([...retain,'2']);
+  assert.equal(retained.archiveHeight,6);
+  assert.equal(retained.installed,false);
+  const active=join(seat,'votes.oth'),original=readFileSync(active);
+  renameSync(active,join(lab.path,'original.oth'));
+  renameSync(hot,active);
+  run(inspect,true);
+  const env={...process.env,OTH_COLD_STORE_1:cold,OTH_JOURNAL_PIN_1:journalPin};
+  assert.equal(run(inspect,false,env)[0].head.tip,summary.head.tip);
+  const recovered=join(lab.path,'recovered.oth');
+  run(['storage','restore',seat,pin,journalPin,recovered],false,env);
+  assert.deepEqual(readFileSync(recovered),original);
+  console.log(JSON.stringify({nativeExercise:true,offlineWindows:2,hotBlocks:2,restoredExactly:true}));
+}finally{lab.remove()}
 
 // Exercise the opt-in relay after the original restoration test.
 await import('./gateway-check.mts');

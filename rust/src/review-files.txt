@@ -128,6 +128,7 @@ docs/BUILD-31.md
 docs/BUILD-32.md
 docs/BUILD-33.md
 docs/BUILD-34.md
+docs/BUILD-35.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
@@ -136,6 +137,7 @@ docs/JOURNAL-31.md
 docs/JOURNAL-32.md
 docs/JOURNAL-33.md
 docs/JOURNAL-34.md
+docs/JOURNAL-35.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -154,6 +156,7 @@ docs/OPERATORS-31.md
 docs/OPERATORS-32.md
 docs/OPERATORS-33.md
 docs/OPERATORS-34.md
+docs/OPERATORS-35.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -353,6 +356,7 @@ rust/src/mesh.rs
 rust/src/miner.rs
 rust/src/monitor.rs
 rust/src/node.rs
+rust/src/operations.rs
 rust/src/payqueue.rs
 rust/src/pool.rs
 rust/src/portal.css

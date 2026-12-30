@@ -48,9 +48,53 @@ fn dispatch(mut reader: impl BufRead, tx: SyncSender<Event>) {
     }
 }
 
-// Start the timer on the first waiting item. Neither a slow producer nor
-// additional arrivals extend the deadline. EOF flushes the final partial group.
-fn consume<T>(rx: Receiver<Event>, wait: Duration, mut apply: T) -> Result<()>
+/// The deadline is a hard collection limit, separate from confirmation.
+/// A trickle flushes early. A continuous burst can fill a block. If a full
+/// block stalls, limit the next few groups and increase cautiously on recovery.
+struct Policy {
+    seats: Option<usize>,
+    cap: usize,
+}
+impl Policy {
+    fn new(seats: Option<usize>) -> Self {
+        Self { seats, cap: LIMIT }
+    }
+    fn delay(&self, left: Duration, count: usize) -> Duration {
+        let Some(seats) = self.seats else { return left };
+        let gap = match (count, seats) {
+            (1, 4) => 3,
+            (1, _) => 5,
+            (2..=7, _) => 3,
+            _ => 2,
+        };
+        left.min(Duration::from_millis(gap))
+    }
+    fn confirmed(&mut self, count: usize, elapsed: Duration) {
+        let Some(n) = self.seats else { return };
+        if count != self.cap {
+            return;
+        }
+        let slow = Duration::from_millis(if n == 7 { 650 } else { 500 });
+        if elapsed > slow {
+            self.cap = (self.cap / 2).max(12);
+        } else if elapsed < slow / 2 {
+            self.cap = (self.cap + 6).min(LIMIT);
+        }
+    }
+}
+#[cfg(test)]
+fn consume<T>(rx: Receiver<Event>, wait: Duration, apply: T) -> Result<()>
+where
+    T: FnMut(Vec<Payment>) -> Result<()>,
+{
+    collect_groups(rx, wait, Policy::new(None), apply)
+}
+fn collect_groups<T>(
+    rx: Receiver<Event>,
+    wait: Duration,
+    mut policy: Policy,
+    mut apply: T,
+) -> Result<()>
 where
     T: FnMut(Vec<Payment>) -> Result<()>,
 {
@@ -65,11 +109,11 @@ where
         }
         let deadline = Instant::now() + wait;
         let mut eof = false;
-        while rows.len() < LIMIT {
+        while rows.len() < policy.cap {
             let Some(left) = deadline.checked_duration_since(Instant::now()) else {
                 break;
             };
-            match rx.recv_timeout(left) {
+            match rx.recv_timeout(policy.delay(left, rows.len())) {
                 Ok(Event::Item(row)) => rows.push(*row),
                 Ok(Event::End) => {
                     eof = true;
@@ -82,7 +126,10 @@ where
                 }
             }
         }
+        let count = rows.len();
+        let submitted = Instant::now();
         apply(rows)?;
+        policy.confirmed(count, submitted.elapsed());
         if eof {
             return Ok(());
         }
@@ -90,18 +137,19 @@ where
     }
 }
 
-pub(crate) fn run(cfg: &Enrollment, wait: Duration) -> Result<()> {
+pub(crate) fn run(cfg: &Enrollment, wait: Duration, adaptive: bool) -> Result<()> {
     let network = cfg.genesis["network"].as_str().ok_or("No network")?;
     let mut members = seats(cfg)?;
     let mut previous = None;
     let mut index = 0_u64;
-    let (tx, rx) = sync_channel(4);
+    let policy = Policy::new(adaptive.then_some(members.len()));
+    let (tx, rx) = sync_channel(if adaptive { LIMIT } else { 4 });
     // This reader belongs to the CLI process. It has no handle to any seat.
     // A failed submit exits the command even if the producer still has stdin open.
     thread::Builder::new()
         .name("signed-input".into())
         .spawn(move || dispatch(io::stdin().lock(), tx))?;
-    consume(rx, wait, |rows| {
+    collect_groups(rx, wait, policy, |rows| {
         let txs = validated(rows, network)?;
         index = index.checked_add(1).ok_or("Queue index overflow")?;
         previous = Some(submit(&mut members, previous.as_ref(), index, txs)?);
@@ -244,6 +292,63 @@ mod tests {
             Ok(())
         })?;
         assert_eq!(count, 1);
+        Ok(())
+    }
+    #[test]
+    fn adaptive_cap_is_bounded_and_recovers_after_faster_receipts() {
+        for seats in [4, 7] {
+            let mut p = Policy::new(Some(seats));
+            assert_eq!(
+                p.delay(Duration::from_millis(1), 1),
+                Duration::from_millis(1)
+            );
+            assert_eq!(
+                p.delay(Duration::from_secs(1), 22),
+                Duration::from_millis(2)
+            );
+            p.confirmed(1, Duration::from_secs(1));
+            assert_eq!(p.cap, 48);
+            p.confirmed(48, Duration::from_millis(580));
+            assert_eq!(p.cap, if seats == 7 { 48 } else { 24 });
+            for _ in 0..8 {
+                p.confirmed(p.cap, Duration::from_secs(2));
+            }
+            assert_eq!(p.cap, 12);
+            for _ in 0..8 {
+                p.confirmed(p.cap, Duration::from_millis(40));
+            }
+            assert_eq!(p.cap, 48);
+        }
+    }
+    #[test]
+    fn adaptive_flush_preserves_order_and_stops_on_error() -> Result<()> {
+        let mut policy = Policy::new(Some(4));
+        policy.cap = 12;
+        let mut seen = Vec::new();
+        collect_groups(
+            feed((1..=49).map(line).collect()),
+            Duration::from_secs(1),
+            policy,
+            |batch| {
+                seen.extend(batch.iter().map(|tx| tx.nonce));
+                Ok(())
+            },
+        )?;
+        assert_eq!(seen, (1..=49).collect::<Vec<_>>());
+        let mut calls = 0;
+        assert!(
+            collect_groups(
+                feed(line(1).repeat(49)),
+                Duration::from_secs(1),
+                Policy::new(Some(7)),
+                |_| {
+                    calls += 1;
+                    Err("uncertain".into())
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(calls, 1);
         Ok(())
     }
     #[test]

@@ -8,7 +8,7 @@ import {BUILD_PIN} from './build-pin.mjs';
 const version='0.11.0';
 // The extracted node includes this client even without a sibling build catalog.
 // Updated by miners/build.mjs when the offline page is rebuilt.
-export const MINER_SHA256='24efb0047682c61b1329cfa701a86d324b97350803877bb9b91cb105cbbf617c';
+export const MINER_SHA256='c23a650c2d6dc24ffedbdd190e1ec8162ae2212086c680e351cde4b7dd77e777';
 const record=(name,group,title,kind,description)=>({name,group,title,kind,description});
 export const manifestName='Orethium-0.11.0-Builds.json';
 export const artifacts=Object.freeze({

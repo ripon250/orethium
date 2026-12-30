@@ -35,6 +35,27 @@ impl Drop for Seat {
     }
 }
 
+/// Only a validator may inherit its own storage settings. A cold volume
+/// cannot serve as its own trust anchor.
+pub(crate) fn storage_options(cmd: &mut Command, id: u8) -> Result<()> {
+    let key = format!("OTH_JOURNAL_PIN_{id}");
+    let cold = format!("OTH_COLD_STORE_{id}");
+    let pin = env::var_os(&key);
+    if let Some(ref value) = pin {
+        if !value.to_str().is_some_and(crate::valid_hash) {
+            return Err("Expected a valid seat journal pin".into());
+        }
+        cmd.env(&key, value);
+    }
+    if let Some(path) = env::var_os(&cold) {
+        if pin.is_none() || !Path::new(&path).is_absolute() {
+            return Err("Cold storage needs an absolute directory and a journal pin".into());
+        }
+        cmd.env(&cold, path);
+    }
+    Ok(())
+}
+
 fn start(dir: &Path, pin: &str, id: u8, secret: &[u8]) -> Result<Seat> {
     let mut cmd = Command::new(env::current_exe()?);
     cmd.env_clear();
@@ -47,6 +68,7 @@ fn start(dir: &Path, pin: &str, id: u8, secret: &[u8]) -> Result<Seat> {
             env::var_os("SystemRoot").ok_or("SystemRoot required")?,
         );
     }
+    storage_options(&mut cmd, id)?;
     let mut seat = Seat(
         cmd.args(["node", "serve"])
             .arg(dir.join(format!("seat-{id}")))
@@ -80,12 +102,16 @@ fn readiness(mut seats: Vec<Seat>, cfg: &Enrollment) -> Result<Vec<Seat>> {
     }
     drop(send);
     let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    let mut heights = vec![0; seats.len()];
     for _ in 0..seats.len() {
         let (idx, message) = recv
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .map_err(|_| "Validator startup failed. Check the vault, ports, locks and journal.")?;
         let id = (idx + 1) as u8;
         let hello = message?;
+        heights[idx] = hello["height"]
+            .as_u64()
+            .ok_or("Missing local seat height")?;
         if hello["ready"] != true
             || hello["seat"] != id
             || hello["genesis"] != cfg.pin
@@ -94,6 +120,11 @@ fn readiness(mut seats: Vec<Seat>, cfg: &Enrollment) -> Result<Vec<Seat>> {
         {
             return Err("Unexpected validator readiness".into());
         }
+    }
+    // Concurrent startup can bring a lagging seat up before its peers have
+    // opened transports. Reconcile once every peer has announced readiness.
+    if heights.windows(2).any(|w| w[0] != w[1]) {
+        super::monitor::reconcile(cfg, &heights, deadline)?;
     }
     Ok(seats)
 }
@@ -187,7 +218,10 @@ fn fund(dir: &Path, pin: &str, address: &str, sequence: &str) -> Result<()> {
     drop(identity);
     let id = tx["id"].clone();
     eprintln!("Reconcile this transaction ID before retrying: {id}");
-    let head = node::submit(cfg.api(1), &cfg.pin, vec![tx])?;
+    // Select a replayed endpoint before dispatch. Never automatically resend
+    // when a receipt is lost, even if the original endpoint disappears.
+    let (port, mut replica) = crate::monitor::source(&cfg)?;
+    let head = node::submit_verified(&mut replica, port, vec![tx])?;
     println!("{}", json!({"id":id,"head":head,"amount":1_000_000_000}));
     Ok(())
 }
@@ -284,6 +318,20 @@ pub fn capacity(args: &[String]) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     match args {
+        [op, path, pin, count, delay] if op == "monitor" => {
+            let count = quantity(count, 604_800)?;
+            let delay = quantity(delay, 3_600_000)?;
+            if delay < 250 || (count - 1) * delay > 604_800_000 {
+                return Err(
+                    "Limit polling to every 250 ms or slower and a seven-day window".into(),
+                );
+            }
+            crate::monitor::run(
+                &local(Path::new(path), pin)?,
+                count,
+                Duration::from_millis(delay),
+            )
+        }
         [op, path, pin] if op == "audit" => audit(Path::new(path), pin),
         [op, path, pin] if op == "serve" => serve(Path::new(path), pin, false),
         [op, path, pin, flag] if op == "serve" && flag == "--supervised" => {

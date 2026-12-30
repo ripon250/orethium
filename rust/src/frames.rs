@@ -1,9 +1,9 @@
 //! Lossless on-disk encoding. Both JSON and Build 27 V1 records remain
-//! readable. V5 uses wider lookback and finer alignment for binary tails. No
+//! readable. V6 also packs uppercase IDs and reusable binary spans. No
 //! dictionary survives a record. No signature or consensus field is omitted.
 use crate::Result;
 use base64_simd::{AsOut, STANDARD};
-use data_encoding::HEXLOWER;
+use data_encoding::{HEXLOWER, HEXUPPER};
 use std::{
     borrow::Cow,
     collections::{HashMap, VecDeque},
@@ -20,6 +20,10 @@ const V4: &[u8] = b"\xffOTH\x04";
 // V5 also backs Snapshot 31. These encoding parameters are part of its
 // canonical representation. Add a new version before changing them.
 const V5: &[u8] = b"\xffOTH\x05";
+// V6 is limited to live journals. Snapshot 31 retains its frozen V5 encoding.
+const V6: &[u8] = b"\xffOTH\x06";
+const TILES: u8 = 0xf7;
+const UPPER: u8 = 0xf8;
 const LOOKBACK: usize = 48;
 const TAIL: u8 = 0xf9;
 const QUOTED_REF: u8 = 0x80;
@@ -91,7 +95,7 @@ pub(crate) fn snapshot31(raw: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn journal(raw: Vec<u8>) -> Result<Vec<u8>> {
-    encode::<5>(raw)
+    encode::<6>(raw)
 }
 
 // A match must contain a complete 64-byte chunk of canonical Base64.
@@ -121,7 +125,7 @@ impl<'a> Candidates<'a> {
             while i > 64 && part[i - 64..i] == prior[i - 64..i] {
                 i -= 64;
             }
-            if VERSION == 5 {
+            if VERSION >= 5 {
                 while i > 4 && part[i - 4..i] == prior[i - 4..i] {
                     i -= 4;
                 }
@@ -132,7 +136,7 @@ impl<'a> Candidates<'a> {
                 best = Some((index, i / 4 * 3));
             }
         }
-        let window = if VERSION == 5 { LOOKBACK } else { 4 };
+        let window = if VERSION >= 5 { LOOKBACK } else { 4 };
         if self.recent.len() == window {
             self.recent.pop_front();
         }
@@ -140,6 +144,123 @@ impl<'a> Candidates<'a> {
         best
     }
 }
+// V6 checks opaque binary values for equal, aligned spans. A direct-mapped
+// lookup can miss a duplicate on collision. A candidate cannot be referenced
+// without comparing every byte. Only complete unpadded spans are reused.
+// The record-local table and one bitmap are bounded, even on repeated bytes.
+const TILE: usize = 192;
+const WIDTH: usize = TILE / 3 * 4;
+const SLOTS: usize = 16_384;
+
+#[derive(Default)]
+struct Tiles<'a> {
+    slots: Vec<u16>,
+    blobs: Vec<&'a [u8]>,
+}
+
+impl<'a> Tiles<'a> {
+    // Tiled data starts with the decoded length, then a bit per span. A set
+    // bit indexes an earlier binary value at the same offset. A clear bit
+    // stores a literal span. The last 1..=TILE bytes always stay literal.
+    fn write_if_smaller(
+        &mut self,
+        part: &'a [u8],
+        bytes: &[u8],
+        id: u16,
+        best: usize,
+        out: &mut Vec<u8>,
+    ) -> bool {
+        let count = (bytes.len() - 1) / TILE;
+        if count == 0 {
+            return false;
+        }
+        self.slots.resize(SLOTS, u16::MAX);
+        let mut ids = [u16::MAX; MAX_BINARY / TILE];
+        let mut matched = 0;
+        for (i, slot) in ids[..count].iter_mut().enumerate() {
+            let pos = i * WIDTH;
+            let chunk = &part[pos..pos + WIDTH];
+            let sample = u64::from_le_bytes(chunk[..8].try_into().unwrap());
+            let key = (sample ^ i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 50;
+            let old = std::mem::replace(&mut self.slots[key as usize], id);
+            if let Some(blob) = self.blobs.get(usize::from(old))
+                && blob.get(pos..pos + WIDTH) == Some(chunk)
+            {
+                *slot = old;
+                matched += 1;
+            }
+        }
+        self.blobs.resize(usize::from(id), &[]);
+        self.blobs.push(part);
+
+        let map_size = count.div_ceil(8);
+        if 3 + map_size + bytes.len() - matched * (TILE - 2) >= best {
+            return false;
+        }
+        out.push(TILES);
+        out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
+        let map = out.len();
+        out.resize(map + map_size, 0);
+        for (i, &source) in ids[..count].iter().enumerate() {
+            if source == u16::MAX {
+                out.extend_from_slice(&bytes[i * TILE..(i + 1) * TILE]);
+            } else {
+                out[map + i / 8] |= 1 << (i % 8);
+                out.extend_from_slice(&source.to_be_bytes());
+            }
+        }
+        out.extend_from_slice(&bytes[count * TILE..]);
+        true
+    }
+}
+
+fn read_tiles<'a>(
+    n: usize,
+    input: &'a [u8],
+    limit: usize,
+    out: &mut Vec<u8>,
+    refs: &[std::ops::Range<usize>],
+    binary_ids: &[bool],
+) -> Result<&'a [u8]> {
+    if n <= TILE || STANDARD.encoded_length(n) > limit - out.len() {
+        return Err("Invalid binary span length".into());
+    }
+    let count = (n - 1) / TILE;
+    let (map, mut rest) = input
+        .split_at_checked(count.div_ceil(8))
+        .ok_or("Missing span map")?;
+    if map.iter().all(|b| *b == 0)
+        || (!count.is_multiple_of(8) && map[map.len() - 1] >> (count % 8) != 0)
+    {
+        return Err("Invalid binary span map".into());
+    }
+    for i in 0..=count {
+        if i < count && map[i / 8] & (1 << (i % 8)) != 0 {
+            let (index, following) = rest.split_at_checked(2).ok_or("Missing span reference")?;
+            let id = usize::from(u16::from_be_bytes(index.try_into()?));
+            let prior = refs.get(id).ok_or("Unknown span reference")?;
+            if binary_ids.get(id) != Some(&true) || prior.len() < (i + 1) * WIDTH {
+                return Err("Invalid binary span source".into());
+            }
+            let from = prior.start + i * WIDTH;
+            if out[from + WIDTH - 1] == b'=' {
+                return Err("Padded span source".into());
+            }
+            out.extend_from_within(from..from + WIDTH);
+            rest = following;
+        } else {
+            let size = TILE.min(n - i * TILE);
+            let (literal, following) =
+                rest.split_at_checked(size).ok_or("Truncated binary span")?;
+            let start = out.len();
+            out.resize(start + STANDARD.encoded_length(size), 0);
+            let _ = STANDARD.encode(literal, out[start..].as_out());
+            rest = following;
+        }
+    }
+    Ok(rest)
+}
+
 fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
     // Reserved tag bytes cannot occur in UTF-8. Quote boundaries are just
     // cheap candidate ranges, including when a quote is escaped.
@@ -150,10 +271,12 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
         3 => V3,
         4 => V4,
         5 => V5,
+        6 => V6,
         _ => return Err("Invalid journal format".into()),
     });
     let keys = if VERSION >= 4 { KEYS } else { &KEYS[..V3_KEYS] };
     let mut tails: HashMap<_, Candidates<'_>> = HashMap::new();
+    let mut tiles = Tiles::default();
     let mut previous_key = None;
     let mut fields = HashMap::new();
     let mut count = 0usize;
@@ -221,18 +344,30 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
             if part.len() == 64 && HEXLOWER.decode_mut(part, &mut digest).is_ok() {
                 out.push(HEX);
                 out.extend_from_slice(&digest);
+            } else if VERSION == 6
+                && part.len() == 64
+                && HEXUPPER.decode_mut(part, &mut digest).is_ok()
+            {
+                out.push(UPPER);
+                out.extend_from_slice(&digest);
             } else {
                 out.extend_from_slice(&[TEXT, part.len() as u8]);
                 out.extend_from_slice(part);
             }
         } else if let Some(bytes) = binary(part) {
             out.extend_from_slice(&raw[last..begin]);
-            if VERSION >= 4
-                && let Some((id, prefix)) = tails
+            let tail = if VERSION >= 4 {
+                tails
                     .entry((part.len(), &part[part.len() - 64..]))
                     .or_default()
                     .insert::<VERSION>(part, count as u16)
-            {
+            } else {
+                None
+            };
+            let best = tail.map_or(bytes.len() + 3, |(_, prefix)| prefix + 5);
+            if VERSION == 6 && tiles.write_if_smaller(part, &bytes, count as u16, best, &mut out) {
+                // Already emitted the exact smaller representation.
+            } else if let Some((id, prefix)) = tail {
                 out.push(TAIL);
                 out.extend_from_slice(&id.to_be_bytes());
                 out.extend_from_slice(&(prefix as u16).to_be_bytes());
@@ -257,11 +392,14 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
-    let v5 = stored.starts_with(V5);
+    let v6 = stored.starts_with(V6);
+    let v5 = v6 || stored.starts_with(V5);
     let v4 = v5 || stored.starts_with(V4);
     let keys = if v4 { KEYS } else { &KEYS[..V3_KEYS] };
     let v3 = v4 || stored.starts_with(V3);
-    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V5) {
+    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V6) {
+        (body, true)
+    } else if let Some(body) = stored.strip_prefix(V5) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V4) {
         (body, true)
@@ -281,7 +419,10 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     let mut binary_ids = Vec::new();
     let mut has_key = false;
     while !input.is_empty() {
-        let i = input.iter().position(|&v| v >= TAIL).unwrap_or(input.len());
+        let i = input
+            .iter()
+            .position(|&v| v >= TILES)
+            .unwrap_or(input.len());
         if i > limit - out.len() {
             return Err("Expanded journal limit".into());
         }
@@ -291,7 +432,7 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
             break;
         }
         let start = out.len();
-        let is_binary = matches!(input[0], BLOB | TAIL);
+        let is_binary = matches!(input[0], BLOB | TAIL | TILES);
         match input {
             [KEY, id, rest @ ..] if v3 => {
                 let quoted = v4 && id & QUOTED_REF != 0;
@@ -367,6 +508,16 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
                 out.extend_from_within(source.start + len..source.end);
                 input = &rest[n..];
             }
+            [TILES, hi, lo, rest @ ..] if v6 => {
+                input = read_tiles(
+                    usize::from(u16::from_be_bytes([*hi, *lo])),
+                    rest,
+                    limit,
+                    &mut out,
+                    &refs,
+                    &binary_ids,
+                )?;
+            }
             [BLOB, hi, lo, rest @ ..] => {
                 let n = u16::from_be_bytes([*hi, *lo]) as usize;
                 let len = STANDARD.encoded_length(n);
@@ -385,6 +536,11 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
                 std::str::from_utf8(&rest[..n])?;
                 out.extend_from_slice(&rest[..n]);
                 input = &rest[n..];
+            }
+            [UPPER, rest @ ..] if v6 && rest.len() >= 32 && limit - start >= 64 => {
+                out.resize(start + 64, 0);
+                HEXUPPER.encode_mut(&rest[..32], &mut out[start..]);
+                input = &rest[32..];
             }
             [HEX, rest @ ..] if v2 && rest.len() >= 32 && limit - start >= 64 => {
                 out.resize(start + 64, 0);
@@ -528,7 +684,7 @@ mod tests {
         let old = pack(raw.clone())?;
         let compact = journal(raw.clone())?;
         assert!(old.starts_with(V2));
-        assert!(compact.starts_with(V5));
+        assert!(compact.starts_with(V6));
         assert!(compact.len() < old.len());
         for frame in [old, compact] {
             assert_eq!(unpack(&frame, raw.len())?.as_ref(), raw);
@@ -545,7 +701,7 @@ mod tests {
            "timestamp":1234567890123u64,"entry":false,"signature":"x".repeat(33),"proposal":{"id":1}});
         let bytes = serde_json::to_vec(&doc)?;
         let frame = journal(bytes.clone())?;
-        assert!(frame.starts_with(V5));
+        assert!(frame.starts_with(V6));
         assert_eq!(&*unpack(&frame, bytes.len())?, bytes);
         Ok(())
     }
@@ -641,7 +797,7 @@ mod tests {
     }
 
     #[test]
-    fn v5_live_transfers_preserve_all_individually_signed_payloads() -> Result<()> {
+    fn v6_live_transfers_preserve_all_individually_signed_payloads() -> Result<()> {
         let sender = crate::HybridSigningKey::generate()?;
         let recipient = crate::HybridSigningKey::generate()?.address()?;
         let rows: Vec<_> = (1..=32)
@@ -659,12 +815,17 @@ mod tests {
         let old = encode::<3>(raw.clone())?;
         let v4 = encode::<4>(raw.clone())?;
         let v2 = pack(raw.clone())?;
+        let v5 = snapshot31(raw.clone())?;
         let packed = journal(raw.clone())?;
+        assert!(v5.starts_with(V5));
+        assert!(packed.starts_with(V6));
+        assert!(packed.len() <= v5.len());
         eprintln!(
-            "32 Suite 04 transfers, V2 {} bytes, V3 {} bytes, V4 {} bytes, V5 {} bytes",
+            "32 Suite 04 transfers, V2 {} bytes, V3 {} bytes, V4 {} bytes, V5 {} bytes, V6 {} bytes",
             v2.len(),
             old.len(),
             v4.len(),
+            v5.len(),
             packed.len()
         );
         assert!(packed.len() <= v4.len());
@@ -686,7 +847,7 @@ mod tests {
         fields.push(last);
         let raw = serde_json::to_vec(&fields.iter().map(|x| BASE64.encode(x)).collect::<Vec<_>>())?;
         let old = encode::<4>(raw.clone())?;
-        let v5 = journal(raw.clone())?;
+        let v5 = snapshot31(raw.clone())?;
         assert!(old.len() > v5.len() + 400);
         assert_eq!(unpack(&v5, raw.len())?.as_ref(), raw);
         assert!(unpack(&v5, raw.len() - 1).is_err());
@@ -721,6 +882,88 @@ mod tests {
     fn non_binary_records_keep_the_original_encoding() -> Result<()> {
         let raw = serde_json::to_vec(&serde_json::json!({"memo":"@".repeat(1500)}))?;
         assert_eq!(pack(raw.clone())?, raw);
+        Ok(())
+    }
+
+    #[test]
+    fn v6_roundtrips_interior_spans_across_equal_and_different_lengths() -> Result<()> {
+        for n in [
+            TILE + 1,
+            TILE + 2,
+            TILE + 3,
+            2 * TILE,
+            16 * TILE,
+            16 * TILE + 1,
+            38974,
+            65535,
+        ] {
+            let a = vec![0x1b; n];
+            let mut b = a.clone();
+            *b.last_mut().unwrap() = 0xf8;
+            let mut c = b.clone();
+            c.extend_from_slice(&[0xfe; 120]);
+            let mut d = c.clone();
+            d[11] ^= 17;
+            *d.last_mut().unwrap() = 0x55;
+            let raw = serde_json::to_vec(&[
+                BASE64.encode(&a),
+                BASE64.encode(&b),
+                BASE64.encode(&c),
+                BASE64.encode(&d),
+                "A1".repeat(32),
+                "a1".repeat(32),
+                "Aa".repeat(32),
+                "A1".repeat(32),
+            ])?;
+            let prior = snapshot31(raw.clone())?;
+            let packed = journal(raw.clone())?;
+            assert!(packed.starts_with(V6));
+            assert!(packed.len() + TILE < prior.len());
+            assert_eq!(journal(raw.clone())?, packed);
+            assert_eq!(unpack(&packed, raw.len())?.as_ref(), raw);
+            assert_eq!(unpack(&prior, raw.len())?.as_ref(), raw);
+            assert!(unpack(&packed, raw.len() - 1).is_err());
+            assert!(unpack(&[V5, &packed[V6.len()..]].concat(), raw.len()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn v6_rejects_bad_spans_cross_version_tags_and_expansion_limits() -> Result<()> {
+        let literal = [V6, &[BLOB, 0, 192], &[0x77; 192]].concat();
+        let valid = [TILES, 0, 193, 1, 0, 0, 1];
+        let packed = [&literal[..], &valid].concat();
+        let mut expanded = BASE64.encode(&[0x77; 192]);
+        expanded.push_str(&BASE64.encode(&[&[0x77; 192][..], &[1]].concat()));
+        assert_eq!(
+            unpack(&packed, expanded.len())?.as_ref(),
+            expanded.as_bytes()
+        );
+        assert!(unpack(&packed, expanded.len() - 1).is_err());
+        for i in 1..valid.len() {
+            assert!(unpack(&[&literal[..], &valid[..i]].concat(), 2048).is_err());
+        }
+        for bad in [
+            [TILES, 0, 192, 1, 0, 0, 1],
+            [TILES, 0, 193, 1, 0, 1, 1],
+            [TILES, 0, 193, 0, 0, 0, 1],
+            [TILES, 0, 193, 3, 0, 0, 1],
+            [TILES, 0, 193, 128, 0, 0, 1],
+            [TILES, 255, 255, 255, 255, 255, 255],
+        ] {
+            assert!(unpack(&[&literal[..], &bad].concat(), 2048).is_err());
+        }
+        for n in [128u8, 190, 191] {
+            let source = [V6, &[BLOB, 0, n], &vec![42; usize::from(n)], &valid].concat();
+            assert!(unpack(&source, 2048).is_err());
+        }
+        for prefix in [V1, V2, V3, V4, V5] {
+            assert!(unpack(&[prefix, &[UPPER], &[0x5a; 32]].concat(), 2048).is_err());
+            assert!(unpack(&[prefix, &packed[V6.len()..]].concat(), 2048).is_err());
+        }
+        assert!(unpack(&[V6, &[UPPER], &[0x5a; 31]].concat(), 2048).is_err());
+        assert!(unpack(&[V6, &[UPPER], &[0x5a; 32]].concat(), 63).is_err());
+        assert!(unpack(&[V6, &[UPPER], &[0x5a; 32], &valid].concat(), 2048).is_err());
         Ok(())
     }
 }

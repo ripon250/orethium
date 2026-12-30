@@ -10,6 +10,9 @@ use crate::{
     vault::{self, Enrollment},
     verify::{verify_envelope, vote_message},
 };
+#[path = "cold.rs"]
+mod cold;
+pub use cold::storage;
 #[path = "frames.rs"]
 pub(crate) mod frames;
 use data_encoding::BASE64;
@@ -196,6 +199,7 @@ impl EncodedRecord {
 }
 struct Log {
     file: File,
+    cold: Option<cold::Prefix>,
     checksum: [u8; 32],
     offset: u64,
     fault: bool,
@@ -208,19 +212,29 @@ impl Log {
         }
     }
     fn next(&mut self) -> Result<Option<Record>> {
+        // A record is either entirely in the read-only prefix or entirely
+        // in the suffix. EOF inside the expected prefix is a hard failure.
+        let prefix = self.cold.as_mut().filter(|cold| self.offset < cold.end);
+        let (file, remaining) = match prefix {
+            Some(p) => (&mut p.file, Some(p.end - self.offset)),
+            None => (&mut self.file, None),
+        };
         let mut size = [0u8; 4];
-        if self.file.read(&mut size[..1])? == 0 {
+        if file.read(&mut size[..1])? == 0 {
+            if remaining.is_some() {
+                return Err("Truncated cold prefix".into());
+            }
             return Ok(None);
         }
-        self.file.read_exact(&mut size[1..])?;
+        file.read_exact(&mut size[1..])?;
         let count = u32::from_be_bytes(size) as usize;
-        if !(1..=MAX_ENTRY).contains(&count) {
+        if !(1..=MAX_ENTRY).contains(&count) || remaining.is_some_and(|n| n < count as u64 + 36) {
             return Err("Invalid journal frame".into());
         }
         let mut bytes = vec![0; count];
-        self.file.read_exact(&mut bytes)?;
+        file.read_exact(&mut bytes)?;
         let mut sum = [0u8; 32];
-        self.file.read_exact(&mut sum)?;
+        file.read_exact(&mut sum)?;
         if sum != self.hash(&bytes) {
             return Err("Journal checksum mismatch".into());
         }
@@ -247,7 +261,11 @@ impl Log {
         }
         let start = self.offset;
         self.fault = true;
-        if self.file.seek(SeekFrom::End(0))? != start {
+        let physical = match &self.cold {
+            Some(cold) => cold.hot_offset(start)?,
+            None => start,
+        };
+        if self.file.seek(SeekFrom::End(0))? != physical {
             return Err("Unexpected journal length".into());
         }
         self.file.write_all(&(bytes.len() as u32).to_be_bytes())?;
@@ -358,6 +376,18 @@ impl Journal {
     /// through that record, including any pending vote. Always replay from
     /// genesis and validate newer records in full before permitting a vote.
     fn open_pinned(dir: &Path, seat: u8, cfg: &Enrollment, pin: Option<&str>) -> Result<Self> {
+        let cold = std::env::var_os(format!("OTH_COLD_STORE_{seat}")).map(std::path::PathBuf::from);
+        Self::replay(dir, seat, cfg, pin, &dir.join("votes.oth"), cold.as_deref())
+    }
+
+    fn replay(
+        dir: &Path,
+        seat: u8,
+        cfg: &Enrollment,
+        pin: Option<&str>,
+        path: &Path,
+        root: Option<&Path>,
+    ) -> Result<Self> {
         if seat == 0 || usize::from(seat) > cfg.transport_keys.len() {
             return Err("Invalid voting identity".into());
         }
@@ -373,10 +403,13 @@ impl Journal {
                 Ok(bytes)
             })
             .transpose()?;
-        let mut file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .open(dir.join("votes.oth"))?;
+        if root.is_some() {
+            if anchor.is_none() {
+                return Err("Tiered journal requires an independent checkpoint".into());
+            }
+            cold::regular(path)?;
+        }
+        let mut file = OpenOptions::new().read(true).write(true).open(path)?;
         file.try_lock().map_err(|_| "Journal already in use")?;
         let expected = header(seat, &cfg.identity_pin(dir, seat)?);
         let mut first = vec![0; expected.len()];
@@ -384,8 +417,12 @@ impl Journal {
         if first != expected {
             return Err("Journal identity mismatch".into());
         }
+        let cold = root
+            .map(|root| cold::Prefix::load(root, &mut file, &expected))
+            .transpose()?;
         let mut log = Log {
             file,
+            cold,
             offset: first.len() as u64,
             checksum: Sha3_256::digest(first).into(),
             fault: false,
@@ -398,7 +435,18 @@ impl Journal {
         let mut anchored = anchor.is_none();
         loop {
             let head = log.cursor();
-            anchored |= anchor == Some(head.checksum);
+            if let Some(prefix) = &log.cold
+                && head.offset == prefix.end
+                && (prefix.pin != head.checksum
+                    || pending.is_some()
+                    || permit.is_some()
+                    || blocks.is_empty())
+            {
+                return Err("Invalid cold journal boundary".into());
+            }
+            // Old checkpoints behind the split cannot authenticate the prefix.
+            anchored |= anchor == Some(head.checksum)
+                && log.cold.as_ref().is_none_or(|p| head.offset >= p.end);
             let Some(entry) = log.next()? else {
                 break;
             };
@@ -576,7 +624,19 @@ impl Journal {
         let (offset, checksum) = (self.log.offset, self.log.checksum);
         self.log.fault = true;
         let start = index.start;
-        self.log.file.seek(SeekFrom::Start(start.offset))?;
+        match &mut self.log.cold {
+            Some(cold) if start.offset < cold.end => {
+                cold.file.seek(SeekFrom::Start(start.offset))?;
+            }
+            Some(cold) => {
+                self.log
+                    .file
+                    .seek(SeekFrom::Start(cold.hot_offset(start.offset)?))?;
+            }
+            None => {
+                self.log.file.seek(SeekFrom::Start(start.offset))?;
+            }
+        }
         self.log.offset = start.offset;
         self.log.checksum = start.checksum;
         let entry = self.log.next()?.ok_or("Invalid archive index")?;
@@ -649,7 +709,7 @@ impl Journal {
         });
         let mut verify = || {
             self.replica
-                .prepare_proposal(proposer, eligible, locks, candidate.clone(), now)
+                .prepare_ref(proposer, eligible, locks, candidate, now)
         };
         // Only compute bytes on the worker. It never receives a file handle,
         // authority to vote, a private key or the ability to publish state.
@@ -1613,6 +1673,154 @@ mod tests {
         let mut reopened = f.open()?;
         assert_eq!(reopened.progress()?.tip, head.tip);
         assert_eq!(reopened.block(1)?, block);
+        Ok(())
+    }
+
+    fn next_certified(journal: &mut Journal, f: &Fixture) -> Result<Value> {
+        let head = journal.progress()?;
+        let height = head.height + 1;
+        let payment = f.treasury.sign_transfer(
+            f.cfg.genesis["network"].as_str().unwrap(),
+            height,
+            &f.voters[0].address()?,
+            42,
+            "Tiered replay",
+        )?;
+        let proposal = journal.propose(&head, &[payment], None, height)?;
+        let vote = journal.vote(
+            &f.voters[0],
+            head.leader_order[0],
+            LIVE,
+            &[],
+            &proposal,
+            height,
+        )?;
+        let block = f.certify(&proposal, vote)?;
+        journal.commit(block.clone())?;
+        Ok(block)
+    }
+
+    #[test]
+    fn cold_stage_preserves_authority_checks_random_access_and_repeated_offload() -> Result<()> {
+        let f = Fixture::new()?;
+        // Resolve platform aliases in the test directory before testing
+        // the strict staging policy (macOS /var is a symlink).
+        let dir = f.dir.canonicalize()?;
+        let root = dir.join("private");
+        fs::create_dir(&root)?;
+        let hot = dir.join("new.oth");
+        let mut journal = f.open()?;
+        let old_pin = journal.pin()?;
+        let first = next_certified(&mut journal, &f)?;
+        let pin = journal.pin()?;
+        drop(journal);
+        let original = fs::read(f.path())?;
+        let stage = |pin: &str| -> Result<Value> {
+            cold::prepare(f.open()?, &f.dir, &f.cfg, pin, &hot, Some(&root))
+        };
+        assert!(stage(&old_pin).is_err());
+        assert!(!hot.exists());
+        assert!(stage(&pin)?["installed"] == false);
+        let prefix = root.join(format!("{pin}.oth"));
+        assert!(fs::metadata(&hot)?.len() < 200);
+        assert_eq!(fs::read(f.path())?, original);
+        assert_eq!(fs::read(&prefix)?, original);
+        assert!(stage(&pin).is_err());
+        let reopen = |pin: Option<&str>, root: Option<&Path>| {
+            Journal::replay(&f.dir, 1, &f.cfg, pin, &hot, root)
+        };
+        assert!(reopen(None, Some(&root)).is_err());
+        assert!(reopen(Some(&old_pin), Some(&root)).is_err());
+        assert!(reopen(Some(&pin), None).is_err());
+        assert!(reopen(Some(&pin), Some(&dir)).is_err());
+        let mut tiered = reopen(Some(&pin), Some(&root))?;
+        assert_eq!(tiered.block(1)?, first);
+        let second = next_certified(&mut tiered, &f)?;
+        let newer_pin = tiered.pin()?;
+        let third = next_certified(&mut tiered, &f)?;
+        assert_eq!(tiered.block(2)?, second);
+        assert_eq!(tiered.block(1)?, first);
+        assert_eq!(tiered.block(3)?, third);
+        let latest = tiered.pin()?;
+        drop(tiered);
+        let mut tiered = reopen(Some(&newer_pin), Some(&root))?;
+        assert_eq!(tiered.pin()?, latest);
+        assert_eq!(tiered.block(1)?, first);
+        assert_eq!(tiered.block(2)?, second);
+        assert_eq!(tiered.block(3)?, third);
+        let restored = dir.join("full.oth");
+        cold::prepare(tiered, &f.dir, &f.cfg, &latest, &restored, None)?;
+        let full = fs::read(&restored)?;
+        assert!(full.starts_with(&original));
+        assert_eq!(fs::read(&prefix)?, original);
+        let mut complete = Journal::replay(&f.dir, 1, &f.cfg, Some(&latest), &restored, None)?;
+        assert_eq!(complete.block(2)?, second);
+        assert_eq!(complete.block(3)?, third);
+        drop(complete);
+
+        let restaged = dir.join("again.oth");
+        let other = dir.join("next");
+        fs::create_dir(&other)?;
+        cold::prepare(
+            reopen(Some(&pin), Some(&root))?,
+            &f.dir,
+            &f.cfg,
+            &latest,
+            &restaged,
+            Some(&other),
+        )?;
+        let merged = other.join(format!("{latest}.oth"));
+        assert_eq!(fs::read(&merged)?, full);
+        let mut copy = Journal::replay(&f.dir, 1, &f.cfg, Some(&latest), &restaged, Some(&other))?;
+        assert_eq!(copy.block(1)?, first);
+        assert_eq!(copy.block(3)?, third);
+        drop(copy);
+
+        // Wrong digest, truncation and replacing a prefix with a longer
+        // otherwise valid history are all fatal.
+        for bad in [
+            original[..original.len() - 1].to_vec(),
+            {
+                let mut data = original.clone();
+                let i = data.len() / 2;
+                data[i] ^= 1;
+                data
+            },
+            full,
+        ] {
+            fs::write(&prefix, bad)?;
+            assert!(reopen(Some(&pin), Some(&root)).is_err());
+        }
+        fs::remove_file(&prefix)?;
+        assert!(reopen(Some(&pin), Some(&root)).is_err());
+        for path in [hot, restored, restaged, merged] {
+            fs::remove_file(path)?;
+        }
+        fs::remove_dir(&root)?;
+        fs::remove_dir(&other)?;
+        Ok(())
+    }
+
+    #[test]
+    fn cold_stage_rejects_pending_vote_without_writes() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let root = dir.join("private");
+        let dest = dir.join("new.oth");
+        fs::create_dir(&root)?;
+        let mut journal = f.open()?;
+        let pin = journal.pin()?;
+        assert!(cold::prepare(journal, &f.dir, &f.cfg, &pin, &dest, Some(&root)).is_err());
+        journal = f.open()?;
+        next_certified(&mut journal, &f)?;
+        let head = journal.progress()?;
+        let proposal = journal.propose(&head, &[], None, 2)?;
+        journal.vote(&f.voters[0], head.leader_order[0], LIVE, &[], &proposal, 2)?;
+        let pin = journal.pin()?;
+        assert!(cold::prepare(journal, &f.dir, &f.cfg, &pin, &dest, Some(&root)).is_err());
+        assert!(!dest.exists() && fs::read_dir(&root)?.next().is_none());
+        assert_eq!(f.open()?.pending(), Some(&proposal));
+        fs::remove_dir(root)?;
         Ok(())
     }
 }

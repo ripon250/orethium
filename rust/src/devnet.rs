@@ -43,6 +43,11 @@ fn start(args: &[&str], password: Option<&[u8]>) -> Result<(Service, Value)> {
             env::var_os("SystemRoot").ok_or("Missing Windows root")?,
         );
     }
+    if args[0] == "cluster" {
+        for id in 1..=7 {
+            crate::cluster::storage_options(&mut cmd, id)?;
+        }
+    }
     if args[0] == "site" {
         for key in [
             "OTH_SITE_DATA",
@@ -299,7 +304,7 @@ mod tests {
         assert!(!pinned(&msg, "b", 20030, "site"));
         assert!(!pinned(&msg, "a", 20031, "site"));
         msg["suite"] = json!(3);
-        assert!(!pinned(&msg, "a", 20031, "site"));
+        assert!(!pinned(&msg, "a", 20030, "site"));
         msg["suite"] = json!(4);
         msg["publicLaunch"] = json!(true);
         assert!(!pinned(&msg, "a", 20030, "site"));

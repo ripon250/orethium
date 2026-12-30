@@ -13,6 +13,7 @@ use std::{
     sync::{
         Arc,
         atomic::{AtomicUsize, Ordering},
+        mpsc::{SyncSender, TrySendError, sync_channel},
     },
     thread,
     time::{Duration, Instant},
@@ -28,8 +29,47 @@ impl Drop for Lease {
         self.0.fetch_sub(1, Ordering::AcqRel);
     }
 }
+
+type Admission = (TcpStream, Lease);
+
+// A rendezvous never queues a socket behind another client's request. Reuse
+// two idle RPC threads for the common short-lived head, account and submit
+// calls. Each request retains its own admission lease, socket and deadline.
+// Busy workers (including WebSockets) cannot hold up a fresh connection.
+fn rpc_workers(node: &Arc<Seat>) -> Vec<SyncSender<Admission>> {
+    (0..2)
+        .filter_map(|id| {
+            let (sender, receiver) = sync_channel::<Admission>(0);
+            let node = node.clone();
+            thread::Builder::new()
+                .name(format!("oth-rpc-{id}"))
+                .stack_size(8 << 20)
+                .spawn(move || {
+                    for (socket, _permit) in receiver {
+                        let _ = serve(socket, &node);
+                    }
+                })
+                .ok()?;
+            Some(sender)
+        })
+        .collect()
+}
+
+fn dispatch_idle(workers: &[SyncSender<Admission>], mut job: Admission) -> Option<Admission> {
+    for worker in workers {
+        match worker.try_send(job) {
+            Ok(()) => return None,
+            Err(TrySendError::Full(returned) | TrySendError::Disconnected(returned)) => {
+                job = returned;
+            }
+        }
+    }
+    Some(job)
+}
+
 pub(super) fn listen(listener: TcpListener, node: Arc<Seat>, peer: bool) -> Result<()> {
     let busy = Arc::new(AtomicUsize::new(0));
+    let workers = if peer { Vec::new() } else { rpc_workers(&node) };
     for connection in listener.incoming() {
         let stream = match connection {
             Ok(s) => s,
@@ -48,6 +88,9 @@ pub(super) fn listen(listener: TcpListener, node: Arc<Seat>, peer: bool) -> Resu
         if busy.fetch_add(1, Ordering::AcqRel) >= if peer { 24 } else { 8 } {
             continue;
         }
+        let Some((stream, permit)) = dispatch_idle(&workers, (stream, permit)) else {
+            continue;
+        };
         let node = node.clone();
         thread::Builder::new().stack_size(8 << 20).spawn(move || {
             let _permit = permit;
@@ -474,18 +517,73 @@ pub(crate) fn respond(socket: &mut TcpStream, status: u16, value: Value) -> Resu
         503 => "Service Unavailable",
         _ => "Bad Request",
     };
-    write!(
-        socket,
+    // One write for small replies. Keep the large signed block in its own
+    // buffer rather than copying it again just to prepend the headers.
+    let mut header = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n",
         bytes.len()
-    )?;
-    socket.write_all(&bytes)?;
+    ).into_bytes();
+    if bytes.len() <= 8192 {
+        header.extend_from_slice(&bytes);
+        socket.write_all(&header)?;
+    } else {
+        socket.write_all(&header)?;
+        socket.write_all(&bytes)?;
+    }
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    fn socket_pair() -> Result<(TcpStream, TcpStream)> {
+        let listener = TcpListener::bind(("127.0.0.1", 0))?;
+        let client = TcpStream::connect(listener.local_addr()?)?;
+        let (server, _) = listener.accept()?;
+        client.set_read_timeout(Some(Duration::from_secs(5)))?;
+        Ok((server, client))
+    }
+
+    #[test]
+    fn rpc_admissions_are_delivered_once_or_returned_without_queuing() -> Result<()> {
+        let (stream, _client) = socket_pair()?;
+        let (busy, _receiver) = sync_channel(0);
+        let (closed, dropped) = sync_channel(0);
+        drop(dropped);
+        let count = Arc::new(AtomicUsize::new(1));
+        let returned = dispatch_idle(&[busy, closed], (stream, Lease(count.clone())))
+            .ok_or("Lost an unaccepted connection")?;
+        assert_eq!(count.load(Ordering::Acquire), 1);
+        let (ready, rx) = sync_channel(1);
+        assert!(dispatch_idle(&[ready], returned).is_none());
+        assert_eq!(count.load(Ordering::Acquire), 1);
+        drop(rx.recv()?);
+        assert_eq!(count.load(Ordering::Acquire), 0);
+        assert!(rx.try_recv().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn small_and_large_rpc_replies_keep_identical_strict_framing() -> Result<()> {
+        for length in [0, 8190, 8191, 51_968] {
+            let (mut server, mut client) = socket_pair()?;
+            let payload = json!("A".repeat(length));
+            let expected = serde_json::to_vec(&payload)?;
+            let writer = thread::spawn(move || respond(&mut server, 200, payload));
+            let mut bytes = Vec::new();
+            client.read_to_end(&mut bytes)?;
+            writer.join().map_err(|_| "Reply worker failed")??;
+            let header = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n",
+                expected.len()
+            );
+            assert_eq!(
+                bytes.strip_prefix(header.as_bytes()),
+                Some(expected.as_slice())
+            );
+        }
+        Ok(())
+    }
     #[test]
     fn websocket_only_accepts_strict_loopback_upgrades() {
         let input = "GET /ws HTTP/1.1\r\nHost: 127.0.0.1:19800\r\nConnection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Key: AQIDBAUGBwgJCgsMDQ4PEA==\r\nSec-WebSocket-Version: 13\r\n\r\n";

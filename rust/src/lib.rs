@@ -20,8 +20,12 @@ pub mod field;
 #[cfg(feature = "node")]
 mod journal;
 #[cfg(feature = "node")]
+pub use journal::storage;
+#[cfg(feature = "node")]
 mod mesh;
 pub mod miner;
+#[cfg(feature = "node")]
+mod monitor;
 #[cfg(feature = "node")]
 pub mod node;
 #[cfg(feature = "node")]
@@ -32,6 +36,8 @@ pub mod qualification;
 pub mod reviews;
 pub mod rpc;
 mod transfer;
+#[cfg(feature = "node")]
+pub mod trial;
 #[cfg(feature = "node")]
 mod vault;
 mod views;

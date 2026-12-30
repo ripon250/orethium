@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { executable } from '../network/runtime.mts';
 import { openVault } from '../services/vault.mjs';
-import { statSync } from 'node:fs';
+import { mkdirSync, renameSync, statSync } from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
 import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -46,6 +46,22 @@ try {
     await call(i,'oth_listTokens',['',101],true);
     await call(i,'oth_getTransaction',['xyz'],true);
   }
+  const monitor=(samples)=>spawnSync(executable,['cluster','monitor',join(home,'chain'),fingerprint,samples,'250'],
+    {windowsHide:true,timeout:45000,encoding:'utf8'});
+  const observations=monitor('2');
+  assert.equal(observations.status,0);
+  const records=observations.stdout.trim().split(/\r?\n/).map(line=>JSON.parse(line));
+  assert.equal(records.length,2);
+  for(const [idx,row] of records.entries()){
+    assert.equal(row.sample,idx+1);
+    assert.equal(row.head.tip,head.tip);
+    assert.equal(row.suite,4);
+    assert.equal(row.publicLaunch,false);
+    assert.equal(row.independenceVerified,false);
+    assert.deepEqual(row.matching,[1,2,3,4]);
+    assert.equal(row.allSynced,true);
+  }
+  assert.equal(monitor('0').status,1);
   await app.close();
   const vault=openVault(home,password);
   const data=vault.derive('rust-devnet-18/private');
@@ -56,7 +72,7 @@ try {
   data.fill(0);
   const seat=join(home,'chain','seat-1');
   const args=['capacity',seat,fingerprint,'100','30'];
-  const read=(params)=>spawnSync(executable,params,{input:secret,windowsHide:true,timeout:45000});
+  const read=(params,vars={})=>spawnSync(executable,params,{input:secret,windowsHide:true,timeout:45000,env:{...process.env,...vars}});
   try {
     const result=read(args);
     assert.equal(result.status,0);
@@ -70,6 +86,41 @@ try {
     assert.equal(cap.publicLaunch,false);
     assert.equal(read(['capacity',seat,'0'.repeat(64),'100','30']).status,1);
     assert.equal(read([...args.slice(0,3),'0','30']).status,1);
+    // Operate only on the stopped, disposable seat created above.
+    const cold=join(temp.path,'private-cold'), hot=join(temp.path,'staged.oth');
+    const active=join(seat,'votes.oth'), backup=join(temp.path,'backup.oth');
+    const restored=join(temp.path,'restored.oth');
+    mkdirSync(cold,{mode:0o700});
+    const stage=['storage','stage',seat,fingerprint,cap.journalPin,hot,cold];
+    const wrong=[...stage];wrong[4]='0'.repeat(64);
+    assert.equal(read(wrong).status,1);
+    const staged=read(stage);
+    assert.equal(staged.status,0);
+    const coldInfo=JSON.parse(staged.stdout.toString());
+    assert.equal(coldInfo.installed,false);
+    assert.equal(coldInfo.coldBytes,String(bytes));
+    assert(BigInt(coldInfo.hotBytes)<BigInt(bytes));
+    assert.equal(read(stage).status,1);
+    renameSync(active,backup);
+    renameSync(hot,active);
+    const vars={OTH_COLD_STORE_1:cold,OTH_JOURNAL_PIN_1:cap.journalPin};
+    assert.equal(read(args).status,1);
+    assert.equal(read(args,{OTH_COLD_STORE_1:cold}).status,1);
+    const opened=read(args,vars);
+    assert.equal(opened.status,0);
+    assert.equal(JSON.parse(opened.stdout.toString()).head.tip,head.tip);
+    const prefix=join(cold,cap.journalPin+'.oth');
+    const snapshot=readFileSync(prefix);
+    assert.deepEqual(snapshot,readFileSync(backup));
+    const corrupt=Buffer.from(snapshot);
+    corrupt[corrupt.length-1]^=1;
+    writeFileSync(prefix,corrupt);
+    assert.equal(read(args,vars).status,1);
+    writeFileSync(prefix,snapshot);
+    assert.equal(read(['storage','restore',seat,fingerprint,cap.journalPin,restored],vars).status,0);
+    assert.deepEqual(readFileSync(restored),snapshot);
+    renameSync(active,hot);
+    renameSync(restored,active);
   } finally {secret.fill(0)}
   await assert.rejects(startNative({home,base,password:password+'wrong'}));
   await assert.rejects(startNative({home,base:base+1,password}));
@@ -82,7 +133,7 @@ try {
   assert.equal(app.enrollment.commitment,fingerprint);
   assert.equal((await call(0,'oth_getTransaction',[id])).receipt.block,head.tip);
   console.log(JSON.stringify({verified:true,seats:4,tip:head.tip,height:1,duplicateRejected:true,
-    account:address,amount:1000000000,restoredIndex:true,corruptEnrollmentRejected:true}));
+    account:address,amount:1000000000,restoredIndex:true,corruptEnrollmentRejected:true,monitor:true,coldRestored:true}));
 } finally {
   await app?.close();
   temp.remove();

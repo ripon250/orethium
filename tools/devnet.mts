@@ -67,8 +67,15 @@ export async function startNative({home=resolve('data-local-native-19'), seats=4
   // receives a private key or a serialized treasury transaction.
   try {
     verifyRuntime(digest);
+    const clusterEnv:NodeJS.ProcessEnv=env();
+    for(let seat=1;seat<=seats;seat++){
+      for(const option of ['OTH_COLD_STORE_', 'OTH_JOURNAL_PIN_']){
+        const key=option+seat;
+        if(process.env[key]!==undefined)clusterEnv[key]=process.env[key];
+      }
+    }
     const child=spawn(executable,['cluster','serve',chain,enrollment.commitment,'--supervised'],
-      {windowsHide:true,env:env(),stdio:'pipe'});
+      {windowsHide:true,env:clusterEnv,stdio:'pipe'});
     const closed=new Promise<void>(resolve=>child.once('close',()=>resolve()));
     const close=async()=>{
       if(!child.stdin.writableEnded) child.stdin.end();

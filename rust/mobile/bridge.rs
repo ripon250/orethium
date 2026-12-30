@@ -100,6 +100,19 @@ impl Drop for Disposable<'_> {
     }
 }
 
+// Compare addresses without adding lengths, which could wrap. Never create
+// shared and exclusive views of the same storage at the FFI boundary.
+fn overlaps(a: *const u8, a_len: usize, b: *const u8, b_len: usize) -> bool {
+    if a_len == 0 || b_len == 0 {
+        return false;
+    }
+    if a.addr() <= b.addr() {
+        b.addr() - a.addr() < a_len
+    } else {
+        a.addr() - b.addr() < b_len
+    }
+}
+
 unsafe fn call(
     mode: Mode,
     secret: *mut u8,
@@ -119,6 +132,9 @@ unsafe fn call(
     if !supported || (secret_len > 0 && secret.is_null()) {
         return 0;
     }
+    let aliased = overlaps(secret, secret_len, input, input_len)
+        || overlaps(secret, secret_len, output, output_len)
+        || overlaps(input, input_len, output, output_len);
     catch_unwind(AssertUnwindSafe(|| {
         let unlocked = Disposable(if secret_len == 0 {
             &mut []
@@ -129,6 +145,7 @@ unsafe fn call(
         });
         if input.is_null()
             || output.is_null()
+            || aliased
             || !mode.valid(secret_len, input_len)
             || output_len != MAX_REPLY
         {
@@ -195,6 +212,66 @@ fn java_call<'frame>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn empty_and_adjacent_ranges_do_not_overlap() {
+        let bytes = [0u8; 32];
+        let first = bytes.as_ptr();
+        let second = bytes[16..].as_ptr();
+        assert!(!overlaps(first, 0, first, 32));
+        assert!(!overlaps(first, 16, second, 16));
+        assert!(!overlaps(second, 16, first, 16));
+        assert!(overlaps(first, 17, second, 16));
+        assert!(overlaps(second, 16, first, 17));
+        assert!(overlaps(first, 32, first, 1));
+    }
+
+    #[test]
+    fn aliased_buffers_fail_before_request_processing_and_consume_the_secret() {
+        let data = br#"{"op":"address"}"#;
+        for mode in [Mode::Wallet, Mode::Handoff] {
+            for pair in 0..3 {
+                let mut key = [7; SEED_BYTES];
+                let mut out = vec![55; MAX_REPLY + SEED_BYTES];
+                let output = out.as_mut_ptr();
+                let secret = if pair == 0 {
+                    output.wrapping_add(MAX_REPLY - 1)
+                } else {
+                    key.as_mut_ptr()
+                };
+                let input = match pair {
+                    0 => data.as_ptr(),
+                    1 => secret.wrapping_add(1).cast_const(),
+                    _ => output.wrapping_add(1).cast_const(),
+                };
+                // SAFETY: these are valid raw ranges. The internal call checks
+                // overlap before it ever reads input or writes a reply.
+                let count = unsafe {
+                    call(
+                        mode,
+                        secret,
+                        SEED_BYTES,
+                        input,
+                        data.len(),
+                        output,
+                        MAX_REPLY,
+                    )
+                };
+                assert_eq!(count, 0);
+                if pair == 0 {
+                    assert!(
+                        out[MAX_REPLY - 1..MAX_REPLY - 1 + SEED_BYTES]
+                            .iter()
+                            .all(|&b| b == 0)
+                    );
+                    assert!(out[..MAX_REPLY - 1].iter().all(|&b| b == 55));
+                } else {
+                    assert!(key.iter().all(|&b| b == 0));
+                    assert!(out.iter().all(|&b| b == 55));
+                }
+            }
+        }
+    }
+
     #[test]
     fn invalid_pointers_and_sizes_never_report_success() {
         let mut secret = [0; SEED_BYTES];

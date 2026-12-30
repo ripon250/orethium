@@ -107,6 +107,35 @@ struct Prepared {
 }
 
 impl Prepared {
+    // The entire certified body is borrowed from the local reservation. On
+    // any mismatch, the ordinary strict parser and full checks run instead.
+    // Never trust a transaction ID or hash as a substitute for these bytes.
+    #[cfg(feature = "node")]
+    fn matches_wire(&self, value: &Value, certified: bool) -> bool {
+        let Block {
+            height,
+            hash,
+            prev_hash,
+            timestamp,
+            state_root,
+            txs,
+            handoff,
+            votes,
+        } = &self.proposal;
+        handoff.is_none()
+            && votes.is_empty()
+            && value
+                .as_object()
+                .is_some_and(|fields| fields.len() == 6 + usize::from(certified))
+            && value.get("votes").is_some() == certified
+            && value["height"].as_u64() == Some(*height)
+            && value["timestamp"].as_u64() == Some(*timestamp)
+            && value["hash"].as_str() == Some(hash)
+            && value["prevHash"].as_str() == Some(prev_hash)
+            && value["stateRoot"].as_str() == Some(state_root)
+            && value["txs"].as_array() == Some(txs)
+    }
+
     fn ordinary(block: Block, next: Value) -> Option<Self> {
         (block.handoff.is_none() && block.votes.is_empty()).then_some(Self {
             proposal: block,
@@ -146,41 +175,41 @@ enum CheckedBody {
 // The ordinary block is already a sorted sequence of five fields. Avoid
 // building an extra Value with megabytes of cloned signatures. Keep the
 // general canonicalizer for operator changes and preserve_order builds.
-fn canonical_body(block: &Block) -> Result<Vec<u8>> {
+fn write_body(block: &Block, mut out: impl Write) -> Result<()> {
     if block.handoff.is_some() || block.height > MAX_SAFE || block.timestamp > MAX_SAFE {
-        return super::canonical(&block.body());
+        out.write_all(&super::canonical(&block.body())?)?;
+        return Ok(());
     }
-    // Reserve from the strings we actually hold, never a declared length.
-    // Leave room for the ordinary block header and transaction metadata.
-    // Larger or escaped payloads grow normally under the existing limits.
-    let mut capacity = 256usize;
     for tx in &block.txs {
         if !super::canonical_order(tx)? {
-            return super::canonical(&block.body());
-        }
-        if let Some(signature) = tx["signature"].as_str() {
-            let key_len = tx["publicKey"].as_str().map_or(0, str::len);
-            capacity = capacity
-                .saturating_add(signature.len())
-                .saturating_add(key_len)
-                .saturating_add(512);
+            out.write_all(&super::canonical(&block.body())?)?;
+            return Ok(());
         }
     }
     // Keep the canonical order explicit. All dynamic fields still pass
     // through the normal encoder, including the two string commitments.
-    let mut bytes = Vec::with_capacity(capacity.min(FRAME_LIMIT));
-    bytes.extend_from_slice(br#"{"height":"#);
-    serde_json::to_writer(&mut bytes, &block.height)?;
-    bytes.extend_from_slice(br#","prevHash":"#);
-    serde_json::to_writer(&mut bytes, &block.prev_hash)?;
-    bytes.extend_from_slice(br#","stateRoot":"#);
-    serde_json::to_writer(&mut bytes, &block.state_root)?;
-    bytes.extend_from_slice(br#","timestamp":"#);
-    serde_json::to_writer(&mut bytes, &block.timestamp)?;
-    bytes.extend_from_slice(br#","txs":"#);
-    super::write_array(&mut bytes, &block.txs)?;
-    bytes.push(b'}');
-    Ok(bytes)
+    out.write_all(br#"{"height":"#)?;
+    serde_json::to_writer(&mut out, &block.height)?;
+    out.write_all(br#","prevHash":"#)?;
+    serde_json::to_writer(&mut out, &block.prev_hash)?;
+    out.write_all(br#","stateRoot":"#)?;
+    serde_json::to_writer(&mut out, &block.state_root)?;
+    out.write_all(br#","timestamp":"#)?;
+    serde_json::to_writer(&mut out, &block.timestamp)?;
+    out.write_all(br#","txs":"#)?;
+    super::write_array(&mut out, &block.txs)?;
+    out.write_all(b"}")?;
+    Ok(())
+}
+
+fn body_hash(block: &Block) -> Result<String> {
+    use sha3::Digest;
+    // Feed the exact canonical bytes directly into RustCrypto. The public
+    // commitment and all size limits stay identical, without a block-sized
+    // scratch copy on each validator or historical replay.
+    let mut hash = super::domain_hasher("BLOCK");
+    write_body(block, &mut hash)?;
+    Ok(data_encoding::HEXLOWER.encode(&hash.finalize()))
 }
 
 /// In-memory state can only be initialized at pinned genesis. Reopen by
@@ -307,8 +336,7 @@ impl Replica {
     }
 
     fn check_commitment(block: &Block) -> Result<()> {
-        let bytes = canonical_body(block)?;
-        if block.hash != super::digest_canonical("BLOCK", &bytes) {
+        if block.hash != body_hash(block)? {
             return Err("Invalid block link, height, timestamp or commitment".into());
         }
         Ok(())
@@ -379,6 +407,33 @@ impl Replica {
         Ok((block, checked))
     }
 
+    #[cfg(feature = "node")]
+    pub(crate) fn prepare_ref(
+        &mut self,
+        proposer: u8,
+        eligible: &[u8],
+        locks: &[u8],
+        body: &Value,
+        now: u64,
+    ) -> Result<(String, String)> {
+        if let Some(prepared) = self.prepared.as_ref()
+            && prepared.matches_wire(body, false)
+        {
+            let b = &prepared.proposal;
+            check_election(
+                &self.head.leader_order,
+                proposer,
+                eligible,
+                locks,
+                b.timestamp,
+                now,
+            )?;
+            self.check_position(b)?;
+            return Ok((b.hash.clone(), b.state_root.clone()));
+        }
+        self.prepare_proposal(proposer, eligible, locks, body.clone(), now)
+    }
+
     // Validate election and time on every attempt, even for a repeated
     // proposal. Only identical fields reuse the digest and execution result.
     // Reservation, signer authorization and certificate checks still run.
@@ -439,18 +494,18 @@ impl Replica {
         if let Some(change) = handoff {
             body["handoff"] = change.clone();
         }
-        let canonical = if handoff.is_none() {
-            canonical_body(&block)?
+        block.hash = if handoff.is_none() {
+            body_hash(&block)?
         } else {
-            super::canonical(&body)?
+            let canonical = super::canonical(&body)?;
+            if canonical != super::canonical(&block.body())? {
+                return Err("Invalid operator handoff commitment".into());
+            }
+            super::digest_canonical("BLOCK", &canonical)
         };
-        block.hash = super::digest_canonical("BLOCK", &canonical);
         body["hash"] = json!(block.hash);
         self.check_position(&block)?;
         block.check_limits(4)?;
-        if block.handoff.is_some() && canonical != canonical_body(&block)? {
-            return Err("Invalid operator handoff commitment".into());
-        }
         self.prepared = Prepared::ordinary(block, next);
         Ok(body)
     }
@@ -475,6 +530,20 @@ impl Replica {
         value: &Value,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<Progress> {
+        // Keep multi-megabyte transaction strings in their existing allocation.
+        // The stored body was fully executed before the vote. The certified
+        // wire image must match every field, except for the new vote list.
+        if let Some(p) = self.prepared.as_ref()
+            && p.matches_wire(value, true)
+        {
+            self.check_position(&p.proposal)?;
+            let votes = Vec::<super::Vote>::deserialize(&value["votes"])?;
+            super::verify_ballots(&p.proposal.hash, &votes, &self.keys)?;
+            let Prepared { mut proposal, next } =
+                self.prepared.take().ok_or("Missing prepared state")?;
+            proposal.votes = votes;
+            return self.finish_commit(proposal, next, CheckedBody::ExactPrepared, persist);
+        }
         self.commit_inner(serde_json::from_value(value.clone())?, persist)
     }
 
@@ -485,16 +554,24 @@ impl Replica {
     ) -> Result<Progress> {
         let checked = self.check_header(&block)?;
         verify_votes(&block, &self.keys)?;
-        let next = match (checked, self.prepared.take()) {
-            (CheckedBody::ExactPrepared, Some(p)) => {
-                if state_root(&p.next)? != block.state_root {
-                    return Err("Prepared state commitment mismatch".into());
-                }
-                p.next
-            }
-            (CheckedBody::ExactPrepared, None) => return Err("Missing prepared state".into()),
-            (CheckedBody::Fresh, _) => self.execute(&block)?,
+        let prepared = self.prepared.take();
+        let next = match checked {
+            CheckedBody::ExactPrepared => prepared.ok_or("Missing prepared state")?.next,
+            CheckedBody::Fresh => self.execute(&block)?,
         };
+        self.finish_commit(block, next, checked, persist)
+    }
+
+    fn finish_commit(
+        &mut self,
+        block: Block,
+        next: Value,
+        checked: CheckedBody,
+        persist: impl FnOnce() -> Result<()>,
+    ) -> Result<Progress> {
+        if matches!(checked, CheckedBody::ExactPrepared) && state_root(&next)? != block.state_root {
+            return Err("Prepared state commitment mismatch".into());
+        }
         let head = Progress {
             height: block.height,
             tip: block.hash,
@@ -720,22 +797,119 @@ mod tests {
             json!({"signature":"A".repeat(51_968),"publicKey":"X".repeat(2668),"memo":"\r\n"}),
         ] {
             block.txs.push(tx);
-            let bytes = canonical_body(&block)?;
+            let mut bytes = Vec::new();
+            write_body(&block, &mut bytes)?;
             let original = json!({
                 "height": block.height, "prevHash": block.prev_hash,
                 "timestamp": block.timestamp, "stateRoot": block.state_root, "txs": block.txs
             });
             assert_eq!(original, block.body());
             assert_eq!(bytes, super::super::canonical(&block.body())?);
-            assert_eq!(
-                super::super::digest_canonical("BLOCK", &bytes),
-                digest("BLOCK", &block.body())?
-            );
+            assert_eq!(body_hash(&block)?, digest("BLOCK", &block.body())?);
         }
         for invalid in [json!({"a":[0.25]}), json!({"ü":1}), json!(MAX_SAFE + 1)] {
             block.txs[1] = invalid;
-            assert!(canonical_body(&block).is_err());
+            assert!(body_hash(&block).is_err());
         }
+        Ok(())
+    }
+
+    #[cfg(feature = "node")]
+    #[test]
+    fn durable_reuse_rechecks_the_exact_body_ballots_and_persistence() -> Result<()> {
+        use crate::{HybridSigningKey, execution};
+        use data_encoding::BASE64;
+        let payer = HybridSigningKey::generate()?;
+        let voters = (0..4)
+            .map(|_| HybridSigningKey::generate())
+            .collect::<Result<Vec<_>>>()?;
+        let keys = voters
+            .iter()
+            .map(|k| BASE64.encode(&k.public_key()))
+            .collect::<Vec<_>>();
+        let state = execution::genesis(&payer.address()?, &keys)?;
+        let pin = digest(
+            "GENESIS",
+            &json!({"keys": keys, "block": {
+                "height":0,"timestamp":0,"prevHash":"0".repeat(64),"txs":[],
+                "stateRoot":state_root(&state)?
+            }}),
+        )?;
+        let mut r = Replica::from_genesis(&pin, state.clone())?;
+        let parent = r.progress()?;
+        let tx = payer.sign_transfer(&parent.network, 1, &voters[0].address()?, 42, "valid")?;
+        let proposal = r.propose(&parent, &[tx], None, 1)?;
+        let eligible = [1, 2, 3, 4];
+        assert!(r.prepare_ref(2, &eligible, &[], &proposal, 1).is_err());
+        assert!(r.prepare_ref(1, &eligible, &[], &proposal, 50_000).is_err());
+        let (hash, _) = r.prepare_ref(1, &eligible, &[], &proposal, 1)?;
+        let mut block = proposal.clone();
+        let mut votes = Vec::new();
+        for id in 1..=3u8 {
+            let signature = voters[usize::from(id) - 1]
+                .sign_envelope(&super::super::vote_message(id, &hash))?;
+            votes.push(json!({"id":id,"signature":BASE64.encode(&signature)}));
+        }
+        block["votes"] = Value::Array(votes);
+        assert!(r.prepared.as_ref().unwrap().matches_wire(&block, true));
+        let reject = |r: &mut Replica, forged: &Value| {
+            assert!(
+                r.commit_durable(forged, || panic!("Invalid data reached durable storage"))
+                    .is_err()
+            );
+            assert_eq!(r.progress().unwrap().height, 0);
+            assert_eq!(r.state(), &state);
+        };
+        for extra in ["handoff", "extension"] {
+            let mut changed = block.clone();
+            changed[extra] = json!(null);
+            reject(&mut r, &changed);
+        }
+        for (pointer, replacement) in [
+            ("/height", json!(1.0)),
+            ("/timestamp", json!(1.0)),
+            ("/txs/0/action/amount", json!(42.0)),
+            ("/txs/0/id", json!("0".repeat(64))),
+            ("/votes/0/id", json!(2)),
+            ("/votes", json!(null)),
+        ] {
+            let mut changed = block.clone();
+            *changed.pointer_mut(pointer).unwrap() = replacement;
+            reject(&mut r, &changed);
+        }
+        for pointer in ["/txs/0/signature", "/votes/2/signature"] {
+            for offset in [1, 3310] {
+                let mut changed = block.clone();
+                let field = changed.pointer_mut(pointer).unwrap();
+                let mut bytes = BASE64.decode(field.as_str().unwrap().as_bytes())?;
+                bytes[offset] ^= 1;
+                *field = json!(BASE64.encode(&bytes));
+                reject(&mut r, &changed);
+            }
+        }
+        assert!(r.prepared.as_ref().unwrap().matches_wire(&block, true));
+        assert!(
+            r.commit_durable(&block, || Err("Simulated failed fsync".into()))
+                .is_err()
+        );
+        assert_eq!(r.progress()?.height, 0);
+        assert_eq!(r.state(), &state);
+        r.prepare_ref(1, &eligible, &[], &proposal, 1)?;
+        let mut writes = 0;
+        let head = r.commit_durable(&block, || {
+            writes += 1;
+            Ok(())
+        })?;
+        assert_eq!(writes, 1);
+        assert_eq!(head.tip, hash);
+        let mut reference = Replica::from_genesis(&pin, state)?;
+        let expected = reference.commit(block.clone())?;
+        assert_eq!(serde_json::to_value(head)?, serde_json::to_value(expected)?);
+        assert_eq!(r.state(), reference.state());
+        assert!(
+            r.commit_durable(&block, || panic!("Duplicate commit"))
+                .is_err()
+        );
         Ok(())
     }
 

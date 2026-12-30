@@ -1,8 +1,13 @@
 # Build 24 local candidate
 
-## Build 31 measurement procedure
+## Build 32 measurement procedure
 
-Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-31.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
+Compare the pinned Build 31 and Build 32 executables with the same driver, one host and the same warmed-up workload. Alternate the order and retain each run. Report median wall-clock TPS separately for four and seven seats. Count individually signed payments once. Measure the two-outage test separately from normal throughput. Include slow runs and regressions.
+
+V6 compresses the live journal without omitting signatures. Measure physical active and cold files separately. Moving an old prefix to another volume changes active disk utilization. It does not reduce total history. Capacity estimates are based on verified, combined logical bytes. To reproduce the archive setup, follow [journal recovery](docs/JOURNAL-32.md).
+
+
+Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-32.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
 
 ~~~powershell
 node tools/native-rate.mjs PATH_TO_VERIFIED_BINARY 32 --size=32 --pipeline

@@ -41,7 +41,7 @@ function round(file: string, pin: string, genesis: string, catalog: string) {
   fields(context, 'format build manifestSHA256 challenge issuedAt expiresAt proposedGenesisSHA256 artifactCatalogSHA256 reviewers');
   const {issuedAt, expiresAt, reviewers} = context;
   const now = Date.now();
-  check(context.format === 'OTH-REVIEW-1' && context.build === 31 && digest(context.challenge)
+  check(context.format === 'OTH-REVIEW-1' && context.build === 32 && digest(context.challenge)
     && time(issuedAt) && time(expiresAt) && issuedAt <= now && now < expiresAt
     && expiresAt - issuedAt <= maxWindow, 'Invalid review context or expiry');
   check(context.manifestSHA256 === manifest().sha256, 'Source manifest mismatch');

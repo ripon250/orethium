@@ -8,7 +8,7 @@ use crate::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::{
-    io::{Read, Write},
+    io::{self, IoSlice, Read, Write},
     net::{TcpListener, TcpStream},
     sync::{
         Arc,
@@ -67,13 +67,24 @@ fn dispatch_idle(workers: &[SyncSender<Admission>], mut job: Admission) -> Optio
     Some(job)
 }
 
+// A reset before accept belongs to that specific client. Keep accepting
+// new requests, without resending or re-executing any existing request.
+fn transient_accept(kind: io::ErrorKind) -> bool {
+    matches!(
+        kind,
+        io::ErrorKind::Interrupted
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+    )
+}
+
 pub(super) fn listen(listener: TcpListener, node: Arc<Seat>, peer: bool) -> Result<()> {
     let busy = Arc::new(AtomicUsize::new(0));
     let workers = if peer { Vec::new() } else { rpc_workers(&node) };
     for connection in listener.incoming() {
         let stream = match connection {
             Ok(s) => s,
-            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) if transient_accept(e.kind()) => continue,
             Err(e) => return Err(e.into()),
         };
         let Ok(std::net::SocketAddr::V4(remote)) = stream.peer_addr() else {
@@ -499,6 +510,23 @@ fn serve(mut socket: TcpStream, node: &Seat) -> Result<()> {
         .unwrap_or_else(|_| (400, json!({"error":"Invalid loopback request"})));
     respond(&mut socket, status, value)
 }
+
+// Present the header and payload to the socket together. Continue at the
+// first unsent byte after a short write, even inside the header.
+fn write_response(out: &mut impl Write, header: &[u8], bytes: &[u8]) -> io::Result<()> {
+    let mut parts = [IoSlice::new(header), IoSlice::new(bytes)];
+    let mut pending = &mut parts[..];
+    while !pending.is_empty() {
+        match out.write_vectored(pending) {
+            Ok(0) => return Err(io::ErrorKind::WriteZero.into()),
+            Ok(written) => IoSlice::advance_slices(&mut pending, written),
+            Err(e) if e.kind() == io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Ok(())
+}
+
 pub(crate) fn respond(socket: &mut TcpStream, status: u16, value: Value) -> Result<()> {
     if status == 101 {
         return Ok(());
@@ -517,25 +545,55 @@ pub(crate) fn respond(socket: &mut TcpStream, status: u16, value: Value) -> Resu
         503 => "Service Unavailable",
         _ => "Bad Request",
     };
-    // One write for small replies. Keep the large signed block in its own
-    // buffer rather than copying it again just to prepend the headers.
-    let mut header = format!(
+    let header = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Length: {}\r\nContent-Type: application/json\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nContent-Security-Policy: default-src 'none'\r\nConnection: close\r\n\r\n",
         bytes.len()
-    ).into_bytes();
-    if bytes.len() <= 8192 {
-        header.extend_from_slice(&bytes);
-        socket.write_all(&header)?;
-    } else {
-        socket.write_all(&header)?;
-        socket.write_all(&bytes)?;
-    }
+    );
+    write_response(socket, header.as_bytes(), &bytes)?;
     Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn connection_resets_only_drop_the_aborted_accept() {
+        assert!(transient_accept(io::ErrorKind::ConnectionReset));
+        assert!(transient_accept(io::ErrorKind::ConnectionAborted));
+        assert!(transient_accept(io::ErrorKind::Interrupted));
+        assert!(!transient_accept(io::ErrorKind::PermissionDenied));
+        assert!(!transient_accept(io::ErrorKind::OutOfMemory));
+    }
+
+    #[test]
+    fn short_response_writes_never_duplicate_or_skip_bytes() -> Result<()> {
+        struct Partial(Vec<u8>, usize, bool);
+        impl Write for Partial {
+            fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+                if std::mem::take(&mut self.2) {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                let n = self.1.min(bytes.len());
+                self.0.extend_from_slice(&bytes[..n]);
+                Ok(n)
+            }
+            fn flush(&mut self) -> io::Result<()> {
+                Ok(())
+            }
+        }
+        for limit in [1, 2, 7, 16] {
+            let mut stream = Partial(vec![], limit, true);
+            write_response(&mut stream, b"header", b"payload")?;
+            assert_eq!(stream.0, b"headerpayload");
+        }
+        let mut stalled = Partial(vec![], 0, false);
+        assert_eq!(
+            write_response(&mut stalled, b"h", b"p").unwrap_err().kind(),
+            io::ErrorKind::WriteZero
+        );
+        Ok(())
+    }
+
     fn socket_pair() -> Result<(TcpStream, TcpStream)> {
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let client = TcpStream::connect(listener.local_addr()?)?;

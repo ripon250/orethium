@@ -13,6 +13,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use sha3::{Digest, Sha3_256};
 use slh_dsa::{Sha2_128s, Sha2_192f};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
@@ -27,8 +28,12 @@ pub(crate) use workers::ordered;
 
 // Mobile/FFI builds cannot leave threads running after unloading a library.
 #[cfg(not(feature = "node"))]
-pub(crate) fn ordered<T, U>(items: &[T], check: fn(&T) -> U) -> Result<Vec<U>> {
-    Ok(items.iter().map(check).collect())
+pub(crate) fn ordered<T: Clone, U>(
+    items: Cow<'_, [T]>,
+    check: fn(&T) -> U,
+) -> Result<(Cow<'_, [T]>, Vec<U>)> {
+    let results = items.iter().map(check).collect();
+    Ok((items, results))
 }
 
 const PREFIX: &str = "ORETHIUM/LOCAL-QUORUM/1/";
@@ -644,12 +649,14 @@ fn verify_fast_wallet(public: &str, raw: &[u8], message: &[u8], sig: &[u8]) -> R
         address: String,
     }
     thread_local! {
-        static WALLET: std::cell::RefCell<Option<Box<Cached>>> = const { std::cell::RefCell::new(None) };
+        static WALLETS: std::cell::RefCell<[Option<Box<Cached>>; 4]> =
+            const { std::cell::RefCell::new([const { None }; 4]) };
     }
-    // A hit reuses only the expansion of the identical public bytes. Never
-    // retain signatures or authorization results between payments.
-    WALLET.with_borrow_mut(|slot| {
-        if let Some(key) = slot.as_ref().filter(|k| k.wire == public) {
+    // Keep a small working set for interleaved senders. A hit reuses only
+    // the expansion of identical public bytes. Never retain signatures or
+    // authorization results. Failed verifications cannot evict valid keys.
+    WALLETS.with_borrow_mut(|entries| {
+        if let Some(key) = entries.iter().flatten().find(|k| k.wire == public) {
             verify_hybrid(&key.ml, &key.slh, message, sig)?;
             return Ok(key.address.clone());
         }
@@ -662,7 +669,8 @@ fn verify_fast_wallet(public: &str, raw: &[u8], message: &[u8], sig: &[u8]) -> R
         });
         verify_hybrid(&key.ml, &key.slh, message, sig)?;
         let address = key.address.clone();
-        *slot = Some(key);
+        entries.rotate_right(1);
+        entries[0] = Some(key);
         Ok(address)
     })
 }
@@ -750,6 +758,66 @@ fn check_payments(from: &str, a: &Value) -> Result<()> {
     Ok(())
 }
 
+// Serde emits struct fields in declaration order. Keep the five signed
+// fields in canonical ASCII order and borrow the action whenever it already
+// has canonical ordering. The caller has checked the sender and safe nonce.
+fn transaction_message(tx: &Value, public_key: &str) -> Result<Vec<u8>> {
+    #[derive(serde::Serialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Fields<'a> {
+        action: &'a Value,
+        chain_id: &'static str,
+        from: &'a Value,
+        nonce: &'a Value,
+        public_key: &'a str,
+    }
+    let mut sorted;
+    let mut action = &tx["action"];
+    if !canonical_order(action)? {
+        sorted = action.clone();
+        sorted.sort_all_objects();
+        action = &sorted;
+    }
+    let mut bytes = Vec::with_capacity(384 + public_key.len().min(2732));
+    bytes.extend_from_slice(b"OTH/v1/transaction\0");
+    serde_json::to_writer(
+        &mut bytes,
+        &Fields {
+            action,
+            chain_id: CHAIN_ID,
+            from: &tx["from"],
+            nonce: &tx["nonce"],
+            public_key,
+        },
+    )?;
+    Ok(bytes)
+}
+
+#[test]
+fn borrowed_transaction_message_equals_the_canonical_signed_fields() -> Result<()> {
+    for action in [
+        json!({"memo":"\r\n\"🌊", "params":{"z":true,"a":[null,1,2]}}),
+        json!({"type":"publish","text":"A".repeat(64 * 1024)}),
+        json!({"payments":[{"to":"a","amount":42}]}),
+    ] {
+        let tx = json!({
+            "action":action, "chainId": CHAIN_ID, "nonce":MAX_SAFE,
+            "from":"OTH_test", "publicKey":"ABC==",
+        });
+        let mut expected = b"OTH/v1/transaction\0".to_vec();
+        expected.extend(canonical(&tx)?);
+        assert_eq!(transaction_message(&tx, "ABC==")?, expected);
+    }
+    for action in [
+        json!({"ü":true}),
+        json!({"a": [0.25]}),
+        json!({"n": MAX_SAFE+1}),
+    ] {
+        assert!(transaction_message(&json!({"action":action}), "").is_err());
+    }
+    Ok(())
+}
+
 /// Return the address derived from the verified wallet public key. This can
 /// differ from the account in the envelope when a controller has rotated.
 pub fn authenticated_signer(tx: &Value) -> Result<String> {
@@ -807,12 +875,7 @@ pub fn authenticated_signer(tx: &Value) -> Result<String> {
             return Err("Invalid atomic payment header or missing hybrid key".into());
         }
     }
-    let payload = json!({
-        "chainId": CHAIN_ID, "from": tx["from"], "nonce": tx["nonce"],
-        "action": tx["action"], "publicKey": public_key,
-    });
-    let mut bytes = b"OTH/v1/transaction\0".to_vec();
-    bytes.extend(canonical(&payload)?);
+    let bytes = transaction_message(tx, public_key)?;
     let hash = Sha3_256::new()
         .chain_update(b"OTH/v1/id\0")
         .chain_update(&bytes)
@@ -927,7 +990,8 @@ fn verify_ballots(hash: &str, votes: &[Vote], keys: &[ValidatorKey]) -> Result<(
             signature: vote.signature.clone(),
         });
     }
-    for checked in ordered(&jobs, Ballot::verify)? {
+    let (_, results) = ordered(Cow::Owned(jobs), Ballot::verify)?;
+    for checked in results {
         checked?;
     }
     if let Some(error) = rejection {

@@ -303,8 +303,11 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(25519,"BUILD 32"),
-        PILOT(25819,"BUILD 32 PILOT"),
+        CURRENT(26019,"BUILD 33",4),
+        PILOT(26119,"BUILD 33 PILOT",7),
+        V32_PREVIEW(25919,"BUILD 32 PREVIEW",4),
+        V32_STANDARD(25519,"BUILD 32",4),
+        V32_PILOT(25819,"BUILD 32 PILOT",7),
         PREVIOUS(25419,"BUILD 31"),
         OLDER(25319,"BUILD 30"),
         V29(25219,"BUILD 29"),
@@ -313,7 +316,14 @@ public final class MainActivity extends Activity {
         private static final String HOST="127.0.0.1";
         private final int localPort;
         private final String label;
-        Reader(int port,String label){this.localPort=port;this.label=label;}
+        private final int expectedSeats;
+        // Older profiles supported either committee on one well-known port.
+        Reader(int port,String label){this(port,label,0);}
+        Reader(int port,String label,int seats){
+            this.localPort=port;
+            this.label=label;
+            this.expectedSeats=seats;
+        }
         private static final String WRONG="UNEXPECTED READER DATA";
         private static void check(boolean ok,String why)throws Rejected{
             if(!ok)throw new Rejected(why);
@@ -405,7 +415,8 @@ public final class MainActivity extends Activity {
             check(Boolean.TRUE.equals(status.get("connected")),"READER OUT OF SYNC");
             long seats=number(status,"validatorCount"),quorum=number(status,"quorum");
             check(number(status,"validatorSuite")==4 &&
-                    ((this!=PILOT && seats==4 && quorum==3 && "devnet".equals(status.get("profile"))) ||
+                    (expectedSeats==0 || expectedSeats==seats) &&
+                    ((seats==4 && quorum==3 && "devnet".equals(status.get("profile"))) ||
                      (seats==7 && quorum==5 && "testnet".equals(status.get("profile")))),
                     "EXPECTED HYBRID SUITE 04 AND A SUPPORTED COMMITTEE");
         }

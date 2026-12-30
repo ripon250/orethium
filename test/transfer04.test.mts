@@ -222,3 +222,35 @@ test('transfer pipeline signs at most one batch ahead and stops on an ambiguous 
     (e:unknown)=>e instanceof NativePipelineError&&e.unconfirmedIds.length===0&&String(e.cause).includes('changed'));
   assert.equal(submits,2);
 });
+
+test('native reads retry one connect failure with the same ID and deadline, never a write',async t=>{
+  const network='2'.repeat(64),genesis='1'.repeat(64);
+  const head={network,genesis,tip:genesis,stateRoot:'3'.repeat(64),height:0,transactions:0,votes:0,leaderOrder:[1,2,3,4]};
+  const payer=generateFastWallet(),to=generateFastWallet().address;
+  const tx=signTx(payer,1,{type:'transfer',network,to,amount:1});
+  const attempts:RequestInit[]=[];
+  let mode='once';
+  const gw=new NativeGateway(genesis);
+  t.mock.method(globalThis,'fetch',async (_url:string,init:RequestInit)=>{
+    attempts.push(init);
+    const {id}=JSON.parse(String(init.body));
+    if(mode==='response')return Response.json({jsonrpc:'2.0',id,result:{head:{...head,genesis:network}}});
+    if(mode==='once'&&attempts.length===2)return Response.json({jsonrpc:'2.0',id,result:{head}});
+    throw new TypeError('fetch failed',{cause:{code:'ETIMEDOUT',syscall:mode==='body'?'read':'connect'}});
+  });
+  assert.deepEqual(await gw.head(),head);
+  assert.equal(attempts.length,2);
+  assert.equal(attempts[0].body,attempts[1].body);
+  assert.equal(attempts[0].signal,attempts[1].signal);
+  mode='timeout';
+  await assert.rejects(gw.head(),/fetch failed/);
+  assert.equal(attempts.length,4);
+  await assert.rejects(gw.submitVerified(head,[tx]),/fetch failed/);
+  assert.equal(attempts.length,5);
+  mode='body';
+  await assert.rejects(gw.head(),/fetch failed/);
+  assert.equal(attempts.length,6);
+  mode='response';
+  await assert.rejects(gw.head(),/Unverified/);
+  assert.equal(attempts.length,7);
+});

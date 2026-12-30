@@ -228,6 +228,18 @@ const write=Symbol('verified-write');
 type WriteResult=Snapshot<Record<string,unknown>>;
 const sameIds=(actual:unknown,expected:string[])=>Array.isArray(actual)&&actual.length===expected.length&&
   expected.every((id,i)=>id===actual[i]);
+// A transient connect error is safe to repeat only for the named read calls.
+// Preserve the original request, absolute timeout, redirect policy and chain pin.
+// Never retry a submission, simulation, response body error or RPC rejection.
+export function retryableReaderConnect(method:string,error:unknown):boolean {
+  if(!['oth_getHead','oth_getAccount','oth_getAccounts','oth_getSupply','oth_recentBlocks',
+    'oth_reconcileTransfers','oth_getReceiptSummary','oth_getActivity','oth_portfolio','oth_listTokens','oth_getValidators'].includes(method)
+    || !(error instanceof TypeError))return false;
+  const cause=error.cause;
+  if(!cause||typeof cause!=='object'||!('code' in cause))return false;
+  return cause.code==='UND_ERR_CONNECT_TIMEOUT'||('syscall' in cause&&cause.syscall==='connect'&&
+    (cause.code==='ETIMEDOUT'||cause.code==='ECONNRESET'));
+}
 export class NativeReader {
   #pin:string;
   #url:string;
@@ -244,9 +256,13 @@ export class NativeReader {
     const id=++this.#seq;
     const body=JSON.stringify({id,jsonrpc:'2.0',method,params});
     if(confirm&&new TextEncoder().encode(body).length>3*1024*1024)throw Error('Gateway request exceeds 3 MiB');
-    const response=await fetch(this.#url,{method:'POST',redirect:'error',credentials:'omit',
-      headers:{'content-type':'application/json'},body,
-      signal:AbortSignal.timeout(65000)});
+    const signal=AbortSignal.timeout(65000);
+    const send=()=>fetch(this.#url,{method:'POST',redirect:'error',credentials:'omit',
+      headers:{'content-type':'application/json'},body,signal});
+    const response=await send().catch((error:unknown)=>{
+      if(confirm||signal.aborted||!retryableReaderConnect(method,error))throw error;
+      return send();
+    });
     if(!response.ok)throw Error('Reader unavailable');
     const row=await response.json();
     // A rejection is never a receipt. Bind it to this request, keep the

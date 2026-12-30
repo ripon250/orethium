@@ -1,4 +1,4 @@
-import { proofBytes, statement, checkAttachment } from '../web/proof-format.js';
+import { checkLoginTime, proofBytes, statement, checkAttachment } from '../web/proof-format.js';
 import { addressFromPublicKey, keyVersion } from '../ledger/signatures.mjs';
 import { envelopeSigner, HybridVerifier, isHybrid } from '../ledger/envelope.mjs';
 function signer(packet){
@@ -11,11 +11,12 @@ async function sign(wallet,packet,context,login){
   const provider=envelopeSigner(signer(packet),packet.publicKey,wallet.privateKey);
   return {...packet,signature:await provider.signAsync(bytes)};
 }
-export function signLogin(wallet,request,context){
+export async function signLogin(wallet,request,context){
   const packet=structuredClone(request);
-  if(packet.address!==wallet.address||packet.publicKey!==wallet.publicKey||Date.now()<packet.createdAt||
-     Date.now()-packet.createdAt>=120000)throw Error('Wrong wallet or expired challenge');
-  return sign(wallet,packet,context,true);
+  const keys={...wallet},scope={...context};
+  if(packet.address!==keys.address||packet.publicKey!==keys.publicKey)throw Error('Wrong wallet');
+  await checkLoginTime(packet.createdAt);
+  return sign(keys,packet,scope,true);
 }
 export async function createProof(wallet,input,context){
   const signer={...wallet},scope={...context};

@@ -8,11 +8,12 @@ import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { generateFastWallet } from '../ledger/index.mjs';
+import { signTransfers04 } from '../sdk/index.mjs';
 import { startNative, fundOnce } from './devnet.mts';
 import { verifyRuntime } from '../network/runtime.mts';
 const temp=mkdtempDisposableSync(join(tmpdir(),'oth-native-check-'));
 const home=join(temp.path,'local'), base=randomInt(28000,40000), password=randomBytes(40).toString('hex');
-const address=generateFastWallet().address;
+const sender=generateFastWallet(), address=sender.address;
 process.env.OTH_SEATS='4';
 process.env.OTH_PEER_PORT=String(base);
 assert.throws(()=>verifyRuntime('0'.repeat(64)),/mismatch/);
@@ -62,6 +63,25 @@ try {
     assert.equal(row.allSynced,true);
   }
   assert.equal(monitor('0').status,1);
+  const log=join(temp.path,'observation.jsonl');
+  const observe=()=>spawnSync(executable,['cluster','observe',join(home,'chain'),fingerprint,'2','250',log],
+    {windowsHide:true,timeout:45000,encoding:'utf8'});
+  const observed=observe();
+  assert.equal(observed.status,0,observed.stderr);
+  const report=JSON.parse(observed.stdout);
+  assert.equal(report.allSeatsSyncedSamples,2);
+  assert.equal(report.lastHead.tip,head.tip);
+  assert.equal(report.independenceVerified,false);
+  assert.equal(observe().status,1);
+  const inspect=(anchor)=>spawnSync(executable,['cluster','inspect',join(home,'chain'),fingerprint,log,anchor],
+    {windowsHide:true,timeout:45000,encoding:'utf8'});
+  assert.equal(inspect('0'.repeat(64)).status,1);
+  assert.deepEqual(JSON.parse(inspect(report.anchor).stdout),report);
+  const saved=readFileSync(log);
+  writeFileSync(log,saved.subarray(0,saved.length-1));
+  assert.equal(inspect(report.anchor).status,1);
+  writeFileSync(log,Buffer.concat([saved,saved]));
+  assert.equal(inspect(report.anchor).status,1);
   await app.close();
   const vault=openVault(home,password);
   const data=vault.derive('rust-devnet-18/private');
@@ -132,7 +152,37 @@ try {
   app=await startNative({home,base,password});
   assert.equal(app.enrollment.commitment,fingerprint);
   assert.equal((await call(0,'oth_getTransaction',[id])).receipt.block,head.tip);
+  // Feed already signed batches to the native stream. This process never receives a secret.
+  const submit=(input)=>spawnSync(executable,['cluster','stream',join(home,'chain'),fingerprint],
+    {input,windowsHide:true,timeout:60000,encoding:'utf8'});
+  const target=generateFastWallet().address;
+  const transfers=await signTransfers04(sender,head.network,1,[{to:target,amount:1},{to:target,amount:2,memo:'test'},{to:target,amount:3}]);
+  const line=JSON.stringify(transfers.slice(0,2));
+  assert.equal(submit(line).status,1);
+  assert.equal(submit(line.replace('"nonce":1','"nonce":1,"nonce":1')+'\n').status,1);
+  for(const byte of [1,38973]){
+    const invalid=structuredClone(transfers);
+    const wire=Buffer.from(invalid[1].signature,'base64');
+    wire[byte]^=1;
+    invalid[1].signature=wire.toString('base64');
+    assert.equal(submit(JSON.stringify(invalid)+'\n').status,1);
+  }
+  assert.equal((await call(0,'oth_getHead')).head.tip,head.tip);
+  const output=submit(line+'\n'+JSON.stringify([transfers[2]])+'\n');
+  assert.equal(output.status,0,output.stderr);
+  const receipts=output.stdout.trim().split(/\r?\n/).map(row=>JSON.parse(row));
+  assert.equal(receipts.length,2);
+  assert.deepEqual(receipts.flatMap(r=>r.ids),transfers.map(tx=>tx.id));
+  assert.deepEqual(receipts.map(r=>r.confirmed.height),[2,3]);
+  assert(receipts.every(r=>r.suite===4&&r.matching.length===4&&r.publicLaunch===false));
+  assert.equal(submit(line+'\n').status,1);
+  for(let seatId=0;seatId<4;seatId++){
+    const state=await call(seatId,'oth_getAccount',[target]);
+    assert.equal(state.account.balance,6);
+    assert.equal(state.head.tip,receipts[1].confirmed.tip);
+  }
   console.log(JSON.stringify({verified:true,seats:4,tip:head.tip,height:1,duplicateRejected:true,
+    streamHeight:3,observationsVerified:2,streamBothComponentsRejected:true,
     account:address,amount:1000000000,restoredIndex:true,corruptEnrollmentRejected:true,monitor:true,coldRestored:true}));
 } finally {
   await app?.close();

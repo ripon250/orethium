@@ -1,5 +1,6 @@
 // Run against disposable native processes. No user wallets or running nodes.
 import assert from 'node:assert/strict'
+import {retryableReaderConnect} from '../sdk/native.ts'
 import { spawn, spawnSync } from 'node:child_process'
 import { randomBytes, randomInt } from 'node:crypto'
 import { once } from 'node:events'
@@ -71,10 +72,19 @@ async function test(count) {
     }
     children.delete(id)
   }
+  let readRetries=0
   const request=async (id,method,params=[],deny=false)=>{
-    const r=await fetch('http://127.0.0.1:'+port(id)+'/rpc',{
-      method:'POST',headers:{'content-type':'application/json'},
-      body:JSON.stringify({jsonrpc:'2.0',id:7,method,params}),signal:AbortSignal.timeout(45000)
+    const signal=AbortSignal.timeout(45000)
+    const body=JSON.stringify({jsonrpc:'2.0',id:7,method,params})
+    const send=()=>fetch('http://127.0.0.1:'+port(id)+'/rpc',{
+      method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json'},body,signal
+    })
+    const r=await send().catch(error=>{
+      if(signal.aborted||!retryableReaderConnect(method,error))throw error
+      readRetries++
+      return send()
+    }).catch(error=>{
+      throw Error('Local RPC failed at seat '+id+' during '+method+' after '+readRetries+' total read retries',{cause:error})
     })
     assert.equal(r.status,200)
     const answer=await r.json()
@@ -156,8 +166,10 @@ async function test(count) {
       assert.deepEqual(receipt.txs,batch)
       assert.equal(receipt.height,i+1+wallets.length)
       assert.equal(new Set(receipt.votes.map((v)=>v.id)).size,count)
-      for(const id of all) {
-        const row=await request(id,'oth_getAccount',[dest])
+      // Bound each read wave to one request per seat (four or seven).
+      // All replies must still refer to this exact certified block.
+      const accounts=await Promise.all(all.map(id=>request(id,'oth_getAccount',[dest])))
+      for(const row of accounts){
         assert.equal(row.head.tip,receipt.hash)
         assert.equal(row.account.balance,(i+1)*size*1000)
       }
@@ -176,7 +188,7 @@ async function test(count) {
     const replayMs=performance.now()-replayStart
     const median=(field)=>percentile(runs.map(r=>r[field]),0.5)
     const journalBytes=usage().map((n,i)=>n-initial[i])
-    const stats={transactions:runs.length*size,wallMs,wallTps:runs.length*size*1000/wallMs,soak,replayMs,pipeline,senders:wallets.length,p99ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.99),medianSigningMs:median('signingMs'),p95ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.95),
+    const stats={readRetries,transactions:runs.length*size,wallMs,wallTps:runs.length*size*1000/wallMs,soak,replayMs,pipeline,senders:wallets.length,p99ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.99),medianSigningMs:median('signingMs'),p95ReceiptMs:percentile(runs.map(r=>r.receiptMs),0.95),
       blockBytes:runs.reduce((n,row)=>n+row.bytes,0),journalBytes,
       processingMs:runs.reduce((n,row)=>n+row.totalMs,0)}
     console.log(JSON.stringify({signing:serial?"serial":"parallel",stats,seats:count,verifiedNodes:all.length,transactionsPerBlock:size,warmupBlocks:1,runs,medianFinalized:median('finalizedTps'),medianPresigned:median('presignedTps')}))

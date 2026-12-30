@@ -27,6 +27,9 @@ pub mod miner;
 #[cfg(feature = "node")]
 mod monitor;
 #[cfg(feature = "node")]
+mod watch;
+
+#[cfg(feature = "node")]
 pub mod node;
 #[cfg(feature = "node")]
 pub mod pool;

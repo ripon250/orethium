@@ -1,7 +1,7 @@
 import type * as API from '../../sdk/index.mjs';
 type BrowserKey = ReturnType<typeof createKey>;
 type Vault = {format:string;address:string;data:string;salt:string;iv:string};
-import {proofBytes,statement,checkAttachment} from '../web/proof-format.js';
+import {checkLoginTime,proofBytes,statement,checkAttachment} from '../web/proof-format.js';
 import { slh_dsa_sha2_128s as slh, slh_dsa_sha2_192f as fast } from '@noble/post-quantum/slh-dsa.js';
 import { suite, packEnvelope, parseEnvelope, isHybrid, FAST } from '../web/envelope.js';
 import { ml_dsa65 as dsa } from '@noble/post-quantum/ml-dsa.js';
@@ -166,8 +166,8 @@ export async function signStatement(wallet:BrowserKey,input:API.Challenge|{messa
   const packet=login?structuredClone(input) as API.Challenge:await statement(wallet as Pick<API.Wallet,'address'|'publicKey'>,input,context);
   if(!isHybrid(wallet.algorithm)||packet.address!==wallet.address||packet.publicKey!==wallet.publicKey)
     throw Error('Unlock the matching hybrid wallet.');
-  if(login&&(Date.now()<packet.createdAt||Date.now()-packet.createdAt>=120000))throw Error('Expired challenge');
   const bytes=proofBytes(packet,context,login,false);
+  if(login)await checkLoginTime(packet.createdAt);
   return {...packet,signature:bundleSignature(wallet,bytes)};
 }
 export async function verifyStatement(input:API.Proof,file:Blob|null,context:API.Context){

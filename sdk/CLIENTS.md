@@ -2,11 +2,11 @@
 
 ## Group independent payments on the Rust gateway
 
-Build 32 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 25518`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
+Build 33 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 26018`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
 
 ```ts
-const gateway = new NativeGateway(genesis, 25518)
-const reader = new NativeReader(genesis, 25519)
+const gateway = new NativeGateway(genesis, 26018)
+const reader = new NativeReader(genesis, 26019)
 const result = await gateway.submitGrouped(head, signedTransfer)
 const receipt = await reader.receiptSummary(signedTransfer.id)
 if (receipt.status !== 'finalized' || receipt.block.hash !== result.head.tip ||
@@ -172,3 +172,19 @@ for (const item of receipts) {
 ~~~
 
 Pass one to 28 distinct IDs saved before sending. This fits a compact request inside the reader's 2,047-byte frame. For larger batches, query subsequent groups and compare tips. Results preserve request order. The local reader executes one search of its bounded certified history. An absent item cannot justify resubmission. Authenticate the executable and provision the genesis digest independently before using the SDK.
+
+## Build 33 signed payment export
+
+Generate one line at a time using a disposable local wallet opened by the caller. Confirm the network and the next nonce with a pinned reader. Review every payment before signing. Write the resulting JSON lines to a private file or pipe them directly to the Rust consumer. Keep each line complete.
+
+~~~js
+import {signTransfers04} from './sdk/index.mjs'
+export async function transferLine(wallet, network, nextNonce, payments) {
+  const rows = await signTransfers04(wallet, network, nextNonce, payments)
+  return JSON.stringify(rows) + '\n'
+}
+~~~
+
+Use `oth cluster stream DIRECTORY COMMITMENT` with the local enrollment. A successful batch produces one OTH-RECEIPT-33 record with ordered IDs, a confirmed head and the matching seat numbers. The process does not receive wallet secrets. Never log a key or send a signed request to an untrusted service. Treat a lost receipt as an unknown outcome, reconcile the IDs and refresh the account state.
+
+The TypeScript native reader can repeat an eligible read once when a TCP connection times out or resets during connection establishment. It uses the same request ID, same timeout and same genesis check. The gateway never resends an authorized action, signed simulation or transaction on its own.

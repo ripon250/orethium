@@ -59,7 +59,7 @@ def check_policy(kind: str, team: str, pin: str, info: dict, rights: dict, profi
     bundle, program = APPS[kind]
     identity = team + "." + bundle
     expected = {
-        "CFBundleIdentifier": bundle, "CFBundleVersion": "32",
+        "CFBundleIdentifier": bundle, "CFBundleVersion": "33",
         "CFBundleShortVersionString": "0.11.0", "CFBundleExecutable": program,
         "CFBundlePackageType": "APPL", "CFBundleSupportedPlatforms": ["iPhoneOS"],
     }
@@ -173,7 +173,7 @@ def self_test() -> None:
                   "get-task-allow": False, "keychain-access-groups": [team + "." + bundle]}
         info = {"CFBundleIdentifier": bundle, "CFBundleExecutable": program,
                 "CFBundleShortVersionString": "0.11.0", "CFBundlePackageType": "APPL",
-                "CFBundleVersion": "32", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
+                "CFBundleVersion": "33", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
         if kind == "miner":
             info["NSAppTransportSecurity"] = MINER_ATS
         enrolled = ["ABCD1234-0000012345ABCDEF", "4" * 40]

@@ -77,8 +77,11 @@ export function nativeProcess(mode,pin,ports='',onFatal=()=>{}) {
 let isolated;
 export function reserveIsolatedReplica(pin) {
   const permission=process.permission;
-  check(!isolated && process.env.OTH_RUST_VALIDATOR==='1' && permission && permission.has('child') &&
-    typeof permission.drop==='function','Isolated native launch requires revocable child permission');
+  // Some supported Node declarations predate runtime permission revocation.
+  // Narrow from the actual object before spawning the verifier.
+  if (isolated || process.env.OTH_RUST_VALIDATOR!=='1' || !permission ||
+      !permission.has('child') || !('drop' in permission) || typeof permission.drop!=='function')
+    throw Error('Isolated native launch requires revocable child permission');
   try {
     const proc=nativeProcess('replica',pin,'',()=>isolated?.lost?.());
     isolated={pin,proc};

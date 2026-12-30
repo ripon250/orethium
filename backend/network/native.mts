@@ -82,9 +82,12 @@ export function nativeProcess(mode:'replica'|'rpc',pin:string,ports='',onFatal=(
 // An already running process can never substitute an external verifier channel.
 let isolated:{pin:string;proc:ReturnType<typeof nativeProcess>;lost?:()=>void}|undefined;
 export function reserveIsolatedReplica(pin:string) {
-  const permission=process.permission as (NodeJS.ProcessPermission & {drop?:(scope:string)=>void})|undefined;
-  check(!isolated && process.env.OTH_RUST_VALIDATOR==='1' && permission && permission.has('child') &&
-    typeof permission.drop==='function','Isolated native launch requires revocable child permission');
+  const permission=process.permission;
+  // Some supported Node declarations predate runtime permission revocation.
+  // Narrow from the actual object before spawning the verifier.
+  if (isolated || process.env.OTH_RUST_VALIDATOR!=='1' || !permission ||
+      !permission.has('child') || !('drop' in permission) || typeof permission.drop!=='function')
+    throw Error('Isolated native launch requires revocable child permission');
   try {
     const proc=nativeProcess('replica',pin,'',()=>isolated?.lost?.());
     isolated={pin,proc};

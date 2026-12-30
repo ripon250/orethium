@@ -394,11 +394,12 @@ pub(crate) fn digest(domain: &str, value: &Value) -> Result<String> {
     Ok(digest_canonical(domain, &canonical(value)?))
 }
 
+fn domain_hasher(domain: &str) -> Sha3_256 {
+    Sha3_256::new().chain_update(format!("{PREFIX}{domain}\0"))
+}
+
 fn digest_canonical(domain: &str, bytes: &[u8]) -> String {
-    let bytes = Sha3_256::new()
-        .chain_update(format!("{PREFIX}{domain}\0"))
-        .chain_update(bytes)
-        .finalize();
+    let bytes = domain_hasher(domain).chain_update(bytes).finalize();
     HEXLOWER.encode(&bytes)
 }
 
@@ -898,16 +899,20 @@ pub(crate) fn field_certificate(keys: &[String], value: &Value) -> Result<()> {
 }
 
 fn verify_votes(block: &Block, keys: &[ValidatorKey]) -> Result<()> {
+    verify_ballots(&block.hash, &block.votes, keys)
+}
+
+fn verify_ballots(hash: &str, votes: &[Vote], keys: &[ValidatorKey]) -> Result<()> {
     let threshold = usize::from(quorum_for(keys.len())?);
-    if !(threshold..=keys.len()).contains(&block.votes.len()) {
+    if !(threshold..=keys.len()).contains(&votes.len()) {
         return Err("Vote count outside committee quorum bounds".into());
     }
     let mut seen = BTreeSet::new();
-    let mut jobs = Vec::with_capacity(block.votes.len());
+    let mut jobs = Vec::with_capacity(votes.len());
     // A structural rejection belongs after all earlier signature checks.
     // Bind each job to this block and the exact seat's immutable public keys.
     let mut rejection = None;
-    for vote in &block.votes {
+    for vote in votes {
         if !(1..=keys.len()).contains(&usize::from(vote.id)) || !seen.insert(vote.id) {
             rejection = Some("Unexpected validator ID or duplicate vote");
             break;
@@ -918,7 +923,7 @@ fn verify_votes(block: &Block, keys: &[ValidatorKey]) -> Result<()> {
         }
         jobs.push(Ballot {
             key: keys[vote.id as usize - 1].clone(),
-            message: format!("{PREFIX}VOTE\0{}\0{}", vote.id, block.hash),
+            message: format!("{PREFIX}VOTE\0{}\0{hash}", vote.id),
             signature: vote.signature.clone(),
         });
     }

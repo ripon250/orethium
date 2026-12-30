@@ -157,7 +157,10 @@ public final class MainActivity extends Activity {
             new android.app.AlertDialog.Builder(this)
                 .setTitle("READ-ONLY USB READER")
                 .setSingleChoiceItems(labels,reader.ordinal(),(dialog,which)->{
-                    if(address==null){
+                    if(address==null && reader!=options[which]){
+                        // A pin and an address belong to the selected deployment only.
+                        walletField.setText("");
+                        genesisField.setText("");
                         reader=options[which];
                         updatePort.run();
                     }
@@ -300,7 +303,13 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(25419,"BUILD 31"),PREVIOUS(25319,"BUILD 30"),OLDER(25219,"BUILD 29"),V28(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
+        CURRENT(25519,"BUILD 32"),
+        PILOT(25819,"BUILD 32 PILOT"),
+        PREVIOUS(25419,"BUILD 31"),
+        OLDER(25319,"BUILD 30"),
+        V29(25219,"BUILD 29"),
+        V28(25119,"BUILD 28"),
+        LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
         private final int localPort;
         private final String label;
@@ -387,7 +396,7 @@ public final class MainActivity extends Activity {
             return new java.text.DecimalFormat("#,##0.######",
                     java.text.DecimalFormatSymbols.getInstance(Locale.US)).format(BigDecimal.valueOf(n,6));
         }
-        private static void identity(JSONObject status,String pin)throws Exception{
+        private void identity(JSONObject status,String pin)throws Exception{
             check("OTH-NETWORK-1".equals(status.get("format"))&&Boolean.TRUE.equals(status.get("readOnly"))
                     &&Boolean.TRUE.equals(status.get("testnet"))&&Boolean.FALSE.equals(status.get("publicLaunch"))
                     &&"orethium-local-1".equals(status.get("chainId"))&&"OTH".equals(status.get("symbol"))
@@ -396,7 +405,7 @@ public final class MainActivity extends Activity {
             check(Boolean.TRUE.equals(status.get("connected")),"READER OUT OF SYNC");
             long seats=number(status,"validatorCount"),quorum=number(status,"quorum");
             check(number(status,"validatorSuite")==4 &&
-                    ((seats==4 && quorum==3 && "devnet".equals(status.get("profile"))) ||
+                    ((this!=PILOT && seats==4 && quorum==3 && "devnet".equals(status.get("profile"))) ||
                      (seats==7 && quorum==5 && "testnet".equals(status.get("profile")))),
                     "EXPECTED HYBRID SUITE 04 AND A SUPPORTED COMMITTEE");
         }
@@ -422,7 +431,8 @@ public final class MainActivity extends Activity {
                 // Reader 0.11 reports resting buy orders separately. The 0.10
                 // protocol had no limit orders and omits this field.
                 long escrow=a.has("orderEscrow")?number(a,"orderEscrow"):0;
-                check(total+vesting==full&&full+escrow<=number(a,"supply"),WRONG);
+                check(number(a,"supply")<=1_000_000_000_000_000L &&
+                        total+vesting==full && full+escrow<=number(a,"supply"),WRONG);
                 snap.orderEscrow=escrow==0?null:amount(escrow);
                 snap.total=amount(full+escrow);snap.liquid=amount(liquid);snap.staked=amount(locked);
                 snap.vesting=amount(vesting);

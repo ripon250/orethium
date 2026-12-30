@@ -11,6 +11,10 @@ use std::{
 
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
+  oth storage stage SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR
+  oth storage restore SEAT_DIR COMMITMENT JOURNAL_PIN NEW_FULL_FILE
+  oth trial verify DIRECTORY EXTERNAL_ANCHOR   Verify a local trial without Node.js
+  oth cluster monitor DIRECTORY COMMITMENT SAMPLES INTERVAL_MS   Verify each seat and quorum
   oth source ROOT [SOURCE_SHA256]   Inspect or verify the release inventory without running code
   oth readiness ROOT SHA256 PANEL PIN GENESIS ASSETS REVIEWS TRIAL PIN BLOCK REPORTS
   oth validators apply NEW_DIRECTORY SEAT PRIVATE_IPV4 GENESIS ROSTER_PIN CHALLENGE
@@ -143,6 +147,12 @@ fn run() -> Result<()> {
         ("validators", args) => println!("{}", orethium_local::validator_applications(args)?),
         #[cfg(feature = "node")]
         ("archive", args) => orethium_local::archive::command(args)?,
+        #[cfg(feature = "node")]
+        ("storage", [action, ..]) if matches!(action.as_str(), "stage" | "restore") => {
+            orethium_local::storage(params)?
+        }
+        #[cfg(feature = "node")]
+        ("trial", args) => println!("{}", orethium_local::trial::verify(args)?),
         ("storage", args) => storage::command(args)?,
         #[cfg(feature = "node")]
         ("site", args) => orethium_local::rpc::site(args)?,

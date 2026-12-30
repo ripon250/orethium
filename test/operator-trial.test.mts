@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import {test} from 'node:test'
+import {spawnSync} from 'node:child_process'
 import {mkdtempDisposableSync,readFileSync,renameSync,writeFileSync} from 'node:fs'
 import {tmpdir} from 'node:os'
 import {join} from 'node:path'
@@ -35,6 +36,21 @@ test('operator trials resume only from an externally pinned complete prefix',()=
       assert.throws(()=>saveRound(dir,zero,50000,sample(seats)))
       const two=saveRound(dir,inspectTrial(dir,one.anchor),50000,sample(seats))
       assert.deepEqual(inspectTrial(dir,two.anchor),two)
+      const binary=process.env.OTH_NATIVE_EVIDENCE
+      if(binary){
+        const check=(anchor:string)=>spawnSync(binary,['trial','verify',dir,anchor],
+          {windowsHide:true,encoding:'utf8',timeout:30000})
+        const native=check(two.anchor)
+        assert.equal(native.status,0,native.stderr)
+        const result=JSON.parse(native.stdout)
+        assert.equal(result.complete,true)
+        assert.equal(result.loadTps,102.4)
+        assert.equal(result.anchor,two.anchor)
+        assert.equal(result.transfers,8192)
+        assert.equal(result.publicLaunch,false)
+        assert.equal(result.independenceVerified,false)
+        assert.equal(check(one.anchor).status,1)
+      }
       assert.throws(()=>saveRound(dir,two,50000,sample(seats)))
       const first=join(dir,'00001.json')
       const bytes=readFileSync(first,'utf8')

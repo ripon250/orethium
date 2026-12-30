@@ -125,11 +125,13 @@ docs/BUILD-28.md
 docs/BUILD-29.md
 docs/BUILD-30.md
 docs/BUILD-31.md
+docs/BUILD-32.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
 docs/JOURNAL-30.md
 docs/JOURNAL-31.md
+docs/JOURNAL-32.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -145,6 +147,7 @@ docs/OPERATORS-28.md
 docs/OPERATORS-29.md
 docs/OPERATORS-30.md
 docs/OPERATORS-31.md
+docs/OPERATORS-32.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -323,6 +326,7 @@ rust/src/assets.rs
 rust/src/assurance.rs
 rust/src/checkpoint.rs
 rust/src/cluster.rs
+rust/src/cold.rs
 rust/src/commerce.rs
 rust/src/contracts.rs
 rust/src/devnet.rs
@@ -340,6 +344,7 @@ rust/src/lib.rs
 rust/src/main.rs
 rust/src/mesh.rs
 rust/src/miner.rs
+rust/src/monitor.rs
 rust/src/node.rs
 rust/src/pool.rs
 rust/src/portal.css
@@ -366,6 +371,7 @@ rust/src/site.html
 rust/src/site.rs
 rust/src/storage.rs
 rust/src/transfer.rs
+rust/src/trial.rs
 rust/src/validator.rs
 rust/src/vault.rs
 rust/src/verify.rs

@@ -49,7 +49,7 @@ function Confirm-X64Image([string]$Path) {
 function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
     if(!$Vendor){Confirm-X64Image $Path}
     if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.31'){
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.32'){
         throw 'Unexpected desktop build'
     }
     if($Vendor){
@@ -119,7 +119,7 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
                 if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
             }
             foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
-            [pscustomobject]@{Build=31;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+            [pscustomobject]@{Build=32;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
                 PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
         }finally{$zip.Dispose()}
     }finally{$zipFile.Dispose()}

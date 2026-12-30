@@ -9,6 +9,7 @@ extern "C" {
 #endif
 
 /* Provide distinct, valid buffers. Secret is writable and single-use.
+ * Any overlap between nonempty buffers is rejected, including partial overlap.
  * Valid key and password buffers are consumed even on a rejected request.
  * Pass NULL with a zero secret length only for public review. The caller
  * must wipe any private inputs even if an invalid request is rejected.

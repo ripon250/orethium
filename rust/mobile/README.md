@@ -129,3 +129,7 @@ The optional `tests/gpu.mjs` rehearsal uses a fresh, isolated four-validator Dev
 ## Mining approvals
 
 The mine action takes the network, a nonnegative epoch and a 32-bit unsigned solution. The review shows the claimant, nonce, epoch and solution. A signed claim still requires validator verification. It cannot redirect the reward. Review a pool distribution separately.
+
+## Build 32 buffer ownership
+
+Use separate allocations for the secret, request and reply when calling the native C interface. Both entry points reject even a one-byte overlap before they read the request. The bridge clears a valid single-use key or password on rejection. An overlapping memory region may therefore be cleared too. Callers remain responsible for allocating valid buffers, clearing their own copies and discarding every reply when the returned byte count is zero.

@@ -549,6 +549,11 @@ impl Journal {
         self.reader()?;
         self.replica.propose(head, txs, handoff, now)
     }
+    /// Byte offset reached by the authenticated replay, including the journal header.
+    pub(crate) fn validated_length(&self) -> u64 {
+        self.log.offset
+    }
+
     pub fn pending(&self) -> Option<&Value> {
         self.pending.as_ref().map(|lock| &lock.proposal)
     }
@@ -1304,7 +1309,10 @@ mod tests {
 
     #[test]
     fn packed_snapshot_is_smaller_and_authenticated_before_any_bootstrap_write() -> Result<()> {
-        use crate::{archive, node::checkpoint};
+        use crate::{
+            archive::{self, SnapshotFormat},
+            node::checkpoint,
+        };
         let f = Fixture::new()?;
         let mut source = f.open()?;
         let mut blocks = vec![];
@@ -1326,9 +1334,9 @@ mod tests {
         let head = source.progress()?;
         let path = f.dir.join("packed");
         let original = f.dir.join("original");
-        let reported = checkpoint::export(&mut source, &path, true)?;
-        checkpoint::export(&mut source, &original, false)?;
-        assert!(checkpoint::export(&mut source, &path, true).is_err());
+        let reported = checkpoint::export(&mut source, &path, SnapshotFormat::Packed)?;
+        checkpoint::export(&mut source, &original, SnapshotFormat::Json)?;
+        assert!(checkpoint::export(&mut source, &path, SnapshotFormat::Packed).is_err());
         let archive = fs::read(&path)?;
         let legacy = fs::read(&original)?;
         assert!(archive.len() * 100 < legacy.len() * 76);
@@ -1344,9 +1352,9 @@ mod tests {
             for offset in [1, 38973] {
                 let mut edited = blocks.clone();
                 mutate_signature(&mut edited[1][field][0], offset)?;
-                let mut bad = archive::header(&head, true);
+                let mut bad = archive::header(&head, SnapshotFormat::Packed);
                 for row in edited {
-                    let wire = archive::encode_block(&row, true)?;
+                    let wire = archive::encode_block(&row, SnapshotFormat::Packed)?;
                     bad.extend_from_slice(&(wire.len() as u32).to_be_bytes());
                     bad.extend_from_slice(&wire);
                 }
@@ -1358,7 +1366,11 @@ mod tests {
             }
         }
         // A sound digest over the wrong encoding must still be rejected.
-        for (mut bytes, packed) in [(archive.clone(), false), (legacy, true)] {
+        for (mut bytes, packed) in [
+            (archive.clone(), SnapshotFormat::Json),
+            (archive.clone(), SnapshotFormat::Compact),
+            (legacy, SnapshotFormat::Packed),
+        ] {
             bytes[..archive::HEADER_LEN].copy_from_slice(&archive::header(&head, packed));
             let digest = HEXLOWER.encode(&Sha3_256::digest(&bytes));
             fs::write(&invalid, &bytes)?;
@@ -1372,7 +1384,25 @@ mod tests {
         assert_eq!(replay.block(1)?, blocks[0]);
         assert_eq!(replay.block(2)?, blocks[1]);
         drop(replay);
-        for file in [path, original, invalid, child.join("votes.oth")] {
+
+        let compact = f.dir.join("compact");
+        let report = checkpoint::export(&mut source, &compact, SnapshotFormat::Compact)?;
+        let compact_pin = report["digest"].as_str().unwrap();
+        assert!(fs::metadata(&compact)?.len() < archive.len() as u64);
+        let third = f.dir.join("compact-seat");
+        fs::create_dir(&third)?;
+        initialize(&third, 3, &f.cfg.commitment()?)?;
+        let mut receiver = Journal::open(&third, 3, &f.cfg)?;
+        let restored = checkpoint::import(&mut receiver, &f.cfg, &compact, compact_pin)?;
+        assert_eq!(restored.tip, head.tip);
+        drop(receiver);
+        let mut replay = Journal::open(&third, 3, &f.cfg)?;
+        assert_eq!(replay.block(1)?, blocks[0]);
+        assert_eq!(replay.block(2)?, blocks[1]);
+        drop(replay);
+        fs::remove_file(third.join("votes.oth"))?;
+        fs::remove_dir(third)?;
+        for file in [path, original, invalid, compact, child.join("votes.oth")] {
             fs::remove_file(file)?;
         }
         fs::remove_dir(child)?;
@@ -1390,7 +1420,7 @@ mod tests {
         let certificate = journal.block(1)?;
         let snapshot = |block: &Value| -> Result<Vec<u8>> {
             let raw = serde_json::to_vec(block)?;
-            let mut bytes = archive::header(&head, false);
+            let mut bytes = archive::header(&head, archive::SnapshotFormat::Json);
             bytes.extend_from_slice(&(raw.len() as u32).to_be_bytes());
             bytes.extend_from_slice(&raw);
             Ok(bytes)

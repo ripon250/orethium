@@ -118,7 +118,37 @@ fn pinned(msg: &Value, genesis: &str, port: u16, role: &str) -> bool {
         }
 }
 
+/// The portable launcher derives all validator addresses from a pinned local
+/// enrollment. A foreground process may read the passphrase from a short-lived
+/// secret provider. Supervised callers instead retain a live control pipe.
+pub fn local(args: &[String]) -> Result<()> {
+    let [dir, commitment, site, reader, gateway, policy, lifetime] = args else {
+        return Err("Expected directory, commitment, three ports, faucet and lifetime".into());
+    };
+    let cfg = Enrollment::load(Path::new(dir), commitment)?;
+    let seats = u8::try_from(cfg.transport_keys.len())?;
+    run(
+        &[
+            dir.clone(),
+            commitment.clone(),
+            cfg.pin,
+            cfg.first_port.to_string(),
+            seats.to_string(),
+            site.clone(),
+            reader.clone(),
+            gateway.clone(),
+            policy.clone(),
+            lifetime.clone(),
+        ],
+        true,
+    )
+}
+
 pub fn command(args: &[String]) -> Result<()> {
+    run(args, false)
+}
+
+fn run(args: &[String], portable: bool) -> Result<()> {
     let [
         dir,
         commitment,
@@ -145,11 +175,19 @@ pub fn command(args: &[String]) -> Result<()> {
         "--local-faucet" if seats == 4 => true,
         _ => return Err("Invalid faucet policy".into()),
     };
-    if flag != "--supervised" || !matches!(seats, 4 | 7) {
+    let supervised = match flag.as_str() {
+        "--supervised" => true,
+        "--foreground" if portable => false,
+        _ => return Err("Invalid Devnet lifetime".into()),
+    };
+    if !matches!(seats, 4 | 7) {
         return Err("Expected a supervised local committee".into());
     }
     let cfg = Enrollment::load(Path::new(dir), commitment)?;
     if !cfg.hosts.is_empty()
+        || !cfg.successors.is_empty()
+        || cfg.operator_checkins
+        || !cfg.retained.is_empty()
         || cfg.first_port != base
         || cfg.pin != *genesis
         || cfg.transport_keys.len() != usize::from(seats)
@@ -158,12 +196,19 @@ pub fn command(args: &[String]) -> Result<()> {
     }
     let secret = vault::read_password()?;
     let (tx, rx) = mpsc::channel();
-    thread::Builder::new()
-        .name("devnet-parent".into())
-        .spawn(move || {
-            let _ = io::stdin().read(&mut [0]);
-            let _ = tx.send(());
-        })?;
+    // Retain the sender during foreground operation. Closing the secret
+    // provider must not be mistaken for a supervisor shutdown request.
+    let _foreground = if supervised {
+        thread::Builder::new()
+            .name("devnet-parent".into())
+            .spawn(move || {
+                let _ = io::stdin().read(&mut [0]);
+                let _ = tx.send(());
+            })?;
+        None
+    } else {
+        Some(tx)
+    };
     let (cluster, hello) = start(&["cluster", "serve", dir, commitment], Some(&secret))?;
     if hello["commitment"] != *commitment
         || hello["genesis"] != *genesis

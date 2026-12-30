@@ -20,7 +20,7 @@ const FORMAT: &str = "OTH-LOCAL-2-4";
 const AAD: &[u8] = b"orethium-local-1/encrypted-wallet/2/4";
 const TOKEN: usize = 64;
 const MAX_REQUEST: usize = 8192;
-const MAX_PASSWORD: usize = 1024;
+pub(super) const MAX_PASSWORD: usize = 1024;
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]

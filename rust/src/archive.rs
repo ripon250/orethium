@@ -20,16 +20,35 @@ use std::{
 
 const MAGIC: &[u8] = b"OTH/SNAPSHOT/18\0";
 const PACKED_MAGIC: &[u8; MAGIC.len()] = b"OTH/SNAPSHOT/28\0";
+const COMPACT_MAGIC: &[u8; MAGIC.len()] = b"OTH/SNAPSHOT/31\0";
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum SnapshotFormat {
+    Json,
+    Packed,
+    Compact,
+}
+impl SnapshotFormat {
+    fn magic(self) -> &'static [u8] {
+        match self {
+            Self::Json => MAGIC,
+            Self::Packed => PACKED_MAGIC,
+            Self::Compact => COMPACT_MAGIC,
+        }
+    }
+
+    fn parse(header: &[u8]) -> Result<Self> {
+        [Self::Json, Self::Packed, Self::Compact]
+            .into_iter()
+            .find(|format| header.starts_with(format.magic()))
+            .ok_or_else(|| "Unknown snapshot format".into())
+    }
+}
 pub(crate) const HEADER_LEN: usize = MAGIC.len() + 136;
 pub(crate) const MAX_BLOCKS: u64 = 1_000_000;
 pub(crate) const MAX_BLOCK: usize = 4 * 1024 * 1024;
-pub(crate) fn header(h: &Progress, packed: bool) -> Vec<u8> {
+pub(crate) fn header(h: &Progress, format: SnapshotFormat) -> Vec<u8> {
     [
-        if packed {
-            PACKED_MAGIC.as_slice()
-        } else {
-            MAGIC
-        },
+        format.magic(),
         h.genesis.as_bytes(),
         &h.height.to_be_bytes(),
         h.tip.as_bytes(),
@@ -37,17 +56,17 @@ pub(crate) fn header(h: &Progress, packed: bool) -> Vec<u8> {
     .concat()
 }
 
-// Snapshot 28 pins the deterministic V2 representation of each frame. Keep
-// both limits and exact canonical validation, including binary signatures.
-pub(crate) fn encode_block(block: &Value, packed: bool) -> Result<Vec<u8>> {
+// Each snapshot version pins one deterministic encoding. In particular,
+// Snapshot 31 stays at V5 even if the live journal later changes format.
+pub(crate) fn encode_block(block: &Value, format: SnapshotFormat) -> Result<Vec<u8>> {
     let bytes = serde_json::to_vec(block)?;
     if bytes.len() > MAX_BLOCK {
         return Err("Oversized archive entry".into());
     }
-    if packed {
-        frames::pack(bytes)
-    } else {
-        Ok(bytes)
+    match format {
+        SnapshotFormat::Json => Ok(bytes),
+        SnapshotFormat::Packed => frames::pack(bytes),
+        SnapshotFormat::Compact => frames::snapshot31(bytes),
     }
 }
 
@@ -79,9 +98,8 @@ pub(crate) fn verify(
     file.read_exact(&mut bytes)?;
     let k = MAGIC.len() + 64;
     let count = u64::from_be_bytes(bytes[k..k + 8].try_into()?);
-    let packed = bytes.starts_with(PACKED_MAGIC);
-    if (!packed && !bytes.starts_with(MAGIC))
-        || &bytes[MAGIC.len()..k] != cfg.pin.as_bytes()
+    let format = SnapshotFormat::parse(&bytes)?;
+    if &bytes[MAGIC.len()..k] != cfg.pin.as_bytes()
         || local.is_some_and(|h| count < h.height)
         || count > MAX_BLOCKS
     {
@@ -93,13 +111,13 @@ pub(crate) fn verify(
         let raw = frame(file)?;
         sum.update((raw.len() as u32).to_be_bytes());
         sum.update(&raw);
-        let block: Value = if packed {
+        let block: Value = if format != SnapshotFormat::Json {
             serde_json::from_slice(&frames::unpack(&raw, MAX_BLOCK)?)?
         } else {
             serde_json::from_slice(&raw)?
         };
         require_suite04(&block)?;
-        if encode_block(&block, packed)? != raw {
+        if encode_block(&block, format)? != raw {
             return Err("Noncanonical snapshot row".into());
         }
         let next = replica.commit(block)?;
@@ -110,7 +128,7 @@ pub(crate) fn verify(
     }
     let head = replica.progress()?;
     if file.read(&mut [0])? != 0
-        || bytes != header(&head, packed)
+        || bytes != header(&head, format)
         || HEXLOWER.encode(&sum.finalize()) != pin
     {
         return Err("Snapshot integrity check failed".into());
@@ -369,7 +387,7 @@ fn incremental(
     // Deltas always use the same format as the base. The authenticated
     // prefix includes this marker, so mixed-format pairs fail closed.
     let mut prefix =
-        Sha3_256::new().chain_update(header(&prior, new_header.starts_with(PACKED_MAGIC)));
+        Sha3_256::new().chain_update(header(&prior, SnapshotFormat::parse(&new_header)?));
     let mut count = 0;
     let mut bytes = header_len;
     let mut prefix_bytes = header_len;
@@ -512,9 +530,9 @@ mod tests {
 
     impl Archives {
         fn create() -> Result<Self> {
-            Self::create_with_format(false)
+            Self::create_with_format(SnapshotFormat::Json)
         }
-        fn create_with_format(packed: bool) -> Result<Self> {
+        fn create_with_format(format: SnapshotFormat) -> Result<Self> {
             let pay = HybridSigningKey::generate()?;
             let voters = (0..4)
                 .map(|_| HybridSigningKey::generate())
@@ -552,10 +570,10 @@ mod tests {
                     votes.push(json!({"id":id,"signature":BASE64.encode(&signature)}));
                 }
                 block["votes"] = Value::Array(votes);
-                let wire = encode_block(&block, packed)?;
+                let wire = encode_block(&block, format)?;
                 history.extend_from_slice(&(wire.len() as u32).to_be_bytes());
                 history.extend_from_slice(&wire);
-                let mut snapshot = header(&replica.commit(block)?, packed);
+                let mut snapshot = header(&replica.commit(block)?, format);
                 snapshot.extend_from_slice(&history);
                 snapshots.push(snapshot);
             }
@@ -607,7 +625,7 @@ mod tests {
 
     #[test]
     fn packed_snapshot_delta_restores_exact_binary_certificate_frames() -> Result<()> {
-        let a = Archives::create_with_format(true)?;
+        let a = Archives::create_with_format(SnapshotFormat::Packed)?;
         a.run("delta", "new", Some("delta"))?;
         a.run("check-delta", "delta", None)?;
         a.run("expand", "delta", Some("expanded"))?;
@@ -615,6 +633,21 @@ mod tests {
             fs::read(a.dir.join("new"))?,
             fs::read(a.dir.join("expanded"))?
         );
+        Ok(())
+    }
+
+    #[test]
+    fn compact_snapshots_expand_exactly_and_reject_format_substitution() -> Result<()> {
+        let a = Archives::create_with_format(SnapshotFormat::Compact)?;
+        let mut new = fs::read(a.dir.join("new"))?;
+        assert!(new.starts_with(COMPACT_MAGIC));
+        a.run("delta", "new", Some("delta"))?;
+        a.run("check-delta", "delta", None)?;
+        a.run("expand", "delta", Some("expanded"))?;
+        assert_eq!(fs::read(a.dir.join("expanded"))?, new);
+        new[..MAGIC.len()].copy_from_slice(PACKED_MAGIC);
+        let changed = sha(&new);
+        assert!(verify(&mut new.as_slice(), &a.cfg, &changed, None, |_| {}).is_err());
         Ok(())
     }
 

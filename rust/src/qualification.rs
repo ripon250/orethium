@@ -112,7 +112,7 @@ fn context(data: &[u8], manifest: &str, pin: &str, time: u64) -> Result<Context>
     }
     let c: Context = serde_json::from_slice(data)?;
     if c.format != "OTH-REVIEW-1"
-        || c.build != 30
+        || c.build != 31
         || c.manifest != manifest
         || !strong_pin(&c.challenge)
         || !strong_pin(&c.genesis)
@@ -247,7 +247,7 @@ mod tests {
     fn rejects_old_build_and_invalid_time_and_pin() -> Result<()> {
         let source = "1".repeat(64);
         let reviewers = ROLES.map(|role| json!({"id":"r01","role":role,"publicKey":"dummy"}));
-        let mut row = json!({"format":"OTH-REVIEW-1","build":30,"manifestSHA256":source,"challenge":"2".repeat(64),
+        let mut row = json!({"format":"OTH-REVIEW-1","build":31,"manifestSHA256":source,"challenge":"2".repeat(64),
           "issuedAt":100,"expiresAt":200,"proposedGenesisSHA256":"3".repeat(64),
           "artifactCatalogSHA256":"4".repeat(64),"reviewers":reviewers});
         let check = |v: &Value, t| {
@@ -267,6 +267,8 @@ mod tests {
         row["build"] = json!(29);
         assert!(check(&row, 150).is_err());
         row["build"] = json!(30);
+        assert!(check(&row, 150).is_err());
+        row["build"] = json!(31);
         row["reviewers"][1] = json!(["r01", "economics", "dummy"]);
         assert!(check(&row, 150).is_err());
         Ok(())

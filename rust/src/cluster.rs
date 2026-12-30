@@ -228,6 +228,60 @@ fn audit(dir: &Path, pin: &str) -> Result<()> {
     Ok(())
 }
 
+fn quantity(s: &str, max: u64) -> Result<u64> {
+    let n = s.parse::<u64>()?;
+    if n == 0 || n > max || n.to_string() != s {
+        return Err("Expected a bounded positive decimal integer".into());
+    }
+    Ok(n)
+}
+
+fn projected_bytes(bytes: u64, count: u64, rate: u64, days: u64) -> Result<Option<u64>> {
+    if count == 0 {
+        return Ok(None);
+    }
+    let total = u128::from(bytes)
+        .checked_mul(u128::from(rate))
+        .and_then(|x| x.checked_mul(u128::from(days)))
+        .and_then(|x| x.checked_mul(86_400))
+        .ok_or("Storage projection overflow")?;
+    Ok(Some(total.div_ceil(u128::from(count)).try_into()?))
+}
+
+/// Estimate one seat using a full offline replay. Do not extrapolate an
+/// unfinished vote, silently drop a bad tail, or invent a genesis rate.
+pub fn capacity(args: &[String]) -> Result<()> {
+    let [path, commitment, rate, days] = args else {
+        return Err("Expected seat directory, commitment, TPS and days".into());
+    };
+    let rate = quantity(rate, 1_000_000)?;
+    let days = quantity(days, 3650)?;
+    let dir = Path::new(path);
+    let cfg = Enrollment::load(dir, commitment)?;
+    let key = vault::open(dir, &cfg, &vault::read_password()?)?;
+    let seat = key.id;
+    drop(key);
+    let log = crate::journal::Journal::open(dir, seat, &cfg)?;
+    if log.pending().is_some() || !log.active(&cfg)? {
+        return Err("Capacity requires an active enrollment with no pending vote".into());
+    }
+    let head = log.progress()?;
+    let bytes = log.validated_length();
+    let projected = projected_bytes(bytes, head.transactions, rate, days)?;
+    // Output byte counters as decimal strings for exact consumption in browsers.
+    println!(
+        "{}",
+        json!({
+            "format":"OTH-CAPACITY-1", "suite":4, "publicLaunch":false,
+            "seat":seat, "head":head, "journalPin":log.pin()?,
+            "journalBytes":bytes.to_string(), "tps":rate, "days":days,
+            "estimatedBytes":projected.map(|n|n.to_string()),
+            "scope":"single seat journal including header, excludes other files"
+        })
+    );
+    Ok(())
+}
+
 pub fn command(args: &[String]) -> Result<()> {
     match args {
         [op, path, pin] if op == "audit" => audit(Path::new(path), pin),
@@ -237,5 +291,31 @@ pub fn command(args: &[String]) -> Result<()> {
         }
         [op, path, pin, to, seq] if op == "fund" => fund(Path::new(path), pin, to, seq),
         _ => Err("Invalid cluster arguments. See oth help".into()),
+    }
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+
+    #[test]
+    fn capacity_requires_a_sample_and_rounds_up_once() -> Result<()> {
+        assert_eq!(projected_bytes(81, 0, 1, 30)?, None);
+        assert_eq!(projected_bytes(1, 7, 1, 1)?, Some(12_343));
+        assert_eq!(
+            projected_bytes(42_385, 1, 100, 30)?,
+            Some(10_986_192_000_000)
+        );
+        assert!(projected_bytes(u64::MAX, 1, 100, 30).is_err());
+        assert!(projected_bytes(u64::MAX, 1, u64::MAX, 30).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn capacity_arguments_are_bounded() {
+        for bad in ["", "0", "01", "+2", "-1", "2.5", " 2", "3651"] {
+            assert!(quantity(bad, 3650).is_err());
+        }
+        assert_eq!(quantity("3650", 3650).unwrap(), 3650);
     }
 }

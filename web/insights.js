@@ -74,12 +74,12 @@ export function inside({state,hybrid,evidence,a,kv,label,money,coin}){
       ${label('fingerprint','Block authorization')}
       <div class="story-art">${orbit('shield')}${shield()}</div>
       <h3>${hybrid?'Dual <em>signatures</em>':'Validator <em>votes</em>'}</h3>
-      <p>Your wallet signs the payment. Four validators check it independently. At least three must sign the block.</p>
+      <p>Your wallet signs the payment. Independent validators check both signatures. Finality needs ${state.economy.validators.length===7?'five of seven':'three of four'} votes.</p>
       <div class="story-data">${kv('Lattice signature','ML-DSA-65')}${kv('Hash signature',hybrid?'SLH-DSA':'Legacy test')}${kv('Required per vote',hybrid?'Both signatures':'One signature')}</div>
       ${a('/developers/signatures','Signing guide','arrow-up-right','textlink')}
     </article>
     <article class="fact story mint">
-      ${label('activity','Local performance')}
+      ${label('activity','Historical local trial')}
       <div class="story-art">${rates(evidence)}</div>
       <h3>${long.tps.toFixed(2)} <em>TPS</em></h3>
       <p>${long.payments.toLocaleString('en-US')} signed payments in ${(long.elapsedMs/1000).toFixed(2)} seconds on one machine. Includes wallet signing, HTTP and finalization.</p>

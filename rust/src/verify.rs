@@ -140,8 +140,11 @@ impl Block {
     fn body(&self) -> Value {
         let mut body = json!({
             "height": self.height, "prevHash": self.prev_hash,
-            "timestamp": self.timestamp, "stateRoot": self.state_root, "txs": self.txs,
+            "timestamp": self.timestamp, "stateRoot": self.state_root, "txs": null,
         });
+        // Transactions are already JSON values. Clone the tree directly
+        // instead of visiting every field again with the generic serializer.
+        body["txs"] = Value::Array(self.txs.clone());
         if let Some(h) = &self.handoff {
             body["handoff"] = json!(h);
         }

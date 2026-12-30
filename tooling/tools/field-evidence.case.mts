@@ -34,7 +34,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const block = {...body,votes};
     const artifact = randomBytes(140000);
     const artifactSHA256 = createHash('sha256').update(artifact).digest('hex');
-    const context = {format:'OTH-FIELD-1',build:30,manifestSHA256:manifest().sha256,
+    const context = {format:'OTH-FIELD-1',build:31,manifestSHA256:manifest().sha256,
       challenge:randomBytes(32).toString('hex'),expiresAt:Date.now()+600000,
       network, prevHash:parent.hash, height:5, transaction:tx.id, committee:peers.map(pair=>pair.publicKey),
       reviewers:testers.map(({publicKey},i)=>({id:'r0'+i,role:i===2?'android':'host',publicKey,artifactSHA256}))};
@@ -89,7 +89,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const reviewers = context.reviewers.map(row=>({...row}));
     reviewers[1].publicKey = reviewers[0].publicKey;
     for (const edit of [
-      {reviewers}, {build:22}, {build:23}, {build:25}, {expiresAt:Date.now()-1}, {challenge:randomBytes(32).toString('hex')},
+      {reviewers}, {build:22}, {build:23}, {build:25}, {build:30}, {expiresAt:Date.now()-1}, {challenge:randomBytes(32).toString('hex')},
       {manifestSHA256:network}, {prevHash:network}, {network:parent.hash},
       {committee:[...context.committee.slice(0,3),generateBundle(3).publicKey]},
     ]) {

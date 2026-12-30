@@ -1,6 +1,6 @@
 // Supervisor for one disposable, locally administered committee. Every vote, proposal,
 // state transition, peer connection and JSON-RPC request runs inside a Rust process.
-import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { existsSync, mkdirSync, lstatSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -63,61 +63,47 @@ export async function startNative({home=resolve('data-local-native-19'), seats=4
   password=process.env.OTH_KEY_PASSWORD} = {}) {
   const digest = verifyRuntime();
   const {enrollment,chain,secret} = prepare(home,seats,base,password);
-  const seatsOnline = new Set<ChildProcessWithoutNullStreams>();
-  const pending: Promise<void>[] = [];
-  let closing = false;
-  let finish!: () => void;
-  const closed = new Promise<void>(done=>{finish=done;});
-  const close = async () => {
-    if (!closing) {
-      closing=true;
-      for (const child of seatsOnline) child.kill();
-      await Promise.all(pending);
-      finish();
-    }
-    return closed;
-  };
-  const launch = (id:number) => new Promise<void>((ready,reject)=>{
-    verifyRuntime(digest);
-    const child=spawn(executable,['node','serve',join(chain,'seat-'+id),enrollment.commitment],
-      {windowsHide:true, env:env(), stdio:'pipe'});
-    seatsOnline.add(child);
-    const timer=setTimeout(()=>reject(Error('Validator readiness deadline exceeded')),90000);
-    const failed=()=>{clearTimeout(timer);reject(Error('Validator '+id+' unavailable'));};
-    child.once('error',failed);
-    child.stdin.on('error',failed);
-    child.stderr.resume();
-    pending.push(new Promise<void>(done=>child.once('close',()=>{
-      done(); failed(); seatsOnline.delete(child);
-      if (!closing) {
-        console.error('Validator '+id+' stopped. Remaining processes: '+seatsOnline.size);
-        if (seatsOnline.size===0) void close();
-      }
-    })));
-    let data='';
-    const hello=(chunk:Buffer)=>{
-      data+=chunk.toString('utf8');
-      if (data.length>4096) return failed();
-      if (!data.includes('\n')) return;
-      child.stdout.off('data',hello);
-      child.stdout.resume();
-      try {
-        const record=JSON.parse(data);
-        if (record?.ready!==true || record.genesis!==enrollment.genesis ||
-            record.port!==enrollment.rpcPort+id-1 || record.seat!==id) return failed();
-        clearTimeout(timer);
-        ready();
-      } catch { failed(); }
-    };
-    child.stdout.on('data',hello);
-    child.stdin.end(secret);
-  });
+  // One supervisor owns every seat and its lifetime. The caller never
+  // receives a private key or a serialized treasury transaction.
   try {
-    await Promise.all(Array.from({length:seats},(_,i)=>launch(i+1)));
-    if (seatsOnline.size!==seats) throw Error('Committee startup interrupted');
-    return {enrollment,close,closed};
-  } catch(e) { await close();throw e; }
-  finally {secret.fill(0);}
+    verifyRuntime(digest);
+    const child=spawn(executable,['cluster','serve',chain,enrollment.commitment,'--supervised'],
+      {windowsHide:true,env:env(),stdio:'pipe'});
+    const closed=new Promise<void>(resolve=>child.once('close',()=>resolve()));
+    const close=async()=>{
+      if(!child.stdin.writableEnded) child.stdin.end();
+      const force=setTimeout(()=>child.kill(),15000);
+      try { await closed; } finally { clearTimeout(force); }
+    };
+    try {
+      child.stderr.resume();
+      await new Promise<void>((ready,reject)=>{
+        const fail=()=>reject(Error('Rust validator supervisor unavailable'));
+        const deadline=setTimeout(()=>reject(Error('Validator readiness deadline exceeded')),110000);
+        child.once('close',()=>{clearTimeout(deadline);fail()});
+        child.once('error',fail);
+        child.stdin.on('error',fail);
+        let line='';
+        const receive=(chunk:Buffer)=>{
+          line+=chunk.toString('utf8');
+          if(line.length>4096) return fail();
+          if(!line.includes('\n'))return;
+          child.stdout.off('data',receive);
+          child.stdout.resume();
+          try {
+            const r=JSON.parse(line);
+            if(r?.ready!==true||r.commitment!==enrollment.commitment||r.genesis!==enrollment.genesis||
+               r.seats!==seats||r.rpcPort!==enrollment.rpcPort||r.network!==enrollment.network) return fail();
+            clearTimeout(deadline);
+            ready();
+          } catch {fail()}
+        };
+        child.stdout.on('data',receive);
+        child.stdin.write(secret,()=>secret.fill(0));
+      });
+      return {enrollment,close,closed};
+    } catch(e) {await close();throw e}
+  } finally {secret.fill(0)}
 }
 // This operation is deliberately local. There is no remotely callable treasury signer.
 // Require the next sequence explicitly so retrying the same instruction cannot pay twice.
@@ -131,13 +117,18 @@ export function fundOnce(home:string, to:string, sequence:string, password=proce
   const {secret,chain,enrollment:e}=prepare(home,seats,base,password);
   try {
     const options={windowsHide:true,env:env(),timeout:90000,maxBuffer:1024*1024};
-    const sign=spawnSync(executable,['node','sign',join(chain,'treasury'),e.commitment,sequence,to,'1000000000'],
+    const result=spawnSync(executable,['cluster','fund',chain,e.commitment,to,sequence],
       {...options,input:secret});
-    if (sign.status!==0) throw Error('Native wallet refused the transfer');
-    const id=JSON.parse(sign.stdout.toString('utf8')).id;
-    const result=spawnSync(executable,['node','submit',String(e.rpcPort),e.genesis],{...options,input:sign.stdout});
-    if(result.status!==0) throw Error('Transfer not confirmed. Check the original ID before retrying '+id);
-    return {id,head:JSON.parse(result.stdout.toString('utf8'))};
+    if(result.status!==0){
+      const id=/Reconcile this transaction ID before retrying: "([0-9A-F]{64})"/.exec(result.stderr?.toString()??'');
+      throw Error('Transfer not confirmed. Reconcile before retrying'+(id?' '+id[1]:''));
+    }
+    const receipt=JSON.parse(result.stdout.toString('utf8'));
+    if(receipt.amount!==1_000_000_000||receipt.head?.genesis!==e.genesis||
+       receipt.head.network!==e.network||typeof receipt.id!=='string'||!/^[0-9A-F]{64}$/.test(receipt.id)||
+       !validHash(receipt.head.tip))
+      throw Error('Unexpected native funding receipt. Reconcile before retrying.');
+    return {id:receipt.id,head:receipt.head};
   } finally {secret.fill(0);}
 }
 

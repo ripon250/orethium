@@ -37,6 +37,11 @@ use std::{
 };
 
 const PROTOCOL: &[u8] = b"orethium-devnet/17";
+// TLS binds the framing choice. Both protocols require exactly the same
+// transport keys, hybrid key exchange, cipher suite and channel proofs.
+const PACKED_PROTOCOL: &[u8] = b"orethium-devnet/31";
+const PACKED_V2: &[u8] = b"\xffOTH\x02";
+const PACK_AT: usize = 128 * 1024;
 const HOST: &str = "validator.orethium.invalid";
 const KX: NamedGroup = NamedGroup::X25519MLKEM768;
 const SUITE: CipherSuite = CipherSuite::TLS13_AES_256_GCM_SHA384;
@@ -273,6 +278,14 @@ enum Wire {
 }
 
 impl Wire {
+    fn accepts_packed(&self) -> bool {
+        let alpn = match self {
+            Self::Incoming(s) => s.conn.alpn_protocol(),
+            Self::Outgoing(s) => s.conn.alpn_protocol(),
+        };
+        alpn == Some(PACKED_PROTOCOL)
+    }
+
     fn stream(&mut self) -> &mut dyn Duplex {
         match self {
             Self::Incoming(s) => s,
@@ -293,7 +306,7 @@ impl Wire {
 /// A single bounded serialization for the same immutable proposal on several
 /// independently authenticated channels. Never construct one from raw wire bytes.
 #[cfg_attr(test, derive(Clone, Debug, PartialEq))]
-pub(crate) struct PeerFrame(Vec<u8>);
+pub(crate) struct PeerFrame(Vec<u8>, Option<Vec<u8>>);
 impl PeerFrame {
     pub(crate) fn encode(message: &impl Serialize) -> Result<Self> {
         Self::with_payload(|bytes| Ok(serde_json::to_writer(bytes, message)?))
@@ -312,7 +325,31 @@ impl PeerFrame {
             return Err("Oversized peer frame".into());
         }
         bytes[..4].copy_from_slice(&u32::try_from(size)?.to_be_bytes());
-        Ok(Self(bytes))
+        Ok(Self(bytes, None))
+    }
+
+    /// Pack public proposal or certificate bytes once for the entire
+    /// multicast. Never put private inputs, TLS proofs or channel state
+    /// into a dictionary. Legacy recipients use the original JSON frame.
+    pub(crate) fn multicast(mut self, pack: bool) -> Result<Self> {
+        let raw = &self.0[4..];
+        if pack && raw.len() >= PACK_AT {
+            let packed = crate::journal::frames::pack(raw.to_vec())?;
+            if packed.len() < raw.len() && packed.starts_with(PACKED_V2) {
+                let mut wire = Vec::with_capacity(packed.len() + 4);
+                wire.extend_from_slice(&u32::try_from(packed.len())?.to_be_bytes());
+                wire.extend_from_slice(&packed);
+                self.1 = Some(wire);
+            }
+        }
+        Ok(self)
+    }
+
+    fn bytes(&self, packed: bool) -> &[u8] {
+        if packed && let Some(wire) = &self.1 {
+            return wire;
+        }
+        &self.0
     }
 }
 
@@ -339,11 +376,28 @@ fn decode_message(bytes: &[u8]) -> Result<Value> {
     Ok(message)
 }
 
+fn decode_payload(bytes: &[u8], packed: bool) -> Result<Value> {
+    if bytes.first() != Some(&0xff) {
+        return decode_message(bytes);
+    }
+    if !packed || !bytes.starts_with(PACKED_V2) {
+        return Err("Unsupported packed peer frame".into());
+    }
+    // Bound both compressed and restored lengths. The decoder only returns
+    // bytes; canonical JSON and all ordinary proposal checks still follow.
+    let restored = crate::journal::frames::unpack(bytes, FRAME_LIMIT)?;
+    if restored.len() < PACK_AT || restored.len() <= bytes.len() {
+        return Err("Invalid packed peer frame length".into());
+    }
+    decode_message(&restored)
+}
+
 /// A channel is returned only after authentication. A partial, oversized or
 /// malformed frame poisons the connection, so bytes cannot be reinterpreted.
 pub struct Channel {
     peer: u8,
     wire: Option<Wire>,
+    packed_target: bool,
     owner: Arc<()>,
     opened: Instant,
     sent: usize,
@@ -354,6 +408,10 @@ impl Channel {
         self.peer
     }
 
+    pub(crate) fn packed_target(&self) -> bool {
+        self.packed_target
+    }
+
     pub fn send(&mut self, message: &Value) -> Result<()> {
         let frame = PeerFrame::with_payload(|bytes| verify::write_wire(bytes, message))
             .inspect_err(|_| self.wire = None)?;
@@ -361,8 +419,9 @@ impl Channel {
     }
     pub(crate) fn send_frame(&mut self, message: &PeerFrame) -> Result<()> {
         let mut wire = self.wire.take().ok_or("Closed peer channel")?;
+        let bytes = message.bytes(self.packed_target);
         let frame = wire.frame();
-        frame.write_all(&message.0)?;
+        frame.write_all(bytes)?;
         frame.flush()?;
         self.sent = self.sent.saturating_add(1);
         self.wire = Some(wire);
@@ -380,10 +439,16 @@ impl Channel {
         }
         let mut bytes = vec![0; size];
         frame.read_exact(&mut bytes)?;
-        let message = decode_message(&bytes)?;
+        let message = decode_payload(&bytes, wire.accepts_packed())?;
         self.wire = Some(wire);
         Ok(message)
     }
+}
+
+// Packing saves bandwidth for large remote broadcasts. The extra encode
+// and decode costs are unnecessary for validators on the same machine.
+fn pack_for(host: Ipv4Addr, wire: &Wire) -> bool {
+    !host.is_loopback() && wire.accepts_packed()
 }
 
 /// Both directions share one immutable enrollment. TLS names never resolve
@@ -473,7 +538,7 @@ impl Mesh {
             .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
                 identity.clone(),
             )));
-        server.alpn_protocols = vec![PROTOCOL.to_vec()];
+        server.alpn_protocols = vec![PACKED_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
         server.send_tls13_tickets = 0;
         server.session_storage = Arc::new(NoServerSessionStorage {});
         let mut clients = Vec::new();
@@ -489,7 +554,7 @@ impl Mesh {
                 .with_client_cert_resolver(Arc::new(AlwaysResolvesClientRawPublicKeys::new(
                     identity.clone(),
                 )));
-            config.alpn_protocols = vec![PROTOCOL.to_vec()];
+            config.alpn_protocols = vec![PACKED_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
             config.resumption = Resumption::disabled();
             clients.push(Arc::new(config));
         }
@@ -548,7 +613,7 @@ impl Mesh {
             || tls.protocol_version() != Some(ProtocolVersion::TLSv1_3)
             || tls.negotiated_key_exchange_group().map(|g| g.name()) != Some(KX)
             || tls.negotiated_cipher_suite().map(|c| c.suite()) != Some(SUITE)
-            || tls.alpn_protocol() != Some(PROTOCOL)
+            || !matches!(tls.alpn_protocol(), Some(PACKED_PROTOCOL | PROTOCOL))
         {
             return Err("Required hybrid TLS settings were not negotiated".into());
         }
@@ -614,6 +679,7 @@ impl Mesh {
         }
         Ok(Channel {
             peer,
+            packed_target: pack_for(host, &wire),
             wire: Some(wire),
             owner: self.owner.clone(),
             opened: Instant::now(),
@@ -639,6 +705,7 @@ impl Mesh {
         stream.flush()?;
         Ok(Channel {
             peer,
+            packed_target: false,
             wire: Some(wire),
             owner: self.owner.clone(),
             opened: Instant::now(),
@@ -947,6 +1014,89 @@ mod tests {
         assert!(decode_message(&[raw, vec![b' ']].concat()).is_err());
         for noncanonical in [r#"{"x":1,"x":1}"#, r#"{"s":"\u0061"}"#, " 1", "1\n"] {
             assert!(decode_message(noncanonical.as_bytes()).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn packed_multicast_restores_canonical_bytes_and_bounds_expansion() -> Result<()> {
+        let entries: Vec<_> = (0..32u8)
+            .map(|i| {
+                json!({"nonce":i,"publicKey":BASE64.encode(&[4;2001]),
+                "signature":BASE64.encode(&[i;38974]),"memo":"quoted \"\nπ"})
+            })
+            .collect();
+        let payload = json!({"candidate":{"txs":entries},"eligible":[1,2,3,4],"op":"vote"});
+        let raw = serde_json::to_vec(&payload)?;
+        let start = Instant::now();
+        let frame =
+            PeerFrame::with_payload(|buf| verify::write_wire(buf, &payload))?.multicast(true)?;
+        let encoded = start.elapsed();
+        let bytes = frame.bytes(true);
+        let packed = &bytes[4..];
+        assert_eq!(&frame.bytes(false)[4..], raw);
+        assert_eq!(bytes[..4], (packed.len() as u32).to_be_bytes());
+        assert!(packed.len() < raw.len() * 3 / 4);
+        assert_eq!(&*crate::journal::frames::unpack(packed, FRAME_LIMIT)?, raw);
+        let start = Instant::now();
+        let received = decode_payload(packed, true)?;
+        let decoded = start.elapsed();
+        assert_eq!(received, payload);
+        eprintln!(
+            "32 envelopes, JSON {} B, packed {} B, encode {encoded:?}, decode {decoded:?}",
+            raw.len(),
+            packed.len()
+        );
+        assert!(decode_payload(packed, false).is_err());
+        assert!(decode_payload(&packed[..packed.len() - 1], true).is_err());
+        let mut wrong = packed.to_vec();
+        wrong[4] = 3;
+        assert!(decode_payload(&wrong, true).is_err());
+        let mut trailing = packed.to_vec();
+        trailing.push(b' ');
+        assert!(decode_payload(&trailing, true).is_err());
+        let huge = serde_json::to_vec(&vec!["A".repeat(51_968); 102])?;
+        assert!(huge.len() > FRAME_LIMIT);
+        let tiny = crate::journal::frames::pack(huge)?;
+        assert!(tiny.len() < PACK_AT);
+        assert!(decode_payload(&tiny, true).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn multicast_negotiates_both_transport_versions() -> Result<()> {
+        let roster = Fixture::new();
+        let payload = json!({"votes":vec!["A".repeat(51_968);4]});
+        let local = PeerFrame::encode(&payload)?.multicast(false)?;
+        assert!(local.1.is_none());
+        let msg = local.multicast(true)?;
+        assert!(msg.bytes(true).len() < msg.bytes(false).len());
+        for legacy in [0, 1, 2] {
+            let mut a = roster.seat(1)?;
+            let mut b = roster.seat(2)?;
+            if legacy == 1 {
+                Arc::get_mut(&mut a.clients[1]).unwrap().alpn_protocols = vec![PROTOCOL.to_vec()];
+            }
+            if legacy == 2 {
+                Arc::get_mut(&mut b.server).unwrap().alpn_protocols = vec![PROTOCOL.to_vec()];
+            }
+            let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
+            let port = listener.local_addr()?.port();
+            let worker = thread::spawn(move || -> Result<Value> {
+                let mut link = b.accept(listener.accept()?.0)?;
+                assert_eq!(link.wire.as_ref().unwrap().accepts_packed(), legacy == 0);
+                link.receive()
+            });
+            let mut caller = a.connect(port, 2)?;
+            assert_eq!(caller.wire.as_ref().unwrap().accepts_packed(), legacy == 0);
+            assert!(!caller.packed_target());
+            // Exercise the remote encoding policy over this disposable
+            // authenticated connection without requiring a second host.
+            caller.packed_target =
+                pack_for(Ipv4Addr::new(10, 0, 0, 1), caller.wire.as_ref().unwrap());
+            assert_eq!(caller.packed_target(), legacy == 0);
+            caller.send_frame(&msg)?;
+            assert_eq!(worker.join().unwrap()?, payload);
         }
         Ok(())
     }

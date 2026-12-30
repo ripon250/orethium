@@ -2,6 +2,8 @@
 
 These separate Rust builds keep validator service dependencies out of the mobile library and graphics drivers out of ordinary wallet builds. Use a complete source checkout. The GPU build embeds the shared shader from `web/gpu.js`. The JavaScript interop tests use the repository's Devnet, ledger, Node 24.21 or later and the usual locked npm install.
 
+The C interface consumes a valid writable 104-byte seed, 211-byte export or 1–1,024 byte handoff password on every call, including a rejected request. Supply disjoint buffers. Keep the input secret valid and writable for the entire call, even if another argument is invalid. The host must also erase copies and clear buffers with unsupported lengths.
+
 ## Encrypted handoff API
 
 Build 23 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.

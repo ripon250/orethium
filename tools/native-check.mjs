@@ -1,4 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { executable } from '../network/runtime.mts';
+import { openVault } from '../services/vault.mjs';
+import { statSync } from 'node:fs';
 import { randomBytes, randomInt } from 'node:crypto';
 import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -25,8 +29,9 @@ try {
   app=await startNative({home,base,password});
   const fingerprint=app.enrollment.commitment;
   const {id,head}=fundOnce(home,address,'1',password);
+  assert.match(id,/^[0-9A-F]{64}$/);
   assert.equal(head.height,1);
-  assert.throws(()=>fundOnce(home,address,'1',password),/not confirmed/);
+  assert.throws(()=>fundOnce(home,address,'1',password),/not confirmed\. Reconcile before retrying [0-9A-F]{64}$/);
   for (let i=0;i<4;i++) {
     const result=await call(i,'oth_getTransaction',[id]);
     assert.equal(result.receipt.transaction.id,id);
@@ -42,6 +47,30 @@ try {
     await call(i,'oth_getTransaction',['xyz'],true);
   }
   await app.close();
+  const vault=openVault(home,password);
+  const data=vault.derive('rust-devnet-18/private');
+  vault.close();
+  // Inspect only a stopped seat. Ratings use the verified journal, with
+  // exact byte counts and no invented average when history is empty.
+  const secret=Buffer.from(data.toString('base64')+'\n');
+  data.fill(0);
+  const seat=join(home,'chain','seat-1');
+  const args=['capacity',seat,fingerprint,'100','30'];
+  const read=(params)=>spawnSync(executable,params,{input:secret,windowsHide:true,timeout:45000});
+  try {
+    const result=read(args);
+    assert.equal(result.status,0);
+    const cap=JSON.parse(result.stdout.toString());
+    const bytes=statSync(join(seat,'votes.oth')).size;
+    assert.equal(cap.format,'OTH-CAPACITY-1');
+    assert.equal(cap.journalBytes,String(bytes));
+    assert.equal(cap.head.transactions,1);
+    assert.equal(cap.head.tip,head.tip);
+    assert.equal(cap.estimatedBytes,String(BigInt(bytes)*259200000n));
+    assert.equal(cap.publicLaunch,false);
+    assert.equal(read(['capacity',seat,'0'.repeat(64),'100','30']).status,1);
+    assert.equal(read([...args.slice(0,3),'0','30']).status,1);
+  } finally {secret.fill(0)}
   await assert.rejects(startNative({home,base,password:password+'wrong'}));
   await assert.rejects(startNative({home,base:base+1,password}));
   const record=join(home,'enrollment.oth');

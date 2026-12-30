@@ -2,7 +2,9 @@
 //! Bootstrap verifies the complete chain before appending to the existing journal.
 use crate::{
     Result,
-    archive::{HEADER_LEN, MAX_BLOCK, MAX_BLOCKS, encode_block, frame, header, verify},
+    archive::{
+        HEADER_LEN, MAX_BLOCK, MAX_BLOCKS, SnapshotFormat, encode_block, frame, header, verify,
+    },
     journal::{Journal, frames as codec},
     valid_hash,
     validator::Progress,
@@ -17,7 +19,7 @@ use std::{
     path::Path,
 };
 
-pub fn export(journal: &mut Journal, path: &Path, packed: bool) -> Result<Value> {
+pub fn export(journal: &mut Journal, path: &Path, format: SnapshotFormat) -> Result<Value> {
     let h = journal.progress()?;
     if h.height > MAX_BLOCKS {
         return Err("Devnet snapshot count exceeded".into());
@@ -29,9 +31,9 @@ pub fn export(journal: &mut Journal, path: &Path, packed: bool) -> Result<Value>
         out.write_all(raw)?;
         Ok(())
     };
-    write(&header(&h, packed))?;
+    write(&header(&h, format))?;
     for height in 1..=h.height {
-        let bytes = encode_block(&journal.block(height)?, packed)?;
+        let bytes = encode_block(&journal.block(height)?, format)?;
         write(&(bytes.len() as u32).to_be_bytes())?;
         write(&bytes)?;
     }

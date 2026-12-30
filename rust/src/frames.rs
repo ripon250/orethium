@@ -1,6 +1,7 @@
 //! Lossless on-disk encoding. Both JSON and Build 27 V1 records remain
-//! readable. V6 also packs uppercase IDs and reusable binary spans. No
-//! dictionary survives a record. No signature or consensus field is omitted.
+//! readable. V1 through V7 are self-contained. V8 can additionally refer
+//! to a bounded dictionary derived from one independent, authenticated
+//! journal frame. No signature or consensus field is omitted.
 use crate::Result;
 use base64_simd::{AsOut, STANDARD};
 use data_encoding::{HEXLOWER, HEXUPPER};
@@ -20,8 +21,13 @@ const V4: &[u8] = b"\xffOTH\x04";
 // V5 also backs Snapshot 31. These encoding parameters are part of its
 // canonical representation. Add a new version before changing them.
 const V5: &[u8] = b"\xffOTH\x05";
-// V6 and V7 are limited to live journals. Snapshot 31 retains its frozen V5 encoding.
+// V6 through V8 are live-only. Snapshot 31 retains its frozen V5 encoding.
 const V6: &[u8] = b"\xffOTH\x06";
+#[path = "frame_delta.rs"]
+mod frame_delta;
+pub(crate) use frame_delta::Dictionary;
+const V8: &[u8] = b"\xffOTH\x08";
+const SOURCE_KEY: u8 = 0xf6;
 const V7: &[u8] = b"\xffOTH\x07";
 // V7 uses two formerly unused high bits in the key marker to preserve
 // common punctuation immediately preceding a field. Never consume bytes
@@ -165,7 +171,7 @@ impl<'a> Candidates<'a> {
 // without comparing every byte. Only complete unpadded spans are reused.
 // The record-local table and one bitmap are bounded, even on repeated bytes.
 const TILE: usize = 192;
-const WIDTH: usize = TILE / 3 * 4;
+
 const SLOTS: usize = 16_384;
 
 #[derive(Default)]
@@ -185,24 +191,41 @@ impl<'a> Tiles<'a> {
         id: u16,
         best: usize,
         out: &mut Vec<u8>,
+        source: Option<&Dictionary>,
     ) -> bool {
-        let count = (bytes.len() - 1) / TILE;
+        let tile = if source.is_some() {
+            frame_delta::TILE
+        } else {
+            TILE
+        };
+        let width = tile / 3 * 4;
+        let count = (bytes.len() - 1) / tile;
         if count == 0 {
             return false;
         }
-        self.slots.resize(SLOTS, u16::MAX);
-        let mut ids = [u16::MAX; MAX_BINARY / TILE];
+        self.slots.resize(
+            if source.is_some() {
+                frame_delta::SLOTS
+            } else {
+                SLOTS
+            },
+            u16::MAX,
+        );
+        let mut ids = [u16::MAX; MAX_BINARY / frame_delta::TILE];
         let mut matched = 0;
         for (i, slot) in ids[..count].iter_mut().enumerate() {
-            let pos = i * WIDTH;
-            let chunk = &part[pos..pos + WIDTH];
-            let sample = u64::from_le_bytes(chunk[..8].try_into().unwrap());
-            let key = (sample ^ i as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 50;
-            let old = std::mem::replace(&mut self.slots[key as usize], id);
+            let pos = i * width;
+            let chunk = &part[pos..pos + width];
+            let key = frame_delta::slot(chunk, i);
+            let index = if source.is_some() { key } else { key >> 2 };
+            let old = std::mem::replace(&mut self.slots[index], id);
             if let Some(blob) = self.blobs.get(usize::from(old))
-                && blob.get(pos..pos + WIDTH) == Some(chunk)
+                && blob.get(pos..pos + width) == Some(chunk)
             {
                 *slot = old;
+                matched += 1;
+            } else if let Some(found) = source.and_then(|dict| dict.find_span(key, chunk, i)) {
+                *slot = found;
                 matched += 1;
             }
         }
@@ -210,22 +233,25 @@ impl<'a> Tiles<'a> {
         self.blobs.push(part);
 
         let map_size = count.div_ceil(8);
-        if 3 + map_size + bytes.len() - matched * (TILE - 2) >= best {
+        if 3 + map_size + bytes.len() - matched * (tile - 2) >= best {
             return false;
         }
         out.push(TILES);
         out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
         let map = out.len();
         out.resize(map + map_size, 0);
+        // Copy each contiguous literal run once. Do not split long,
+        // incompressible values into hundreds of tiny copies.
+        let mut literal = 0;
         for (i, &source) in ids[..count].iter().enumerate() {
-            if source == u16::MAX {
-                out.extend_from_slice(&bytes[i * TILE..(i + 1) * TILE]);
-            } else {
+            if source != u16::MAX {
+                out.extend_from_slice(&bytes[literal..i * tile]);
                 out[map + i / 8] |= 1 << (i % 8);
                 out.extend_from_slice(&source.to_be_bytes());
+                literal = (i + 1) * tile;
             }
         }
-        out.extend_from_slice(&bytes[count * TILE..]);
+        out.extend_from_slice(&bytes[literal..]);
         true
     }
 }
@@ -237,11 +263,18 @@ fn read_tiles<'a>(
     out: &mut Vec<u8>,
     refs: &[std::ops::Range<usize>],
     binary_ids: &[bool],
+    source: Option<&Dictionary>,
 ) -> Result<&'a [u8]> {
-    if n <= TILE || STANDARD.encoded_length(n) > limit - out.len() {
+    let tile = if source.is_some() {
+        frame_delta::TILE
+    } else {
+        TILE
+    };
+    let width = tile / 3 * 4;
+    if n < MIN_BINARY || n <= tile || STANDARD.encoded_length(n) > limit - out.len() {
         return Err("Invalid binary span length".into());
     }
-    let count = (n - 1) / TILE;
+    let count = (n - 1) / tile;
     let (map, mut rest) = input
         .split_at_checked(count.div_ceil(8))
         .ok_or("Missing span map")?;
@@ -250,22 +283,39 @@ fn read_tiles<'a>(
     {
         return Err("Invalid binary span map".into());
     }
-    for i in 0..=count {
+    let mut i = 0;
+    while i <= count {
         if i < count && map[i / 8] & (1 << (i % 8)) != 0 {
             let (index, following) = rest.split_at_checked(2).ok_or("Missing span reference")?;
-            let id = usize::from(u16::from_be_bytes(index.try_into()?));
+            let id = u16::from_be_bytes(index.try_into()?);
+            if id >= frame_delta::BASE {
+                let span = source
+                    .and_then(|dict| dict.span(id, i))
+                    .ok_or("Missing independent span")?;
+                out.extend_from_slice(span);
+                rest = following;
+                i += 1;
+                continue;
+            }
+            let id = usize::from(id);
             let prior = refs.get(id).ok_or("Unknown span reference")?;
-            if binary_ids.get(id) != Some(&true) || prior.len() < (i + 1) * WIDTH {
+            if binary_ids.get(id) != Some(&true) || prior.len() < (i + 1) * width {
                 return Err("Invalid binary span source".into());
             }
-            let from = prior.start + i * WIDTH;
-            if out[from + WIDTH - 1] == b'=' {
+            let from = prior.start + i * width;
+            if out[from + width - 1] == b'=' {
                 return Err("Padded span source".into());
             }
-            out.extend_from_within(from..from + WIDTH);
+            out.extend_from_within(from..from + width);
             rest = following;
+            i += 1;
         } else {
-            let size = TILE.min(n - i * TILE);
+            let start = i * tile;
+            i += 1;
+            while i <= count && (i == count || map[i / 8] & (1 << (i % 8)) == 0) {
+                i += 1;
+            }
+            let size = (i * tile).min(n) - start;
             let (literal, following) =
                 rest.split_at_checked(size).ok_or("Truncated binary span")?;
             let start = out.len();
@@ -278,6 +328,18 @@ fn read_tiles<'a>(
 }
 
 fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
+    encode_with::<VERSION>(raw, None)
+}
+
+pub(crate) fn delta(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
+    encode_with::<7>(raw, Some(source))
+}
+
+pub(crate) fn needs_source(frame: &[u8]) -> bool {
+    frame.starts_with(V8)
+}
+
+fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> Result<Vec<u8>> {
     // Reserved tag bytes cannot occur in UTF-8. Quote boundaries are just
     // cheap candidate ranges, including when a quote is escaped.
     let text = std::str::from_utf8(&raw)?;
@@ -288,6 +350,7 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
         4 => V4,
         5 => V5,
         6 => V6,
+        7 if source.is_some() => V8,
         7 => V7,
         _ => return Err("Invalid journal format".into()),
     });
@@ -385,7 +448,11 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
                 None
             };
             let best = tail.map_or(bytes.len() + 3, |(_, prefix)| prefix + 5);
-            if VERSION >= 6 && tiles.write_if_smaller(part, &bytes, count as u16, best, &mut out) {
+            if let Some(id) = source.and_then(|dict| dict.find_key(part)) {
+                out.extend_from_slice(&[SOURCE_KEY, id]);
+            } else if VERSION >= 6
+                && tiles.write_if_smaller(part, &bytes, count as u16, best, &mut out, source)
+            {
                 // Already emitted the exact smaller representation.
             } else if let Some((id, prefix)) = tail {
                 out.push(TAIL);
@@ -409,16 +476,32 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
+    unpack_with(stored, limit, None)
+}
+
+pub(crate) fn unpack_with<'a>(
+    stored: &'a [u8],
+    limit: usize,
+    source: Option<&Dictionary>,
+) -> Result<Cow<'a, [u8]>> {
     if stored.len() > limit {
         return Err("Oversized record".into());
     }
-    let v7 = stored.starts_with(V7);
+    let v8 = needs_source(stored);
+    let source = if v8 {
+        Some(source.ok_or("Missing V8 source")?)
+    } else {
+        None
+    };
+    let v7 = v8 || stored.starts_with(V7);
     let v6 = v7 || stored.starts_with(V6);
     let v5 = v6 || stored.starts_with(V5);
     let v4 = v5 || stored.starts_with(V4);
     let keys = if v4 { KEYS } else { &KEYS[..V3_KEYS] };
     let v3 = v4 || stored.starts_with(V3);
-    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V7) {
+    let (mut input, v2) = if let Some(body) = stored.strip_prefix(V8) {
+        (body, true)
+    } else if let Some(body) = stored.strip_prefix(V7) {
         (body, true)
     } else if let Some(body) = stored.strip_prefix(V6) {
         (body, true)
@@ -444,7 +527,7 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
     while !input.is_empty() {
         let i = input
             .iter()
-            .position(|&v| v >= TILES)
+            .position(|&v| v >= SOURCE_KEY)
             .unwrap_or(input.len());
         if i > limit - out.len() {
             return Err("Expanded journal limit".into());
@@ -455,7 +538,7 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
             break;
         }
         let start = out.len();
-        let is_binary = matches!(input[0], BLOB | TAIL | TILES);
+        let is_binary = matches!(input[0], BLOB | TAIL | TILES | SOURCE_KEY);
         match input {
             [KEY, id, rest @ ..] if v3 => {
                 let quoted = v4 && id & QUOTED_REF != 0;
@@ -537,6 +620,16 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
                 out.extend_from_within(source.start + len..source.end);
                 input = &rest[n..];
             }
+            [SOURCE_KEY, id, rest @ ..] if v8 => {
+                let key = source
+                    .and_then(|dict| dict.key(*id))
+                    .ok_or("Unknown source key")?;
+                if key.len() > limit - start {
+                    return Err("Expanded independent key limit".into());
+                }
+                out.extend_from_slice(key);
+                input = rest;
+            }
             [TILES, hi, lo, rest @ ..] if v6 => {
                 input = read_tiles(
                     usize::from(u16::from_be_bytes([*hi, *lo])),
@@ -545,6 +638,7 @@ pub(crate) fn unpack(stored: &[u8], limit: usize) -> Result<Cow<'_, [u8]>> {
                     &mut out,
                     &refs,
                     &binary_ids,
+                    source,
                 )?;
             }
             [BLOB, hi, lo, rest @ ..] => {
@@ -822,6 +916,40 @@ mod tests {
             unpack(&[V4, &[KEY, V3_KEYS as u8]].concat(), 64)?.as_ref(),
             br#""action":"#
         );
+        Ok(())
+    }
+
+    #[test]
+    fn v8_rejects_missing_invalid_and_out_of_bounds_sources() -> Result<()> {
+        let key = BASE64.encode(&[42; 2001]);
+        let sig = BASE64.encode(&[99; 38974]);
+        let rows = vec![serde_json::json!({"publicKey":key, "signature":sig})];
+        let dict = Dictionary::from_rows(&rows).unwrap();
+        let sample = [V8, &[SOURCE_KEY, 0]].concat();
+        assert_eq!(
+            unpack_with(&sample, key.len(), Some(&dict))?.as_ref(),
+            key.as_bytes()
+        );
+        assert!(unpack_with(&sample, key.len() - 1, Some(&dict)).is_err());
+        assert!(unpack(&sample, key.len()).is_err());
+        for malformed in [
+            [V8, &[SOURCE_KEY, 1]].concat(),
+            [V8, &[SOURCE_KEY]].concat(),
+            [V7, &[SOURCE_KEY, 0]].concat(),
+            [V8, &[TILES, 0, 128, 1, 0x80, 2], &[13; 32]].concat(),
+            [V8, &[TILES, 0, 128, 1, 0x80, 1], &[13; 31]].concat(),
+            [V8, &[TILES, 0, 128, 2, 0x80, 1], &[13; 32]].concat(),
+        ] {
+            assert!(unpack_with(&malformed, 1 << 20, Some(&dict)).is_err());
+        }
+        let valid = [V8, &[TILES, 0, 128, 1, 0x80, 1], &[13; 32]].concat();
+        let expected = BASE64.encode(&[&[99; 96][..], &[13; 32]].concat());
+        assert_eq!(
+            unpack_with(&valid, expected.len(), Some(&dict))?.as_ref(),
+            expected.as_bytes()
+        );
+        assert!(unpack_with(&valid, expected.len() - 1, Some(&dict)).is_err());
+        assert!(unpack(&valid, expected.len()).is_err());
         Ok(())
     }
 

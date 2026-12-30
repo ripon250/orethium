@@ -498,7 +498,7 @@ pub(crate) fn apply_batch<'a>(
         state.finish()?;
         Ok((serde_json::to_value(state)?, txs))
     } else {
-        apply_transactions(previous, txs, height, timestamp)
+        apply_transactions(previous, txs, height, timestamp, |_| Ok(()))
     }
 }
 
@@ -1568,11 +1568,12 @@ pub fn apply_block(previous: &Value, txs: &[Value], height: u64, timestamp: u64)
     apply_candidate(previous, txs, height, timestamp, None)
 }
 
-fn apply_transactions<'a>(
+pub(crate) fn apply_transactions<'a>(
     previous: &Value,
     txs: Cow<'a, [Value]>,
     height: u64,
     timestamp: u64,
+    validate: impl FnOnce(&[Value]) -> Result<()>,
 ) -> Result<(Value, Cow<'a, [Value]>)> {
     check_list(&txs)?;
     let mut state = State::read(previous)?;
@@ -1581,7 +1582,7 @@ fn apply_transactions<'a>(
     state.refresh_grants();
     // Only signature checks are independent. Replay their results in input
     // order so a later bad signature cannot mask an earlier invalid action.
-    let (txs, signers) = crate::verify::ordered(txs, authenticated_signer)?;
+    let (txs, signers) = crate::verify::ordered_during(txs, authenticated_signer, validate)?;
     for (tx, signer) in txs.iter().zip(signers) {
         state.execute(tx, epoch, signer?)?;
     }

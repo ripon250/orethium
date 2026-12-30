@@ -318,6 +318,15 @@ pub fn capacity(args: &[String]) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     match args {
+        [op, path, pin, wait] if op == "queue" => {
+            let wait = Duration::from_millis(quantity(wait, 1000)?);
+            crate::monitor::payqueue::run(&local(Path::new(path), pin)?, wait)
+        }
+        [op, path, pin] if op == "reconcile" => {
+            let cfg = local(Path::new(path), pin)?;
+            println!("{}", crate::monitor::payqueue::reconcile(&cfg)?);
+            Ok(())
+        }
         [op, path, pin] if op == "stream" => crate::monitor::stream(&local(Path::new(path), pin)?),
         [op, path, pin, count, delay, file] if op == "observe" => {
             let count = quantity(count, 604_800)?;

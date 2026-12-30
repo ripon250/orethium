@@ -1,0 +1,269 @@
+//! Input adapter for already signed transfers. One consumer owns the replay
+//! state. No caller secrets or client-controlled retry policy are accepted.
+use super::{Payment, collect, seats, select, submit, validated};
+use crate::{Result, vault::Enrollment};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeSet,
+    io::{self, BufRead, Read},
+    sync::mpsc::{Receiver, RecvTimeoutError, SyncSender, sync_channel},
+    thread,
+    time::{Duration, Instant},
+};
+
+const LIMIT: usize = 48;
+const MAX_LINE: usize = 64 * 1024;
+const MAX_IDS: usize = 4096;
+
+enum Event {
+    Item(Box<Payment>),
+    End,
+    Invalid,
+}
+
+fn dispatch(mut reader: impl BufRead, tx: SyncSender<Event>) {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        let result = (&mut reader)
+            .take((MAX_LINE + 2) as u64)
+            .read_until(b'\n', &mut line);
+        match result {
+            Ok(0) => {
+                let _ = tx.send(Event::End);
+                return;
+            }
+            Ok(_) if line.pop() == Some(b'\n') && line.len() <= MAX_LINE => {
+                if let Ok(row) = serde_json::from_slice(&line) {
+                    if tx.send(Event::Item(row)).is_err() {
+                        return;
+                    }
+                    continue;
+                }
+            }
+            _ => (),
+        }
+        let _ = tx.send(Event::Invalid);
+        return;
+    }
+}
+
+// Start the timer on the first waiting item. Neither a slow producer nor
+// additional arrivals extend the deadline. EOF flushes the final partial group.
+fn consume<T>(rx: Receiver<Event>, wait: Duration, mut apply: T) -> Result<()>
+where
+    T: FnMut(Vec<Payment>) -> Result<()>,
+{
+    let mut any = false;
+    loop {
+        let mut rows = Vec::with_capacity(LIMIT);
+        match rx.recv()? {
+            Event::Item(row) => rows.push(*row),
+            Event::End if any => return Ok(()),
+            Event::End => return Err("Empty payment queue".into()),
+            Event::Invalid => return Err("Invalid signed payment line".into()),
+        }
+        let deadline = Instant::now() + wait;
+        let mut eof = false;
+        while rows.len() < LIMIT {
+            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
+                break;
+            };
+            match rx.recv_timeout(left) {
+                Ok(Event::Item(row)) => rows.push(*row),
+                Ok(Event::End) => {
+                    eof = true;
+                    break;
+                }
+                Ok(Event::Invalid) => return Err("Invalid line in pending payment batch".into()),
+                Err(RecvTimeoutError::Timeout) => break,
+                Err(RecvTimeoutError::Disconnected) => {
+                    return Err("Interrupted payment input".into());
+                }
+            }
+        }
+        apply(rows)?;
+        if eof {
+            return Ok(());
+        }
+        any = true;
+    }
+}
+
+pub(crate) fn run(cfg: &Enrollment, wait: Duration) -> Result<()> {
+    let network = cfg.genesis["network"].as_str().ok_or("No network")?;
+    let mut members = seats(cfg)?;
+    let mut previous = None;
+    let mut index = 0_u64;
+    let (tx, rx) = sync_channel(4);
+    // This reader belongs to the CLI process. It has no handle to any seat.
+    // A failed submit exits the command even if the producer still has stdin open.
+    thread::Builder::new()
+        .name("signed-input".into())
+        .spawn(move || dispatch(io::stdin().lock(), tx))?;
+    consume(rx, wait, |rows| {
+        let txs = validated(rows, network)?;
+        index = index.checked_add(1).ok_or("Queue index overflow")?;
+        previous = Some(submit(&mut members, previous.as_ref(), index, txs)?);
+        Ok(())
+    })
+}
+
+fn identifiers(reader: impl Read) -> Result<Vec<Value>> {
+    let mut bytes = Vec::new();
+    reader.take((MAX_IDS + 1) as u64).read_to_end(&mut bytes)?;
+    if bytes.len() > MAX_IDS {
+        return Err("Receipt request too large".into());
+    }
+    let ids: Vec<String> = serde_json::from_slice(&bytes)?;
+    let mut seen = BTreeSet::new();
+    if !(1..=LIMIT).contains(&ids.len())
+        || ids.iter().any(|id| {
+            id.len() != 64
+                || !id
+                    .bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_lowercase())
+                || !seen.insert(id)
+        })
+    {
+        return Err("Expected 1 to 48 unique transaction identifiers".into());
+    }
+    Ok(ids.into_iter().map(Value::String).collect())
+}
+
+// Rebuild each seat's index from independently certified history. Unknown
+// identifiers stay unknown. A missing row never authorizes resubmission.
+pub(crate) fn reconcile(cfg: &Enrollment) -> Result<Value> {
+    let ids = identifiers(io::stdin().lock())?;
+    let mut members = seats(cfg)?;
+    for source in &mut members {
+        source.replay.recent = Some(crate::rpc::Recent::default());
+    }
+    let (head, matching) = select(&collect(&mut members)?, None)?;
+    let mut agreed: Option<Vec<Value>> = None;
+    for &i in &matching {
+        let index = members[i].replay.recent.as_ref().ok_or("Index missing")?;
+        let mut receipts = Vec::with_capacity(ids.len());
+        for group in ids.chunks(28) {
+            let view = index.query(&head, "oth_reconcileTransfers", &[json!(group)])?;
+            let rows = view["receipts"]
+                .as_array()
+                .ok_or("Index missing receipts")?;
+            if rows.len() != group.len() || rows.iter().zip(group).any(|(r, id)| r["id"] != *id) {
+                return Err("Incomplete receipt index".into());
+            }
+            receipts.extend_from_slice(rows);
+        }
+        if agreed.as_ref().is_some_and(|first| first != &receipts) {
+            return Err("Inconsistent receipt histories".into());
+        }
+        agreed = Some(receipts);
+    }
+    let receipts = agreed.ok_or("No matching index")?;
+    let finalized = receipts
+        .iter()
+        .filter(|r| r["status"] == "finalized")
+        .count();
+    Ok(
+        json!({"format":"OTH-RECONCILE-34","suite":4,"publicLaunch":false,
+        "head":head,"matching":matching.iter().map(|i|i+1).collect::<Vec<_>>(),
+        "finalized":finalized,"receipts":receipts}),
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn line(n: u64) -> String {
+        json!({"id":"A".repeat(64),"publicKey":"p","signature":"s","chainId":"c","from":"u",
+               "nonce":n,"action":{"type":"transfer","to":"v","amount":1,"network":"n"}})
+        .to_string()
+            + "\n"
+    }
+    fn feed(input: String) -> Receiver<Event> {
+        let (tx, rx) = sync_channel(64);
+        dispatch(input.as_bytes(), tx);
+        rx
+    }
+    #[test]
+    fn queue_bounds_and_order() -> Result<()> {
+        let mut sizes = vec![];
+        let mut nonces = vec![];
+        consume(
+            feed((1..=49).map(line).collect()),
+            Duration::from_secs(1),
+            |group| {
+                sizes.push(group.len());
+                nonces.extend(group.iter().map(|item| item.nonce));
+                Ok(())
+            },
+        )?;
+        assert_eq!(sizes, [48, 1]);
+        assert_eq!(nonces, (1..=49).collect::<Vec<_>>());
+        Ok(())
+    }
+    #[test]
+    fn rejects_truncated_invalid_or_interrupted_batches() {
+        for bad in [
+            String::new(),
+            line(1) + "{",
+            line(1) + "[]\n",
+            line(1) + &" ".repeat(MAX_LINE + 1) + "\n",
+        ] {
+            assert!(
+                consume(feed(bad), Duration::from_secs(1), |_| panic!(
+                    "partial application"
+                ))
+                .is_err()
+            );
+        }
+        let (tx, rx) = sync_channel(1);
+        tx.send(Event::Item(serde_json::from_str(&line(1)).unwrap()))
+            .unwrap();
+        drop(tx);
+        assert!(consume(rx, Duration::from_secs(1), |_| panic!("producer lost")).is_err());
+    }
+    #[test]
+    fn no_retry_after_an_uncertain_submission() {
+        let mut calls = 0;
+        let result = consume(feed(line(1).repeat(49)), Duration::from_secs(1), |_| {
+            calls += 1;
+            Err("Submission interrupted".into())
+        });
+        assert!(result.is_err());
+        assert_eq!(calls, 1);
+    }
+    #[test]
+    fn timeout_delivers_one_before_eof() -> Result<()> {
+        let (tx, rx) = sync_channel(2);
+        tx.send(Event::Item(serde_json::from_str(&line(1))?))?;
+        let mut count = 0;
+        consume(rx, Duration::from_millis(2), |rows| {
+            count += rows.len();
+            tx.send(Event::End)?;
+            Ok(())
+        })?;
+        assert_eq!(count, 1);
+        Ok(())
+    }
+    #[test]
+    fn bounded_unique_receipt_request() {
+        let ids = (1..=49).map(|n| format!("{n:064X}")).collect::<Vec<_>>();
+        assert_eq!(
+            identifiers(json!(ids[..48].to_vec()).to_string().as_bytes())
+                .unwrap()
+                .len(),
+            48
+        );
+        for invalid in [
+            json!(ids),
+            json!([]),
+            json!(["a".repeat(64)]),
+            json!(["B".repeat(64), "B".repeat(64)]),
+            json!([1]),
+        ] {
+            assert!(identifiers(invalid.to_string().as_bytes()).is_err());
+        }
+        assert!(identifiers(&vec![b' '; MAX_IDS + 1][..]).is_err());
+    }
+}

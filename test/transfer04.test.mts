@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {once} from 'node:events';
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {approveTransfer04,generateFastWallet,generateWallet,signTransfers04,signTx} from '../sdk/index.mjs';
@@ -253,4 +254,27 @@ test('native reads retry one connect failure with the same ID and deadline, neve
   mode='response';
   await assert.rejects(gw.head(),/Unverified/);
   assert.equal(attempts.length,7);
+});
+
+test('local lab skips an occupied port at the edge of a seven-seat RPC range',async()=>{
+  const {createServer}=await import('node:net');
+  const {labPorts}=await import('../tools/lab-ports.mts');
+  const server=createServer();
+  server.listen(0,'127.0.0.1');
+  await once(server,'listening');
+  try{
+    const address=server.address();
+    assert(address&&typeof address!=='string');
+    const conflict=address.port-16;
+    await assert.rejects(labPorts(7,()=>conflict),/No available/);
+    await assert.rejects(labPorts(5),/Unsupported/);
+    const base=await labPorts(7);
+    assert.notEqual(base,conflict);
+  }finally{server.close()}
+});
+test('early child termination rejects the native readiness wait',async()=>{
+  const {spawn}=await import('node:child_process');
+  const {helloLine}=await import('../tools/lab-ports.mts');
+  const child=spawn(process.execPath,['-e','process.exit(1)'],{windowsHide:true});
+  await assert.rejects(helloLine(child,10000),/ended before readiness/);
 });

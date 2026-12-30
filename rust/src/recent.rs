@@ -67,7 +67,7 @@ impl Recent {
             }
         }
     }
-    pub(super) fn query(&self, head: &Progress, method: &str, params: &[Value]) -> Result<Value> {
+    pub(crate) fn query(&self, head: &Progress, method: &str, params: &[Value]) -> Result<Value> {
         let oldest = self.blocks.back().map(|entry| &entry.header["height"]);
         match (method, params) {
             ("oth_recentBlocks", [limit]) => {

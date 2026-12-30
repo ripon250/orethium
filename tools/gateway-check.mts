@@ -1,7 +1,8 @@
 // Disposable, supervised four- and seven-seat Devnets. No personal keys or ledgers.
 import assert from 'node:assert/strict';
 import {spawn,type ChildProcessWithoutNullStreams} from 'node:child_process';
-import {randomBytes,randomInt} from 'node:crypto';
+import {labPorts,helloLine} from './lab-ports.mts';
+import {randomBytes} from 'node:crypto';
 import {mkdtempDisposableSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -14,7 +15,7 @@ import {generateFastWallet,signTransfers04,signTx} from '../sdk/index.mjs';
 async function check(seats:number){
   const temp=mkdtempDisposableSync(join(tmpdir(),'oth-relay-'));
   try {
-    const home=join(temp.path,'private'),password=randomBytes(32).toString('hex'),base=randomInt(24000,40000);
+    const home=join(temp.path,'private'),password=randomBytes(32).toString('hex'),base=await labPorts(seats);
     process.env.OTH_SEATS=String(seats);
     process.env.OTH_PEER_PORT=String(base);
     const server=await startNative({home,seats,base,password});
@@ -24,7 +25,7 @@ async function check(seats:number){
       verifyRuntime();
       const child=spawn(executable,[mode,genesis,[rpcPort,rpcPort+1].join(','),'0','--supervised'],{windowsHide:true});
       children.push(child);
-      const [data]=await once(child.stdout,'data',{signal:AbortSignal.timeout(30000)});
+      const data=await helloLine(child,30000);
       const hello=JSON.parse(data.toString());
       assert.equal(hello.genesis,genesis);
       assert.equal(Boolean(hello.writable),mode==='gateway');

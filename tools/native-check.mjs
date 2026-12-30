@@ -3,7 +3,8 @@ import { spawnSync } from 'node:child_process';
 import { executable } from '../network/runtime.mts';
 import { openVault } from '../services/vault.mjs';
 import { mkdirSync, renameSync, statSync } from 'node:fs';
-import { randomBytes, randomInt } from 'node:crypto';
+import { labPorts } from './lab-ports.mts';
+import { randomBytes } from 'node:crypto';
 import { mkdtempDisposableSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -12,7 +13,7 @@ import { signTransfers04 } from '../sdk/index.mjs';
 import { startNative, fundOnce } from './devnet.mts';
 import { verifyRuntime } from '../network/runtime.mts';
 const temp=mkdtempDisposableSync(join(tmpdir(),'oth-native-check-'));
-const home=join(temp.path,'local'), base=randomInt(28000,40000), password=randomBytes(40).toString('hex');
+const home=join(temp.path,'local'), base=await labPorts(4), password=randomBytes(40).toString('hex');
 const sender=generateFastWallet(), address=sender.address;
 process.env.OTH_SEATS='4';
 process.env.OTH_PEER_PORT=String(base);
@@ -27,6 +28,20 @@ const call=async (seat,method,params=[],denied=false)=>{
 };
 let app;
 try {
+  const trialDir=join(temp.path,'trial');
+  const trial=(action,args,input='')=>spawnSync(executable,['trial',action,trialDir,...args],
+    {input,encoding:'utf8',windowsHide:true,timeout:30000});
+  const runner=randomBytes(32).toString('hex');
+  const plan=trial('begin',['3600','4',runner]);
+  assert.equal(plan.status,0,plan.stderr);
+  const {anchor}=JSON.parse(plan.stdout);
+  assert.match(anchor,/^[0-9a-f]{64}$/);
+  assert.equal(trial('begin',['3600','4',runner]).status,1);
+  assert.equal(trial('append',[anchor,runner,'20'],'[]').status,1);
+  assert.equal(trial('verify',[runner]).status,1);
+  const initial=trial('verify',[anchor]);
+  assert.equal(initial.status,0,initial.stderr);
+  assert.equal(JSON.parse(initial.stdout).measuredMs,0);
   app=await startNative({home,base,password});
   const fingerprint=app.enrollment.commitment;
   const {id,head}=fundOnce(home,address,'1',password);
@@ -181,7 +196,44 @@ try {
     assert.equal(state.account.balance,6);
     assert.equal(state.head.tip,receipts[1].confirmed.tip);
   }
-  console.log(JSON.stringify({verified:true,seats:4,tip:head.tip,height:1,duplicateRejected:true,
+  // Verify native deadline batching without a client-side secret in the Rust process.
+  const command=(op,input,...extra)=>spawnSync(executable,
+    ['cluster',op,join(home,'chain'),fingerprint,...extra],{input,windowsHide:true,timeout:90000,encoding:'utf8'});
+  const queue=(input,ms='1000')=>command('queue',input,ms);
+  const next=await signTransfers04(sender,head.network,4,
+    Array.from({length:48},(_,i)=>({to:target,amount:i+1})));
+  const rows=next.map(tx=>JSON.stringify(tx)+'\n');
+  assert.equal(queue(rows[0],'0').status,1);
+  assert.equal(queue(rows[0],'1001').status,1);
+  assert.equal(queue(rows[0]+rows[0]).status,1);
+  assert.equal(queue(rows[0]+rows[1].trim()).status,1);
+  for(const offset of [1,38973]){
+    const wire=Buffer.from(next[1].signature,'base64');
+    wire[offset]^=1;
+    assert.equal(queue(rows[0]+JSON.stringify({...next[1],signature:wire.toString('base64')})+'\n').status,1);
+  }
+  assert.equal((await call(0,'oth_getHead')).head.height,3);
+  const sent=queue(rows.join(''));
+  assert.equal(sent.status,0,sent.stderr);
+  const queued=JSON.parse(sent.stdout);
+  assert.equal(queued.confirmed.height,4);
+  assert.equal(queued.matching.length,4);
+  assert.deepEqual(queued.ids,next.map(tx=>tx.id));
+  const ids=next.map(tx=>tx.id).reverse();
+  const proof=command('reconcile',JSON.stringify(ids));
+  assert.equal(proof.status,0,proof.stderr);
+  const confirmed=JSON.parse(proof.stdout);
+  assert.equal(confirmed.finalized,48);
+  assert.equal(confirmed.matching.length,4);
+  assert.equal(confirmed.head.tip,queued.confirmed.tip);
+  assert.deepEqual(confirmed.receipts.map((r)=>r.id),ids);
+  assert.equal(command('reconcile',JSON.stringify([id,id])).status,1);
+  const absent=command('reconcile',JSON.stringify([ids[0],'A'.repeat(64)]));
+  assert.equal(absent.status,0,absent.stderr);
+  assert.equal(JSON.parse(absent.stdout).receipts[1].status,'outsideRecentIndex');
+  assert.equal(queue(rows[0]).status,1);
+  assert.equal((await call(0,'oth_getAccount',[target])).account.balance,1182);
+  console.log(JSON.stringify({verified:true,seats:4,queueHeight:4,reconciled48:true,queueTamperingRejected:true,tip:head.tip,height:1,duplicateRejected:true,
     streamHeight:3,observationsVerified:2,streamBothComponentsRejected:true,
     account:address,amount:1000000000,restoredIndex:true,corruptEnrollmentRejected:true,monitor:true,coldRestored:true}));
 } finally {

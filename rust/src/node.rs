@@ -78,6 +78,30 @@ struct Session {
     channel: Channel,
     info: Info,
 }
+
+// A private computation can overlap the read-only peer probes. It grants
+// no right to vote and cannot be sent to any peer. Restrict it to ordinary
+// transfers on an unlocked tip where this seat ranks first.
+fn may_stage(id: u8, head: &Progress, txs: &[Value]) -> bool {
+    head.leader_order.first() == Some(&id)
+        && (8..=64).contains(&txs.len())
+        && txs.iter().all(|tx| tx["action"]["type"] == "transfer")
+}
+
+fn still_current(body: &Value, head: &Progress, txs: &[Value], at: u64) -> bool {
+    body["prevHash"] == head.tip
+        && head
+            .height
+            .checked_add(1)
+            .is_some_and(|height| body["height"] == height)
+        && body.get("handoff").is_none()
+        && body.get("votes").is_none()
+        && body["timestamp"]
+            .as_u64()
+            .is_some_and(|t| t.abs_diff(at) < 29_000)
+        && body["txs"].as_array().is_some_and(|rows| rows == txs)
+}
+
 fn ask(channel: &mut Channel, job: Value) -> Result<Value> {
     channel.send(&job)?;
     reply(channel)
@@ -329,6 +353,44 @@ impl Seat {
                 .collect()
         })
     }
+
+    fn open_round(
+        &self,
+        warm: Option<&Progress>,
+        txs: &[Value],
+    ) -> Result<(Vec<Session>, Option<Value>)> {
+        let Some(head) = warm.filter(|head| may_stage(self.id, head, txs)) else {
+            return Ok((self.round_peers(warm), None));
+        };
+        thread::scope(|scope| {
+            // Probes own only the authenticated channels. No network wait
+            // occurs while holding the journal lock, including on failure.
+            let Ok(peers) = thread::Builder::new()
+                .stack_size(4 << 20)
+                .spawn_scoped(scope, || self.round_peers(Some(head)))
+            else {
+                return Ok((self.round_peers(warm), None));
+            };
+            let body = {
+                let mut journal = self.chain()?;
+                if journal.pending().is_none()
+                    && journal.permit().is_none()
+                    && journal.active(&self.cfg)?
+                {
+                    // A rejection here belongs only to this preliminary
+                    // parent. The normal path always decides on the synced tip.
+                    journal.propose(head, txs, None, now()?).ok()
+                } else {
+                    None
+                }
+            };
+            Ok((
+                peers.join().map_err(|_| "Peer observation interrupted")?,
+                body,
+            ))
+        })
+    }
+
     fn pull(&self, peers: &mut [Session]) -> Result<Progress> {
         peers.sort_by_key(|s| std::cmp::Reverse(s.info.height));
         let mut budget = 128;
@@ -557,7 +619,7 @@ impl Seat {
         } else {
             None
         };
-        let mut peers = self.round_peers(warm.as_ref());
+        let (mut peers, staged) = self.open_round(warm.as_ref(), &txs)?;
         let head = self.pull(&mut peers)?;
         if !self.chain()?.active(&self.cfg)? {
             return Err("This operator roster is inactive".into());
@@ -706,7 +768,18 @@ impl Seat {
                     }
                     Some(pin) => Some(self.relay_target(&mut peers, pin, threshold)?),
                 };
-                self.candidate(&head, &txs, change.as_ref())?
+                let at = now()?;
+                match staged {
+                    Some(candidate)
+                        if change.is_none()
+                            && pending.is_none()
+                            && permit.is_none()
+                            && still_current(&candidate, &head, &txs, at) =>
+                    {
+                        candidate
+                    }
+                    _ => self.candidate(&head, &txs, change.as_ref())?,
+                }
             }
             None => return Err("Resolve existing reservations before another batch".into()),
         };
@@ -1167,6 +1240,44 @@ mod compact_tests {
             assert!(check_submission(&state, 0, &[edited]).is_err());
         }
         Ok(())
+    }
+
+    #[test]
+    fn speculative_work_is_bound_to_the_lead_tip_full_batch_and_clock() {
+        let mut head = Progress {
+            genesis: "1".repeat(64),
+            network: "2".repeat(64),
+            tip: "3".repeat(64),
+            state_root: "4".repeat(64),
+            height: 17,
+            votes: 40,
+            transactions: 100,
+            leader_order: vec![3, 4, 1, 2],
+        };
+        let mut rows = vec![json!({"action":{"type":"transfer"},"signature":"original"}); 8];
+        assert!(may_stage(3, &head, &rows));
+        assert!(!may_stage(1, &head, &rows));
+        assert!(!may_stage(3, &head, &rows[..7]));
+        let body = json!({"height":18,"prevHash":head.tip,"timestamp":50_000,"txs":rows});
+        assert!(still_current(&body, &head, &rows, 50_001));
+        for time in [21_000, 79_000] {
+            assert!(!still_current(&body, &head, &rows, time));
+        }
+        for field in ["votes", "handoff"] {
+            let mut changed = body.clone();
+            changed[field] = Value::Null;
+            assert!(!still_current(&changed, &head, &rows, 50_001));
+        }
+        head.height = u64::MAX;
+        assert!(!still_current(&body, &head, &rows, 50_001));
+        head.height = 17;
+        head.tip = "f".repeat(64);
+        assert!(!still_current(&body, &head, &rows, 50_001));
+        head.tip = "3".repeat(64);
+        rows[7]["signature"] = json!("altered");
+        assert!(!still_current(&body, &head, &rows, 50_001));
+        rows[7]["action"]["type"] = json!("mine");
+        assert!(!may_stage(3, &head, &rows));
     }
 
     #[test]

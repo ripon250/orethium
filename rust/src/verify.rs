@@ -24,7 +24,17 @@ pub mod validator;
 mod workers;
 
 #[cfg(feature = "node")]
-pub(crate) use workers::ordered;
+pub(crate) use workers::{ordered, ordered_during};
+
+#[cfg(not(feature = "node"))]
+pub(crate) fn ordered_during<'a, T: Clone, U>(
+    items: Cow<'a, [T]>,
+    check: fn(&T) -> U,
+    validate: impl FnOnce(&[T]) -> Result<()>,
+) -> Result<(Cow<'a, [T]>, Vec<U>)> {
+    validate(&items)?;
+    ordered(items, check)
+}
 
 // Mobile/FFI builds cannot leave threads running after unloading a library.
 #[cfg(not(feature = "node"))]

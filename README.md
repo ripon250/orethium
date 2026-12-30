@@ -17,7 +17,7 @@
 
 **Experimental Devnet · 0.11.0, Build 39 · Test assets only**
 
-[Build 39 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.39) · [Setup](docs/BUILD-39.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-39.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+[Build 39 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.39.1) · [Setup](docs/BUILD-39.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-39.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
 ## What you can check in Build 39
 
@@ -67,7 +67,7 @@ The project explores a specific question. **What would it take to require two di
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone --branch v0.11.0-dev.39 https://github.com/ripon250/orethium.git
+git clone --branch v0.11.0-dev.39.1 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```

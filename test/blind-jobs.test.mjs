@@ -1,4 +1,5 @@
 import {test} from 'node:test';
+import {randomBytes} from 'node:crypto';
 import assert from 'node:assert/strict';
 import {mkdtempDisposableSync,writeFileSync} from 'node:fs';
 import {setTimeout as pause} from 'node:timers/promises';
@@ -95,7 +96,7 @@ test('strict envelope checks, deterministic public statement and fail-closed int
 
 test('loopback RPC exposes asynchronous status without claiming encryption or accepting raw fields',async()=>{
   const dir=temp();
-  const app=await start({port:0,dir:dir.path});
+  const app=await start({port:0,password:randomBytes(32).toString('hex'),dir:dir.path});
   try{
     const client=new Orethium(app.url), before=await client.status();
     const req={...job(),network:before.network,tip:before.tip};
@@ -126,7 +127,7 @@ test('loopback RPC exposes asynchronous status without claiming encryption or ac
 
 test('test-only provider produces a result only after separate public verification, then goes stale',async()=>{
   const dir=temp();
-  const app=await start({port:0,dir:dir.path,blindProvider:adapter(dir,'pass')});
+  const app=await start({port:0,password:randomBytes(32).toString('hex'),dir:dir.path,blindProvider:adapter(dir,'pass')});
   try{
     const client=new Orethium(app.url), status=await client.status();
     const req={...job(),network:status.network,tip:status.tip};

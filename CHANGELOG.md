@@ -1,5 +1,9 @@
 # Orethium changelog
 
+## 0.11.0-dev.39.1 · Portable verification
+
+- Provision a fresh random passphrase for each disposable proof-queue test on every platform. The initial Build 39 candidate relied on Windows key storage in two tests. The release verification links point to this revision. No validator binary or ledger change is required.
+
 ## 0.11.0-dev.39 · Local Devnet
 
 - Check mining settlements independently, sign mining claims through the wallet handoff and verify backups before use.

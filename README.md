@@ -15,23 +15,31 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 38 · Test assets only**
+**Experimental Devnet · 0.11.0, Build 39 · Test assets only**
 
-[Build 38 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.38) · [Setup](docs/BUILD-38.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-38.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+[Build 39 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.39) · [Setup](docs/BUILD-39.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-39.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+
+## What you can check in Build 39
+
+- [Start the Rust site](docs/BUILD-39.md) at http://127.0.0.1:20039/ with a new local directory. Use the [seven-seat pilot](docs/BUILD-39.md#build-39-native-services) at http://127.0.0.1:20139/ for separate test balances. Never reuse a passphrase or trust a genesis pin from a download alone.
+- [Check certified mining payments](pool/README.md#independently-check-a-native-payout) against a validator of your choice. The wallet handoff now covers 31 actions including proof claims. Confirm the amount and network on your signing device.
+- [Move growing history to bounded segments](docs/JOURNAL-39.md) on another volume. Keep redundant archives. Losing a required segment prevents full replay.
+- [Query a single verified head](API.md#build-39-native-apis) with several read calls. The linked site cannot send payments to the pilot.
+- [Try encrypted addition](runtime/CONFIDENTIAL.md) in a separate local process. This opt-in experiment handles two encrypted two-bit inputs. Ledger balances stay public. There is no threshold key service, quantum hardware or production privacy provider here.
 
 ## Upgrade an operator
 
-See [Build 38 verification](docs/BUILD-38.md#verify-a-local-release) for the Rust release check, [archive connections](docs/COMPATIBILITY-38.md#fetch-a-public-snapshot) for multi-source recovery and [trial progress](docs/OPERATORS-38.md#check-a-running-trial) to track a long exercise. The seven seats on one computer share a failure domain. Public operation still needs independent hosts, signers and review.
+See [Build 39 verification](docs/BUILD-39.md#verify-a-local-release) for the Rust release check, [archive connections](docs/COMPATIBILITY-39.md#fetch-a-public-snapshot) for multi-source recovery and [trial progress](docs/OPERATORS-39.md#check-a-running-trial) to track a long exercise. The seven seats on one computer share a failure domain. Public operation still needs independent hosts, signers and review.
 
-[Compatibility and replay](docs/COMPATIBILITY-38.md) explains how to verify an older public snapshot, convert its encoding with the Rust CLI and recover missing parts from independent copies. Upgrade every reader before creating new shared private archive generations. Neither a release checksum nor a valid replay proves independent operator custody.
+[Compatibility and replay](docs/COMPATIBILITY-39.md) explains how to verify an older public snapshot, convert its encoding with the Rust CLI and recover missing parts from independent copies. Upgrade every reader before creating new shared private archive generations. Neither a release checksum nor a valid replay proves independent operator custody.
 
 ## Run the native Devnet
 
-Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20038/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
+Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20039/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
 
-Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 38 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Upgrade all readers before writing V11 journal records. Keep a separate, verified backup for rollback.
+Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 39 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Upgrade all readers before writing V11 journal records. Keep a separate, verified backup for rollback.
 
-Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-38.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
+Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-39.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
 
 ## Previous release and compatibility network
 
@@ -59,7 +67,7 @@ The project explores a specific question. **What would it take to require two di
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone --branch v0.11.0-dev.38 https://github.com/ripon250/orethium.git
+git clone --branch v0.11.0-dev.39 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```
@@ -72,13 +80,13 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 38 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 39 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe
 ```
 
-To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-23.md). Run `npm start` to provision a separate native-only network. For the website and reader use the following command. The two modes store independent data and have separate genesis hashes.
+To build locally on other platforms or Windows use the [source build instructions](docs/BUILD-23.md). Run `npm start` to provision a separate native-only network. The following command runs the separate Node compatibility website on 19748 and its reader on 19749. For the Rust website use the [native startup instructions](docs/BUILD-39.md). The two modes store independent data and have separate genesis hashes.
 
 ```sh
 npm run preview
@@ -171,6 +179,8 @@ Original code and documentation are distributed under the [Apache License 2.0](L
 ---
 
 ## Extended local development manual
+
+The commands below describe the separate Node compatibility environment. Use the [native guide](docs/BUILD-39.md) for the distributed Rust validator.
 
 [Network operating guide](NETWORK-20.md) · [Network continuity](http://127.0.0.1:19748/network#continuity) · [Seven-seat enrollment](network/COMMITTEE.md) · [Standalone explorer](network/MIRRORS.md) · [Storage and pruning](network/HISTORY.md)
 

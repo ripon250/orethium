@@ -1,6 +1,6 @@
 # Orethium performance measurements
 
-## Build 38 measurement procedure
+## Build 39 measurement procedure
 
 Run the two builds with the same driver and compare the same batch size first. Then repeat on 1,536 payments per run with both 32 and 48 payments per block. Reverse the order on the second pass. Count all finalized payments exactly once and time cold replay independently. Include latency regressions and results for rotating senders. CLI arrival pacing and the gateway queue are separate experiments. All tests require disposable wallets.
 
@@ -11,12 +11,12 @@ The current rate driver collects the recipient balance and receipt tip concurren
 Run both the default single-wallet test and a separate rotating-wallet test. For the latter add `--multi` and use 64 blocks per sample. This selects a different sender from a set of four wallets on successive blocks. Measure wall-clock throughput and include all complete runs. Record failed attempts separately. This workload cannot establish the rate of simultaneous submissions by independent clients.
 
 
-Compare the pinned Build 37 and Build 38 executables with the same driver, one host and the same warmed-up workload. Alternate the order and retain each run. Report median wall-clock TPS separately for four and seven seats. Count individually signed payments once. Measure the two-outage test separately from normal throughput. Include slow runs and regressions.
+Compare the pinned Build 38 and Build 39 executables with the same driver, one host and the same warmed-up workload. Alternate the order and retain each run. Report median wall-clock TPS separately for four and seven seats. Count individually signed payments once. Measure the two-outage test separately from normal throughput. Include slow runs and regressions.
 
-The journal encoder compresses matching spans using up to two prior sources in a bounded window. Keep the first record, all signatures, checksums and any fallback frames in the total. Compare the same workload and block size before changing batching. Larger batches spread certificate costs over more transactions and may increase confirmation latency. Measure physical active and cold files separately. Moving an old prefix to another volume changes active disk utilization. It does not reduce total history. Capacity estimates are based on verified, combined logical bytes. To reproduce the archive setup, follow [journal recovery](docs/JOURNAL-38.md).
+The journal encoder compresses matching spans using up to two prior sources in a bounded window. Keep the first record, all signatures, checksums and any fallback frames in the total. Compare the same workload and block size before changing batching. Larger batches spread certificate costs over more transactions and may increase confirmation latency. Measure physical active and cold files separately. Moving an old prefix to another volume changes active disk utilization. It does not reduce total history. Capacity estimates are based on verified, combined logical bytes. To reproduce the archive setup, follow [journal recovery](docs/JOURNAL-39.md).
 
 
-Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-38.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
+Compare signed transfers under the same workload, worker count, CPU load and storage conditions. Alternate the executable order and record every trial. Use one warmup followed by 32 blocks of 32 payments. Keep the SDK, timing boundaries, signatures and durable reservations identical. Count each signed transaction once. Never count recipients as independent transactions. Independent replay follows each timed interval. A separate [operator trial](docs/OPERATORS-39.md) exercises outages and measures storage. A paced trial is a liveness check. Avoid interpreting its rate as maximum capacity.
 
 ~~~powershell
 node tools/native-rate.mjs PATH_TO_VERIFIED_BINARY 32 --size=32 --pipeline
@@ -194,8 +194,8 @@ $seconds = ($samples | Measure-Object samplePeriodSecs -Sum).Sum
 
 The running preview exposes `GET /api/performance` and JSON-RPC `oth_recentPerformance`. Both use a rolling 60-second window of finalized block timestamps including idle time. The elapsed-time benchmarks above use their own timers. Additional evidence would require repeated longer runs, multiple physical hosts, realistic network delays, many concurrent senders and a mix of applications and account contention.
 
-## Build 38 paired check
+## Build 39 paired check
 
-Run python tools/performance-gate.py with --baseline and --candidate executable paths and their respective --baseline-sha256 and --candidate-sha256 values from independently verified releases. Use an idle test machine, the same checkout and fresh temporary networks. Keep the JSON output and the process exit status. The default tolerances detect large regressions. They are separate from release decisions or claims of improvement. Reproduce results with different senders, load levels and host layouts before drawing conclusions. Never convert a count of recipients into a transaction rate.
+Run python tools/performance-gate.py with --baseline and --candidate executable paths and their respective --baseline-sha256 and --candidate-sha256 values from independently verified releases. Use an idle test machine, the same checkout and fresh temporary networks. Keep the JSON output and the process exit status. The paired check requires at least 95% of baseline wall throughput, at most 110% of baseline replay time and at most 101% of baseline bytes per transaction per seat on both committees. A pass alone does not establish improvement. They are separate from release decisions or claims of improvement. Reproduce results with different senders, load levels and host layouts before drawing conclusions. Never convert a count of recipients into a transaction rate.
 
 A compact forwarding response omits only signed rows the originating peer already possesses. The measured reduction for a response does not describe the whole protocol, stored history or final TPS. Record connection failures, timeouts and read retries separately. Never automatically retry an uncertain signed submission.

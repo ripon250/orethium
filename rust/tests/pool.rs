@@ -240,6 +240,39 @@ fn local_pool_finalizes_exact_hybrid_claim_and_distribution() -> Result<()> {
     assert_eq!(receipt["confirmed"], true);
     assert_eq!(receipt["claim"], transactions[0]["id"]);
     assert_eq!(receipt["payout"], transactions[1]["id"]);
+    // Verify using a different validator, without access to the service password.
+    let verify = |payee: &str, txid: &str| {
+        launch(
+            &dir,
+            &[
+                "pool",
+                "verify-payout",
+                pin,
+                &(base + 11).to_string(),
+                &receipt["height"].to_string(),
+                &from,
+                payee,
+                receipt["claim"].as_str().unwrap(),
+                txid,
+            ],
+            None,
+        )
+    };
+    let id = receipt["payout"].as_str().unwrap();
+    let mut proof = verify(&payout, id)?;
+    let result: Value = serde_json::from_reader(proof.0.stdout.take().unwrap())?;
+    assert!(proof.0.wait()?.success());
+    assert_eq!(result["paidMicroOth"], receipt["reward"]);
+    assert_eq!(result["tip"], receipt["head"]["tip"]);
+    assert_eq!(verify(&payout, &"a".repeat(64))?.0.wait()?.code(), Some(1));
+    assert_eq!(verify(&payout, &"0".repeat(64))?.0.wait()?.code(), Some(1));
+    assert_eq!(
+        verify(&HybridSigningKey::generate()?.address()?, id)?
+            .0
+            .wait()?
+            .code(),
+        Some(1)
+    );
     pool = restart(pool)?;
     assert_eq!(
         receipt,

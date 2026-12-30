@@ -15,21 +15,34 @@ function check(valid,message='Invalid confidential request') { if(!valid) throw 
 
 export function providerFile(value) {
   if (value===undefined) return undefined;
+  if(!(value instanceof URL)) {
+    check(value?.profile==='OTH-TFHE-ADD-1' && digestField(value.signerId) &&
+      typeof value.admit==='function' && typeof value.execute==='function' && Object.isFrozen(value),
+      'Expected a trusted local adapter module');
+    return undefined;
+  }
   check(value instanceof URL && value.protocol==='file:' && !value.host && !value.hash && !value.search &&
     value.pathname.endsWith('.mjs') && !value.pathname.includes('//') && statSync(fileURLToPath(value)).isFile(),
     'Expected a trusted local adapter module');
   return value.href;
 }
 
-/** @param {{current?:()=>{network:string,tip:string}, provider?:URL, timeoutMs?:number, retentionMs?:number, capacity?:number}} [options] */
+/** @typedef {ReturnType<typeof import('../privacy/provider.mjs').privateAddition>} AdditionProvider */
+/** @param {{current?:()=>{network:string,tip:string}, provider?:URL|AdditionProvider, timeoutMs?:number, retentionMs?:number, capacity?:number}} [options] */
 export function createBlindJobs({current, provider, timeoutMs=30_000, retentionMs=300_000,
   capacity=16}={}) {
   check(typeof current==='function' && Number.isSafeInteger(timeoutMs) && timeoutMs>0 && timeoutMs<=60000 &&
     Number.isSafeInteger(retentionMs) && retentionMs>=100 && retentionMs<=600000 &&
     Number.isSafeInteger(capacity) && capacity>=1 && capacity<=32);
   const module=providerFile(provider);
+  const native=provider instanceof URL?undefined:provider;
+  if(native) check(retentionMs>=60_000,'Private addition requires nonce retention for the signature lifetime');
   const jobs=new Map();
-  const capabilities=Object.freeze({format:BLIND_FORMAT,configured:!!module,
+  const capabilities=native?Object.freeze({format:native.profile,configured:true,experimental:true,
+    encryption:'TFHE-rs',proofSystem:'Winterfell-STARK',signerId:native.signerId,
+    zeroKnowledge:false,threshold:false,externalDelegation:false,ledgerWrites:false,
+    capacity,parallelism:1,timeoutMs,retentionMs,maxCiphertextBytes:MAX_CIPHER,maxProofBytes:MAX_PROOF
+  }):Object.freeze({format:BLIND_FORMAT,configured:!!module,
     proofSystem:'zk-STARK',encryption:'threshold-TFHE',externalDelegation:false,
     ledgerWrites:false,capacity,parallelism:1,timeoutMs,retentionMs,maxCiphertextBytes:MAX_CIPHER,
     maxBlindedWitnessBytes:MAX_CIPHER,maxProofBytes:MAX_PROOF});
@@ -44,6 +57,7 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
     if(!accepted.has(job.status)) return;
     job.status=status;
     job.request=undefined;
+    job.encrypted=undefined;
     job.result=result;
     clearTimeout(job.deadline);
     job.expiresAt=Date.now()+retentionMs;
@@ -81,9 +95,23 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
   }
   async function run(job) {
     try {
-      if(!module) return finish(job,'unavailable');
+      if(!module && !native) return finish(job,'unavailable');
       if(!fresh(job)) return finish(job,'stale');
       job.status='running';
+      if(native) {
+        const control=new AbortController();
+        job.abort=()=>control.abort();
+        try {
+          const output=await native.execute(job.encrypted,control.signal,()=>{
+            if(job.status==='running') job.status='verifying';
+          });
+          if(!accepted.has(job.status)) return;
+          if(!fresh(job)) return finish(job,'stale');
+          check(String(job.status)==='verifying');
+          return finish(job,'verified',output);
+        } catch {return finish(job,'rejected');}
+        finally {job.abort=undefined;control.abort();}
+      }
       const candidate=await stage(job,{operation:'delegate',job:job.request});
       if(job.status!=='running') return;
       if(candidate?.ok!==true) return finish(job,'failed');
@@ -102,13 +130,15 @@ export function createBlindJobs({current, provider, timeoutMs=30_000, retentionM
     } catch {finish(job,'failed');}
   }
   function submit(params) {
-    const request=parseJob(params);
+    const encrypted=native?.admit(params);
+    const legacy=native?undefined:parseJob(params);
+    const request=encrypted??legacy;
     check(fresh(request),'Wrong network or stale tip');
     check(jobs.size<capacity,'Blind proof queue full');
     check(![...jobs.values()].some(j=>j.nonce===request.nonce),'Repeated job nonce');
     const job={jobId:randomBytes(32).toString('hex'),network:request.network,tip:request.tip,
       nonce:request.nonce,status:'queued',submittedAt:Date.now(),expiresAt:null,
-      request:module?request:undefined};
+      request:module?legacy:undefined,encrypted};
     jobs.set(job.jobId,job);
     // A single deadline includes queue time, proving and verification.
     job.deadline=setTimeout(()=>finish(job,'timed_out'),timeoutMs).unref();

@@ -353,7 +353,7 @@ impl Log {
                 && self
                     .cold
                     .as_ref()
-                    .is_none_or(|prefix| prefix.end < MIN_PIPELINE))
+                    .is_none_or(|prefix| prefix.cold_size() < MIN_PIPELINE))
         {
             while let Some(row) = self.next()? {
                 consume(row)?;
@@ -477,8 +477,12 @@ impl Log {
     // Read a single exact frame from any layout. Every read, including a
     // cold object or a maintenance copy, checks the original seat hash chain.
     fn raw_frame(&mut self) -> Result<Option<RawFrame>> {
-        let frame = match self.cold.as_mut().filter(|p| self.offset < p.end) {
-            Some(prefix) => Some(prefix.frame(self.offset)?),
+        let frame = match &mut self.cold {
+            Some(prefix) if self.offset < prefix.end => Some(prefix.frame(self.offset)?),
+            Some(prefix) => match &mut prefix.stream {
+                Some(stream) => stream.frame(self.offset - prefix.end)?,
+                None => Self::read_file(&mut self.file, None)?,
+            },
             None => Self::read_file(&mut self.file, None)?,
         };
         let Some((bytes, sum)) = frame else {
@@ -543,17 +547,29 @@ impl Log {
             return Err("Unexpected journal length".into());
         }
         let count = bytes.len();
-        self.file.write_all(&(count as u32).to_be_bytes())?;
-        // Packed vectors normally retain ample spare capacity from JSON.
-        // Coalesce the trailing checksum without reallocating the payload.
-        if bytes.capacity() - count >= sum.len() {
-            bytes.extend_from_slice(&sum);
-            self.file.write_all(&bytes)?;
+        if let Some(prefix) = &mut self.cold
+            && let Some(stream) = &mut prefix.stream
+        {
+            stream.append(
+                start
+                    .checked_sub(prefix.end)
+                    .ok_or("Invalid stream offset")?,
+                &bytes,
+                &sum,
+            )?;
         } else {
-            self.file.write_all(&bytes)?;
-            self.file.write_all(&sum)?;
+            self.file.write_all(&(count as u32).to_be_bytes())?;
+            // Packed vectors normally retain ample spare capacity from JSON.
+            // Coalesce the trailing checksum without reallocating the payload.
+            if bytes.capacity() - count >= sum.len() {
+                bytes.extend_from_slice(&sum);
+                self.file.write_all(&bytes)?;
+            } else {
+                self.file.write_all(&bytes)?;
+                self.file.write_all(&sum)?;
+            }
+            self.file.sync_all()?;
         }
-        self.file.sync_all()?;
         self.offset += 36 + count as u64;
         self.checksum = sum;
         self.install(update, cursor)?;
@@ -2317,6 +2333,194 @@ mod tests {
         assert!(log.progress().is_err());
         drop(log);
         assert!(f.open().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn stream_rollover_replays_pending_votes_and_restores_exact_bytes() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let root = dir.with_extension("stream");
+        fs::create_dir(&root)?;
+        let marker = dir.join("stream.oth");
+        let mut original = f.open()?;
+        let stale = original.pin()?;
+        let mut blocks = vec![next_certified(&mut original, &f)?];
+        let pin = original.pin()?;
+        drop(original);
+        let before = fs::read(f.path())?;
+        let stage = |trusted: &str, limit: u64| {
+            cold::prepare_stream(f.open()?, &f.dir, &f.cfg, trusted, &marker, &root, limit)
+        };
+        assert!(stage(&stale, 65_536).is_err());
+        assert!(stage(&pin, 65_535).is_err());
+        assert!(stage(&pin, 1_073_741_825).is_err());
+        assert!(!marker.exists());
+        assert!(fs::read_dir(&root)?.next().is_none());
+        let report = stage(&pin, 65_536)?;
+        assert_eq!(report["format"], "OTH-STORAGE-39");
+        assert_eq!(report["restoreVerified"], true);
+        assert_eq!(report["installed"], false);
+        assert!(stage(&pin, 65_536).is_err());
+        let identity = fs::read(&marker)?;
+        assert_eq!(report["hotBytes"], identity.len().to_string());
+        let parts = root.join(format!("{pin}.stream"));
+        let replay =
+            |anchor: &str| Journal::replay(&f.dir, 1, &f.cfg, Some(anchor), &marker, Some(&root));
+        assert!(replay(&stale).is_err());
+        assert!(Journal::replay(&f.dir, 1, &f.cfg, None, &marker, Some(&root)).is_err());
+        assert!(Journal::replay(&f.dir, 1, &f.cfg, Some(&pin), &marker, None).is_err());
+        let duplicate = dir.join("duplicate.oth");
+        fs::copy(&marker, &duplicate)?;
+        let mut log = replay(&pin)?;
+        assert!(Journal::replay(&f.dir, 1, &f.cfg, Some(&pin), &duplicate, Some(&root)).is_err());
+        let head = log.progress()?;
+        let height = head.height + 1;
+        let tx = f.treasury.sign_transfer(
+            f.cfg.genesis["network"].as_str().unwrap(),
+            height,
+            &f.voters[0].address()?,
+            42,
+            "Stream replay",
+        )?;
+        let proposal = log.propose(&head, &[tx], None, height)?;
+        let vote = log.vote(
+            &f.voters[0],
+            head.leader_order[0],
+            LIVE,
+            &[],
+            &proposal,
+            height,
+        )?;
+        let reserved = log.pin()?;
+        drop(log);
+        let mut log = replay(&reserved)?;
+        assert_eq!(log.pending(), Some(&proposal));
+        let block = f.certify(&proposal, vote)?;
+        log.commit(block.clone())?;
+        blocks.push(block);
+        for _ in 0..3 {
+            blocks.push(next_certified(&mut log, &f)?);
+        }
+        let latest = log.pin()?;
+        let usage = log.storage_usage()?;
+        assert_eq!(usage["mode"], "stream");
+        assert_eq!(usage["segmentLimitBytes"], "65536");
+        assert_eq!(usage["hotBytes"], report["hotBytes"]);
+        let n = usage["segments"].as_u64().unwrap();
+        assert!(n >= 3);
+        drop(log);
+        let mut log = replay(&latest)?;
+        assert_eq!(log.storage_usage()?, usage);
+        for i in [4, 1, 3, 5, 2] {
+            assert_eq!(log.block(i)?, blocks[i as usize - 1]);
+        }
+        let mut expected = before.clone();
+        for i in 0..n {
+            let bytes = fs::read(parts.join(format!("{i:016x}.part")))?;
+            assert!(!bytes.is_empty() && bytes.len() <= 65_536);
+            if i + 1 < n {
+                assert_eq!(bytes.len(), 65_536);
+            }
+            expected.extend_from_slice(&bytes);
+        }
+        assert_eq!(usage["logicalBytes"], expected.len().to_string());
+        // Replay identical proposals and *existing* certificates into a plain
+        // journal, without signing any new votes. Compare both encoders and
+        // the eventual recovery file byte-for-byte.
+        let reference = dir.join("reference.oth");
+        fs::write(&reference, &before)?;
+        let mut plain = Journal::replay(&f.dir, 1, &f.cfg, Some(&pin), &reference, None)?;
+        for block in &blocks[1..] {
+            let mut proposal = block.clone();
+            proposal.as_object_mut().unwrap().remove("votes");
+            let head = plain.progress()?;
+            plain.reserve_vote(
+                &f.voters[0],
+                head.leader_order[0],
+                LIVE,
+                &[],
+                &proposal,
+                head.height + 1,
+            )?;
+            plain.commit(block.clone())?;
+        }
+        assert_eq!(plain.pin()?, latest);
+        drop(plain);
+        assert_eq!(fs::read(&reference)?, expected);
+        let full = dir.join("restore.oth");
+        let result = cold::prepare(log, &f.dir, &f.cfg, &latest, &full, None)?;
+        assert_eq!(result["restoreVerified"], true);
+        assert_eq!(fs::read(&full)?, expected);
+        assert_eq!(fs::read(&marker)?, identity);
+        assert_eq!(fs::read(f.path())?, before);
+        eprintln!("Streaming: {usage}");
+        // Any inconsistent data or cursor blocks admission, including a torn
+        // append when an older (otherwise valid) prefix anchor is supplied.
+        let cursor = parts.join("commits");
+        let rows = fs::read(&cursor)?;
+        let mut bad = rows.clone();
+        bad[identity.len() + 10] ^= 1;
+        fs::write(&cursor, &bad)?;
+        assert!(replay(&pin).is_err());
+        fs::write(&cursor, &rows[..rows.len() - 1])?;
+        assert!(replay(&pin).is_err());
+        fs::write(&cursor, &rows[..rows.len() - 40])?;
+        assert!(replay(&pin).is_err());
+        fs::write(&cursor, &rows)?;
+        let first = parts.join("0000000000000000.part");
+        let mut data = fs::read(&first)?;
+        data[15] ^= 1;
+        fs::write(&first, &data)?;
+        assert!(replay(&latest).is_err());
+        data[15] ^= 1;
+        fs::write(&first, &data)?;
+        let last = parts.join(format!("{:016x}.part", n - 1));
+        let data = fs::read(&last)?;
+        fs::write(&last, &data[..data.len() - 1])?;
+        assert!(replay(&pin).is_err());
+        fs::write(&last, &data)?;
+        let mut log = replay(&latest)?;
+        let head = log.progress()?;
+        let tx = f.treasury.sign_transfer(
+            f.cfg.genesis["network"].as_str().unwrap(),
+            head.height + 1,
+            &f.voters[0].address()?,
+            42,
+            "Stream replay",
+        )?;
+        let proposal = log.propose(&head, &[tx], None, head.height + 1)?;
+        if data.len() == 65_536 {
+            fs::write(parts.join(format!("{n:016x}.part")), [1])?;
+        } else {
+            OpenOptions::new()
+                .append(true)
+                .open(&last)?
+                .write_all(&[1])?;
+        }
+        assert!(
+            log.vote(
+                &f.voters[0],
+                head.leader_order[0],
+                LIVE,
+                &[],
+                &proposal,
+                head.height + 1
+            )
+            .is_err()
+        );
+        assert!(log.progress().is_err());
+        drop(log);
+        assert!(replay(&latest).is_err());
+        for path in [marker, duplicate, full, reference] {
+            fs::remove_file(path)?;
+        }
+        for path in [&parts, &root] {
+            for entry in fs::read_dir(path)? {
+                fs::remove_file(entry?.path())?;
+            }
+            fs::remove_dir(path)?;
+        }
         Ok(())
     }
 

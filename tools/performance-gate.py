@@ -25,7 +25,7 @@ ORDER = ("baseline", "candidate", "candidate", "baseline")
 SEATS = (4, 7)
 BLOCKS, WIDTH = 10, 32
 TIMEOUT = 480  # seconds per invocation, including both committees and replay
-LIMITS = {"wallTps": 0.75, "replayMs": 1.30, "journalBytesPerTxPerSeat": 1.01}
+LIMITS = {"wallTps": 0.95, "replayMs": 1.10, "journalBytesPerTxPerSeat": 1.01}
 
 
 def require(ok, reason):

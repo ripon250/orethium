@@ -674,7 +674,7 @@ function home() {
   const tip = requireState().blocks.at(-1);
   const onlineStatus = quorumReady();
   return `<section class="hero">${atmosphere(true)}<div class="heroText">
- <div class="overline">${badge(onlineStatus ? 'Online' : 'Offline', onlineStatus)}<i></i> Local ${nativeTestnet()?'testnet':'devnet'} · v0.11.0 · Build 38</div>
+ <div class="overline">${badge(onlineStatus ? 'Online' : 'Offline', onlineStatus)}<i></i> Local ${nativeTestnet()?'testnet':'devnet'} · v0.11.0 · Build 39</div>
  <h1>Orethium<br><span>Layer one.</span></h1>
  <p>Mine OTH, create tokens and send payments<br class="large"> with post-quantum signatures.</p>
  <div class="actions"><a class="btn primary" href="/wallet">${icon('wallet', 17)}Open wallet</a><a class="btn" href="/explorer">${icon('scan', 17)}Explorer</a><a class="btn" href="/faucet">${icon('droplet', 17)}Faucet</a></div>
@@ -1423,6 +1423,8 @@ function offlineControls(type) {
   if(!isHandoffOption(type))return '';
   return handoffFields[type].map(key=>{
     switch(key){
+      case 'epoch':return field(key,'Mining epoch','From your work request','text','inputmode="numeric" maxlength="16"');
+      case 'solution':return field(key,'Proof number','0 to 4294967295','text','inputmode="numeric" maxlength="10"');
       case 'validator':return field(key,'Validator number','1–7','text','inputmode="numeric" maxlength="1"');
       case 'amount':return amt(type==='sendToken'||type==='lockToken'?'Token amount · up to 6 decimals':'Amount in OTH');
       case 'to':return to(key,type==='shieldAdd'||type==='shieldRemove'?'Trusted contact':'Recipient address');
@@ -1438,7 +1440,7 @@ function offlineControls(type) {
   }).join('');
 }
 function offlineBuilder() {
-  const options=Object.keys(handoffFields).map(key=>[key,pretty(key)]);
+  const options=Object.keys(handoffFields).map(key=>[key,key==='mine'?'Claim mining reward':pretty(key)]);
   return panel('shield-check','Hybrid 04 actions',form('prepareAction',to('from','Sender address')+
     select('offlineAction','Action',options,'stake')+
     '<div class="stack" data-action-fields>'+offlineControls('stake')+'</div>',
@@ -1446,7 +1448,7 @@ function offlineBuilder() {
 }
 function offlineReview(order) {
   const {action}=order;
-  return kv('Action',pretty(action.type))+kv('Sender',copied(order.from,0))+kv('Chain ID',literal(order.chainId))+
+  return kv('Action',action.type==='mine'?'Claim mining reward':pretty(action.type))+kv('Sender',copied(order.from,0))+kv('Chain ID',literal(order.chainId))+
     kv('Network ID',copied(action.network,0))+kv('Nonce',order.nonce)+
     ('amount' in action?kv('Amount',money(action.amount)+' '+('symbol' in action?esc(action.symbol)+' · '+action.amount+' atomic units':'OTH')):'')+
     (action.type==='multiTransfer'?payoutDetails(action.payments,{kv,money,copied}):'')+

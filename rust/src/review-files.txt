@@ -143,8 +143,10 @@ docs/BUILD-35.md
 docs/BUILD-36.md
 docs/BUILD-37.md
 docs/BUILD-38.md
+docs/BUILD-39.md
 docs/COMPATIBILITY-37.md
 docs/COMPATIBILITY-38.md
+docs/COMPATIBILITY-39.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
@@ -157,6 +159,7 @@ docs/JOURNAL-35.md
 docs/JOURNAL-36.md
 docs/JOURNAL-37.md
 docs/JOURNAL-38.md
+docs/JOURNAL-39.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -179,6 +182,7 @@ docs/OPERATORS-35.md
 docs/OPERATORS-36.md
 docs/OPERATORS-37.md
 docs/OPERATORS-38.md
+docs/OPERATORS-39.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -306,6 +310,12 @@ pool/tls.test.mjs
 pool/work10.mjs
 pool/work10.test.mjs
 pool/worker.mjs
+privacy/Cargo.lock
+privacy/Cargo.toml
+privacy/provider.mjs
+privacy/provider.test.mjs
+privacy/src/air.rs
+privacy/src/main.rs
 release-tools/build.ps1
 release-tools/checks.mjs
 release-tools/cli.mjs
@@ -419,6 +429,7 @@ rust/src/views.rs
 rust/src/wallet.rs
 rust/src/watch.rs
 rust/src/web_auth.rs
+rust/src/web_bridge.rs
 rust/src/web_community.rs
 rust/src/web_explorer.rs
 rust/src/web_market_archive.rs
@@ -744,6 +755,7 @@ tools/typecheck.mts
 tools/typescript.mjs
 tools/typescript.mts
 tools/upgrade-check.mjs
+tools/verify-bridge.py
 tools/verify-downloads.mjs
 tools/verify-operator.py
 tools/verify.mjs

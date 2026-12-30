@@ -59,13 +59,13 @@ pub(super) struct Local {
 }
 impl Local {
     pub(super) fn new(
-        enrollment: Option<(&str, &str)>,
+        enrollment: Option<(&str, &str, usize)>,
         sources: &Sources,
         website: bool,
     ) -> Result<Self> {
         let head = sources.replica.progress()?;
         let network = head.network;
-        let faucet = if let Some((folder, pin)) = enrollment {
+        let faucet = if let Some((folder, pin, seats)) = enrollment {
             let dir = Path::new(folder);
             let cfg = vault::Enrollment::load(dir, pin)?;
             if !website
@@ -75,10 +75,11 @@ impl Local {
                 || !cfg.retained.is_empty()
                 || cfg.pin != head.genesis
                 || cfg.genesis["network"] != network
-                || cfg.transport_keys.len() != 4
-                || head.leader_order.len() != 4
+                || !matches!(seats, 4 | 7)
+                || cfg.transport_keys.len() != seats
+                || head.leader_order.len() != seats
             {
-                return Err("Faucet requires the original four-seat private Devnet".into());
+                return Err("Faucet requires the original matching private committee".into());
             }
             let id = vault::open(&dir.join("treasury"), &cfg, &vault::read_password()?)?;
             if id.id != 0 || cfg.genesis["treasury"] != id.signer.address()? {
@@ -230,12 +231,12 @@ struct Faucet {
     to: String,
     tip: String,
 }
-fn fund(app: &mut Portal, body: &[u8]) -> Result<(u16, Value)> {
+pub(super) fn fund(app: &mut Portal, body: &[u8], pilot: bool) -> Result<(u16, Value)> {
     let input: Faucet = serde_json::from_slice(body)?;
     let Some(vault) = &app.services.faucet else {
         return Ok(error(
             403,
-            "Start this private four-seat Devnet with its local faucet enabled.",
+            "Start the matching private network with its faucet enabled.",
         ));
     };
     let prior = app.sources.replica.progress()?;
@@ -243,7 +244,10 @@ fn fund(app: &mut Portal, body: &[u8]) -> Result<(u16, Value)> {
     if prior.tip != input.tip {
         return Ok(error(409, "The network moved. Review the request again."));
     }
-    if !valid_address(&input.to) || input.to == treasury || prior.leader_order.len() != 4 {
+    if !valid_address(&input.to)
+        || input.to == treasury
+        || prior.leader_order.len() != if pilot { 7 } else { 4 }
+    {
         return Ok(error(400, "Check the local recipient."));
     }
     if app
@@ -261,9 +265,13 @@ fn fund(app: &mut Portal, body: &[u8]) -> Result<(u16, Value)> {
             .as_u64()
             .ok_or("No treasury sequence")?,
     )?;
-    let tx = vault
-        .signer
-        .sign_transfer(&prior.network, seq, &input.to, 1_000_000_000, "")?;
+    let tx = vault.signer.sign_transfer(
+        &prior.network,
+        seq,
+        &input.to,
+        if pilot { 100_000_000 } else { 1_000_000_000 },
+        "",
+    )?;
     app.services.issued = Some(Instant::now());
     let reply = app.rpc(&serde_json::to_vec(
         &json!({"jsonrpc":"2.0","id":1,"method":"oth_submitActions","params":[prior.tip,[tx]]}),
@@ -432,7 +440,7 @@ pub(super) fn read(app: &mut Portal, path: &str) -> Result<Option<Value>> {
 pub(super) fn write(app: &mut Portal, path: &str, body: &[u8]) -> Result<(u16, Value)> {
     app.sources.refresh()?;
     match path {
-        "/api/faucet" => fund(app, body),
+        "/api/faucet" => fund(app, body, false),
         "/api/mining/session" => session(app, body),
         "/api/gateway" => invoice(app, body),
         "/api/community" if body.len() <= 16384 => {

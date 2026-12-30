@@ -12,11 +12,11 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Orethium Build 38 - Native Rust services. Disposable test assets only.
+echo Orethium Build 39 - Native Rust services. Disposable test assets only.
 echo Verify the genesis printed below. Press Ctrl+C here to stop.
 set "enroll="
-if not exist "%LOCALAPPDATA%\Orethium\private-devnet-38" set "enroll=-Initialize"
-pwsh.exe -NoLogo -NoProfile -File "%~dp0Start-Rust.ps1" %enroll% -ReaderPort 27019 -GatewayPort 27018 -EnableMarketArchive
+if not exist "%LOCALAPPDATA%\Orethium\private-devnet-39" set "enroll=-Initialize"
+pwsh.exe -NoLogo -NoProfile -File "%~dp0Start-Rust.ps1" %enroll% -ReaderPort 27219 -GatewayPort 27218 -EnableMarketArchive
 if errorlevel 1 (
   echo Check the verified binary, ports and saved enrollment before restarting.
   pause

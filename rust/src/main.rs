@@ -12,6 +12,7 @@ use std::{
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
   oth storage share SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE SHARED_DIR
+  oth storage stream SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR SEGMENT_BYTES
   oth storage auto-plan SEAT_DIR COMMITMENT JOURNAL_PIN HOT_BUDGET_BYTES MIN_BLOCKS
   oth storage auto-stage SEAT_DIR COMMITMENT JOURNAL_PIN HOT_BUDGET_BYTES MIN_BLOCKS NEW_HOT_FILE COLD_DIR
   oth storage retain SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR KEEP_BLOCKS
@@ -52,6 +53,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth archive verify|split|join   Verify and transfer a pinned public archive
   oth site GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Integrated Rust Devnet site
   oth portal GENESIS_PIN SOURCE_PORTS LISTEN_PORT [--supervised]  Local wallet and paired mining
+  oth pool verify-payout GENESIS_PIN SOURCE_PORT HEIGHT CLAIMANT WALLET CLAIM_ID PAYOUT_ID   Verify a paid share
   oth pool credential FILE          Create a new private pool capability
   oth pool serve GENESIS_PIN SOURCE_PORT LISTEN_PORT CONFIG   Local work and settlement service
   oth cluster serve DIRECTORY COMMITMENT [--supervised]   Run all local validator processes
@@ -74,7 +76,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth node preflight ROSTER PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Verify readiness
   oth node authorize-checked DIR PIN NEW_ROSTER_DIR NEW_PIN CHALLENGE REPORTS_DIR  Require matching quorum
   oth node adopt DIR PIN NEW_ROSTER_DIR NEW_PIN     Activate a certified retained seat in place
-  oth local DIR COMMITMENT SITE READER GATEWAY --no-faucet|--local-faucet --foreground|--supervised
+  oth local DIR COMMITMENT SITE READER GATEWAY --no-faucet|--local-faucet|--pilot-faucet --foreground|--supervised
   oth capacity SEAT_DIR COMMITMENT TPS DAYS   Replay a stopped seat and estimate journal growth
   oth node snapshot-compact DIR PIN NEW_FILE   Compact V5 public snapshot, Build 31 or later
   oth devnet DIR COMMITMENT GENESIS BASE SEATS SITE READER GATEWAY FAUCET_FLAG --supervised
@@ -182,7 +184,7 @@ fn run() -> Result<()> {
         ("storage", [action, ..])
             if matches!(
                 action.as_str(),
-                "auto-plan" | "auto-stage" | "retain" | "stage" | "share" | "restore"
+                "stream" | "auto-plan" | "auto-stage" | "retain" | "stage" | "share" | "restore"
             ) =>
         {
             orethium_local::storage(params)?

@@ -135,8 +135,12 @@ pub(crate) fn ordered_during<'a, T: Clone + Send + Sync + 'static, U: Send + 'st
         return Err(error);
     }
     let mut output: Vec<Option<U>> = (0..items.len()).map(|_| None).collect();
-    for (index, result) in drain(&items, &cursor, check) {
-        output[index] = Some(result);
+    // The caller already owns the result buffer. Fill its slots directly,
+    // then merge the disjoint tickets returned by background lanes.
+    loop {
+        let index = cursor.fetch_add(1, Ordering::Relaxed);
+        let Some(item) = items.get(index) else { break };
+        output[index] = Some(check(item));
     }
     for work in pending {
         for (index, result) in work.recv().map_err(|_| "Signature verifier interrupted")? {

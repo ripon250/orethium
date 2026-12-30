@@ -31,6 +31,7 @@ const examples=[
   {type:'shieldSend',...row,delayMs:30_001},
   {type:'createEscrow',...row,unlockAt:2_000_000_000_001,expiresAt:2_000_000_000_002},
   {type:'lockToken',symbol:'ORE',amount:4,unlockAt:2_000_000_000_001},
+  {type:'mine',epoch:0,solution:0xffff_ffff},
 ];
 /** @param {object} action @param {string} [sender] */
 const request=<A extends object>(action:A,sender:string=from)=>({
@@ -68,6 +69,11 @@ test('reject unknown requests, network confusion, invalid recipients and out-of-
     {algorithm:1},{action:{...packet.action,network:'OTHER'}},{action:null}
   ])assert.throws(()=>readHandoff({...packet,...update},from,validAddress,true));
   for(const action of [
+    {type:'mine',epoch:0,solution:0,to},
+    ...[-0,-1,'0',null,0.25,2**53].flatMap(value=>[
+      {type:'mine',epoch:value,solution:0},{type:'mine',epoch:0,solution:value}
+    ]),
+    {type:'mine',epoch:0,solution:2**32},
     {type:'unknown'},{...examples[0],to:from},{...examples[0],to:'OTH'},
     {...examples[0],amount:0},{...examples[0],amount:1e15+1},{...examples[0],amount:1.5},
     {...examples[0],amount:'1'},{...examples[0],memo:'  '},{...examples[0],memo:'review\u202Ethis'},
@@ -82,8 +88,8 @@ test('reject unknown requests, network confusion, invalid recipients and out-of-
   ])assert.throws(()=>read(action));
 });
 
-test('all 28 extended form choices produce the exact action reviewed on the device',()=>{
-  assert.equal(examples.length,30);
+test('all 29 extended form choices produce the exact action reviewed on the device',()=>{
+  assert.equal(examples.length,31);
   const extended=examples.slice(2);
   assert.deepEqual(Object.keys(handoffFields).sort(),extended.map(action=>action.type).sort());
   const toUnits=(value:string)=>Math.round(Number(value)*1e6);
@@ -106,6 +112,13 @@ test('all 28 extended form choices produce the exact action reviewed on the devi
       assert.throws(()=>handoffInput({...data,[key]:''},network,toUnits));
     }
   }
+  const job={offlineAction:'mine',epoch:String(Number.MAX_SAFE_INTEGER),solution:'0'};
+  assert.deepEqual(read(handoffInput(job,network,toUnits)).action,{type:'mine',network,epoch:Number.MAX_SAFE_INTEGER,solution:0});
+  for(const value of ['-0','-1','1.5','1e2','00','+1',String(2**53)]){
+    assert.throws(()=>handoffInput({...job,epoch:value},network,toUnits));
+    assert.throws(()=>handoffInput({...job,solution:value},network,toUnits));
+  }
+  assert.throws(()=>handoffInput({...job,solution:String(2**32)},network,toUnits));
   for(const offlineAction of ['constructor','__proto__','transfer','unknown']){
     assert(!isHandoffOption(offlineAction));
     assert.throws(()=>handoffInput({offlineAction},network,toUnits));

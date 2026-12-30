@@ -225,3 +225,11 @@ Tests use disposable installations, token rotation, stale rounds, signed receipt
 The dashboard browser exercise requires Chrome and the development dependencies. The explicit `--fixture` option starts an isolated temporary four-validator chain, runs a bounded worker exercise, signs and settles a test reward with disposable keys, and inspects both final receipt links and the five supported viewport widths. No user ledger or credentials are accessed.
 
 The TLS suite uses PowerShell 7 (`pwsh`) for disposable certificate generation. It exercises separate worker identities, tickets and submissions, certificate and token rejection, revocation and profile limits on loopback. It never binds an external interface.
+
+## Independently check a native payout
+
+Save your expected genesis hash, claimant address and worker payout address independently. Take the settlement height and two transaction IDs from the operator's lastSettlement. Point SOURCE_PORT at a separate local validator for that same network.
+
+    oth pool verify-payout GENESIS SOURCE_PORT HEIGHT CLAIMANT WORKER_ADDRESS CLAIM_ID PAYOUT_ID
+
+The reader replays certified history from genesis and validates the exact two transactions, receiver, amount, empty claimant balance and conservation of the mined reward. Compare paidMicroOth to your share records. This verifies an executed payout. It cannot establish that the operator recorded every share, ensure future payouts or replace independent custody. Replay time grows with height.

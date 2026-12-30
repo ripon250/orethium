@@ -12,6 +12,8 @@ mod browser;
 use super::web_state;
 #[path = "web_auth.rs"]
 mod web_auth;
+#[path = "web_bridge.rs"]
+mod web_bridge;
 #[path = "web_explorer.rs"]
 pub(super) mod web_explorer;
 #[path = "web_services.rs"]
@@ -467,6 +469,7 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
                     || gateway::read_route(path)
                     || path == "/api/capabilities"
                     || web_services::get(path)
+                    || web_bridge::get(path)
                     || web_state::accepts(path)
                     || web_explorer::accepts(path)) => {}
         (Some("POST"), _, Some(1..=MAX))
@@ -475,7 +478,9 @@ fn parse(raw: &[u8], port: u16, website: bool) -> Result<Option<Frame>> {
                 && origin
                 && same
                 && csrf.is_some()
-                && (web_write::post(path) || web_services::post(path)) => {}
+                && (web_write::post(path)
+                    || web_services::post(path)
+                    || web_bridge::post(path)) => {}
         (Some("GET" | "HEAD"), _, None | Some(0))
             if website && crate::distribution::route(path) => {}
         (Some("POST"), "/rpc", Some(1..=MAX)) if json && origin && marker && same => {}
@@ -588,6 +593,11 @@ fn serve(
         )?;
         return Ok(socket.write_all(data)?);
     }
+    if website && web_bridge::get(&frame.path) {
+        let (status, data) = web_bridge::get_verified(shared, &frame.path)
+            .unwrap_or_else(|_| (503, json!({"error":"Verified history unavailable"})));
+        return http::respond(socket, status, data);
+    }
     if website && frame.path == "/api/testnet/summary" {
         let link = shared
             .lock()
@@ -634,6 +644,9 @@ fn serve(
                         403,
                         json!({"error":"Expired local session. Reload the page."}),
                     )
+                } else if web_bridge::post(path) {
+                    web_bridge::write(&mut app, path, &body)
+                        .unwrap_or_else(|_| (400, json!({"error":"Invalid native request"})))
                 } else if web_write::post(path) {
                     web_write::handle(&mut app, path, &body)?
                 } else {
@@ -660,7 +673,14 @@ fn serve(
                             if path == "/api/state" {
                                 data["token"] = json!(app.csrf);
                                 data["nativeSite"] = json!(true);
-                                data["nativeFaucet"] = json!(app.services.faucet.is_some());
+                                data["nativeFaucet"] = json!(
+                                    app.services.faucet.is_some()
+                                        && app.sources.replica.progress()?.leader_order.len() == 4
+                                );
+                                data["pilotFaucet"] = json!(
+                                    app.services.faucet.is_some()
+                                        && app.sources.replica.progress()?.leader_order.len() == 7
+                                );
                             }
                             (200, data)
                         }
@@ -706,9 +726,18 @@ fn run(args: &[String], website: bool) -> Result<()> {
     };
     let (args, faucet) = match args {
         [core @ .., flag, dir, roster]
-            if website && flag == "--local-faucet" && core.len() == 3 =>
+            if website
+                && matches!(flag.as_str(), "--local-faucet" | "--pilot-faucet")
+                && core.len() == 3 =>
         {
-            (core, Some((dir.as_str(), roster.as_str())))
+            (
+                core,
+                Some((
+                    dir.as_str(),
+                    roster.as_str(),
+                    if flag == "--pilot-faucet" { 7 } else { 4 },
+                )),
+            )
         }
         _ => (args, None),
     };

@@ -214,7 +214,8 @@ impl History {
         }
         let latest = self.blocks.last()?["height"].as_u64()?;
         let pos = usize::try_from(latest.checked_sub(height)?).ok()?;
-        self.checkpoints.iter().rev().nth(pos)
+        self.checkpoints
+            .get(self.checkpoints.len().checked_sub(pos + 1)?)
     }
 }
 

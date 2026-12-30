@@ -1,6 +1,8 @@
-//! Offline verification and segmented transport of public snapshots only.
+//! Verification and segmented transport of public snapshots only.
 //! The caller supplies the independently authenticated enrollment commitment
 //! and digest. A transport manifest is never an authority for either.
+#[path = "archive_transport.rs"]
+mod transport;
 use crate::{
     Result,
     journal::{frames, require_suite04},
@@ -232,14 +234,7 @@ impl Read for Segments<'_> {
     }
 }
 
-fn manifest(dir: &Path, pin: &str) -> Result<Manifest> {
-    if !dir.symlink_metadata()?.is_dir() {
-        return Err("Expected archive directory".into());
-    }
-    let mut raw = Vec::new();
-    locked(&dir.join("manifest.json"))?
-        .take(MANIFEST_LIMIT + 1)
-        .read_to_end(&mut raw)?;
+fn parse_manifest(raw: &[u8], pin: &str) -> Result<Manifest> {
     // Bound the number of strings before Serde allocates the vector. A
     // canonical manifest has three field separators plus one per part gap.
     if raw.len() as u64 > MANIFEST_LIMIT
@@ -247,7 +242,7 @@ fn manifest(dir: &Path, pin: &str) -> Result<Manifest> {
     {
         return Err("Manifest too large".into());
     }
-    let m: Manifest = serde_json::from_slice(&raw)?;
+    let m: Manifest = serde_json::from_slice(raw)?;
     if m.format != FORMAT
         || m.digest != pin
         || !(HEADER_LEN as u64..=MAX_BYTES).contains(&m.bytes)
@@ -257,6 +252,18 @@ fn manifest(dir: &Path, pin: &str) -> Result<Manifest> {
     {
         return Err("Invalid snapshot manifest".into());
     }
+    Ok(m)
+}
+
+fn manifest(dir: &Path, pin: &str) -> Result<Manifest> {
+    if !dir.symlink_metadata()?.is_dir() {
+        return Err("Expected archive directory".into());
+    }
+    let mut raw = Vec::new();
+    locked(&dir.join("manifest.json"))?
+        .take(MANIFEST_LIMIT + 1)
+        .read_to_end(&mut raw)?;
+    let m = parse_manifest(&raw, pin)?;
     // Reject unexpected directory contents. File names always come from
     // numeric positions, and never from the transport manifest.
     let mut count = 0;
@@ -592,6 +599,10 @@ pub fn command(args: &[String]) -> Result<()> {
     let cfg = Enrollment::load(Path::new(roster), commitment)?;
     let input = Path::new(source);
     let report = match (op.as_str(), extra) {
+        ("serve", [manifest_pin, port]) => transport::serve(&cfg, input, pin, manifest_pin, port)?,
+        ("fetch", [manifest_pin, out]) => {
+            transport::fetch(&cfg, source, pin, manifest_pin, Path::new(out))?
+        }
         ("migrate", [out]) => migrate(&cfg, input, pin, Path::new(out))?,
         ("recover", [manifest_pin, out, others @ ..]) if (1..=7).contains(&others.len()) => {
             let dirs = std::iter::once(input)

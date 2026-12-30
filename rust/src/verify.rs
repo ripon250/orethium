@@ -24,7 +24,7 @@ pub mod validator;
 mod workers;
 
 #[cfg(feature = "node")]
-pub(crate) use workers::ordered_during;
+pub(crate) use workers::{ordered_during, with_local_voters};
 
 #[cfg(not(feature = "node"))]
 pub(crate) fn ordered_during<'a, T: Clone, U>(
@@ -509,6 +509,61 @@ pub(crate) fn decode64(encoded: &str) -> Result<Vec<u8>> {
     }
 }
 
+// Verify public signatures in place without two large heap allocations per
+// payment or ballot. The decoder returns only its initialized output. Reserve
+// space for the longest possible unpadded input, even for malformed envelopes
+// whose encoded length matches Suite 04 but whose decoded length does not.
+pub(crate) fn with_signature<T>(wire: &str, verify: impl FnOnce(&[u8]) -> Result<T>) -> Result<T> {
+    #[cfg(feature = "node")]
+    if wire.len() == MAX_SIG_B64 {
+        use base64_simd::{AsOut, STANDARD};
+        use std::mem::MaybeUninit;
+        let mut raw = [MaybeUninit::<u8>::uninit(); MAX_SIG_B64 / 4 * 3];
+        let mut canonical = [MaybeUninit::<u8>::uninit(); MAX_SIG_B64];
+        let decoded = STANDARD
+            .decode(wire.as_bytes(), raw[..].as_out())
+            .map_err(|_| "Invalid Base64 field")?;
+        if STANDARD.encode(decoded, canonical[..].as_out()) != wire.as_bytes() {
+            return Err("Noncanonical Base64 field".into());
+        }
+        return verify(decoded);
+    }
+    verify(&decode64(wire)?)
+}
+
+#[cfg(all(test, feature = "node"))]
+#[test]
+fn signature_scratch_matches_strict_codec_at_padding_boundaries() -> Result<()> {
+    let max = MAX_SIG_B64 / 4 * 3;
+    for len in [
+        1 + ML_SIG + SLH_SIG,
+        max - 3,
+        max - 2,
+        max - 1,
+        max,
+        max + 1,
+    ] {
+        let bytes: Vec<_> = (0..len).map(|i| i as u8).collect();
+        let encoded = BASE64.encode(&bytes);
+        assert_eq!(with_signature(&encoded, |raw| Ok(raw.to_vec()))?, bytes);
+        for index in [0, len / 2, encoded.len() - 3, encoded.len() - 1] {
+            for replacement in ["=", "?", " ", "B"] {
+                let mut changed = encoded.clone();
+                changed.replace_range(index..=index, replacement);
+                let expected = decode64(&changed).ok();
+                let mut called = false;
+                let actual = with_signature(&changed, |raw| {
+                    called = true;
+                    Ok(raw.to_vec())
+                });
+                assert_eq!(called, expected.is_some());
+                assert_eq!(actual.ok(), expected);
+            }
+        }
+    }
+    Ok(())
+}
+
 #[test]
 fn strict_wire_codec_matches_reference() {
     for size in [1, 2, 3, 15, 16, 23, 32, 63, 64, 127, 2001, 38974] {
@@ -779,6 +834,15 @@ fn verify_wallet(public: &str, message: &[u8], signature: &str) -> Result<String
     }
     let pk = decode64(public)?;
     let (&tag, raw) = pk.split_first().ok_or("Missing public key")?;
+    #[cfg(feature = "node")]
+    if tag == 4 && raw.len() == ML_KEY + FAST_KEY {
+        return with_signature(signature, |bytes| {
+            if bytes.first() != Some(&tag) {
+                return Err("Noncanonical or mismatched wallet signature".into());
+            }
+            verify_fast_wallet(public, &pk, message, &bytes[1..])
+        });
+    }
     if tag == 0x30 {
         check_signature(&parse_key(public)?, message, signature)?;
     } else {
@@ -792,10 +856,6 @@ fn verify_wallet(public: &str, message: &[u8], signature: &str) -> Result<String
                 verify_ml(&raw_ml(raw)?, message, sig)?
             }
             2 if raw.len() == SLH_KEY && sig.len() == SLH_SIG => verify_slh(raw, message, sig)?,
-            #[cfg(feature = "node")]
-            4 if raw.len() == ML_KEY + FAST_KEY => {
-                return verify_fast_wallet(public, &pk, message, sig);
-            }
             3 | 4 if raw.len() > ML_KEY => {
                 let (ml, slh) = raw.split_at(ML_KEY);
                 let key = SecondKey::decode(tag, slh)?;
@@ -1030,11 +1090,12 @@ impl Ballot {
             if self.signature.len() != (1 + ML_SIG + slh.signature_size()).div_ceil(3) * 4 {
                 return Err("Expected a hybrid validator signature".into());
             }
-            let bytes = decode64(&self.signature)?;
-            if bytes.first() != Some(&slh.tag()) {
-                return Err("Invalid hybrid vote encoding".into());
-            }
-            verify_hybrid(&key.ml, slh, message, &bytes[1..])
+            with_signature(&self.signature, |bytes| {
+                if bytes.first() != Some(&slh.tag()) {
+                    return Err("Invalid hybrid vote encoding".into());
+                }
+                verify_hybrid(&key.ml, slh, message, &bytes[1..])
+            })
         } else {
             check_signature(&key.ml, message, &self.signature)
         }

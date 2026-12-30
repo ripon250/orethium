@@ -207,7 +207,7 @@ pub fn readiness(args: &[String]) -> Result<Value> {
         return Err("Evidence expired during cross-check".into());
     }
     Ok(
-        json!({"build":36,"suite":4,"source":source,"genesis":genesis_pin,"distinctSigners":distinct,
+        json!({"build":38,"suite":4,"source":source,"genesis":genesis_pin,"distinctSigners":distinct,
         "verifiedFiles":review["verifiedFiles"],"field":field,
         "unresolvedRoles":review["unresolvedRoles"],"verifiedReviews":review["verifiedReports"],
         "independenceVerified":false,"platformSigningVerified":false,"trialHistoryReplayed":false,
@@ -273,5 +273,72 @@ mod tests {
             assert!(cross_check(&panel, &bad, &genesis, &payment).is_err());
         }
         Ok(())
+    }
+}
+
+// Read the platform digest as data. In particular, never evaluate the JS
+// assignment supplied inside a source checkout.
+fn release_pin(text: &str, windows: bool) -> Result<&str> {
+    let text = text.trim_end_matches(['\r', '\n']);
+    let hash = if windows {
+        text.strip_prefix("export const windowsPin = '")
+            .and_then(|s| s.strip_suffix("';"))
+            .ok_or("Malformed Windows digest file")?
+    } else {
+        text
+    };
+    if !pin(hash) {
+        return Err("Invalid platform digest".into());
+    }
+    Ok(hash)
+}
+
+/// Local consistency check only. Authenticate the CLI and both pins out of
+/// band. This command cannot certify its own executable or authorize launch.
+pub fn inspect_release(args: &[String]) -> Result<Value> {
+    let [root, source_pin, downloads, catalog_pin] = args else {
+        return Err("Expected ROOT SOURCE_SHA256 DOWNLOADS CATALOG_SHA256".into());
+    };
+    let path = Path::new(root);
+    let source = manifest(path, FILES, Some(source_pin))?;
+    let (file, windows) = if cfg!(all(target_os = "windows", target_arch = "x86_64")) {
+        ("network/release-pin.mjs", true)
+    } else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+        ("network/linux.sha256", false)
+    } else {
+        return Err("No packaged runtime for this platform".into());
+    };
+    let raw = field::read(&member(path, file)?, 256)?;
+    let expected = release_pin(std::str::from_utf8(&raw)?, windows)?;
+    let binary = crate::trial::binary_pin()?;
+    if binary != expected {
+        return Err("This executable differs from the source runtime pin".into());
+    }
+    let count = crate::distribution::verified_count(Path::new(downloads), catalog_pin)?;
+    // Reject changes to the pinned inventory while checking large packages.
+    manifest(path, FILES, Some(source_pin))?;
+    Ok(
+        json!({"build":38,"suite":4,"source":source,"runtimeSha256":binary,
+        "publisherSha256":crate::distribution::KEY,"catalogSha256":catalog_pin,
+        "verifiedFiles":count,"platformSigningVerified":false,"independenceVerified":false,
+        "publicLaunch":false}),
+    )
+}
+
+#[cfg(test)]
+mod release_checks {
+    use super::*;
+
+    #[test]
+    fn runtime_pin_is_data_and_requires_exact_format() {
+        let hash = "ab".repeat(32);
+        let record = format!("export const windowsPin = '{hash}';\r\n");
+        assert_eq!(release_pin(&record, true).unwrap(), hash);
+        assert_eq!(release_pin(&format!("{hash}\n"), false).unwrap(), hash);
+        assert!(release_pin(&record, false).is_err());
+        assert!(release_pin(&hash, true).is_err());
+        assert!(release_pin(&(record + "other()"), true).is_err());
+        assert!(release_pin(&"0".repeat(64), false).is_err());
+        assert!(release_pin(&hash.to_uppercase(), false).is_err());
     }
 }

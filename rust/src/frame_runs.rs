@@ -121,6 +121,7 @@ pub(super) fn read<'a>(
     refs: &[Range<usize>],
     binary: &[bool],
     source: &Dictionary,
+    used_second: &mut bool,
 ) -> Result<&'a [u8]> {
     let [hi, lo, count, data @ ..] = input else {
         return Err("Missing binary range header".into());
@@ -154,6 +155,7 @@ pub(super) fn read<'a>(
         let high = STANDARD.encoded_length(end);
         if id >= frame_delta::BASE {
             let prior = source.value(id).ok_or("Unknown independent range")?;
+            *used_second |= source.uses_extra(id);
             valid(prior, end)?;
             out.extend_from_slice(&prior[low..high]);
         } else {

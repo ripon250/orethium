@@ -21,6 +21,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth trial append DIR ANCHOR RUNNER_SHA256 ELAPSED_MS   Check and append stage reports from stdin
   oth trial verify DIRECTORY EXTERNAL_ANCHOR   Verify a local trial without Node.js
   oth cluster rejoin DIRECTORY COMMITMENT SEAT   Recover one offline seat from live peers and serve it
+  oth cluster progress DIRECTORY COMMITMENT LOG [PREVIOUS_ROWS PREVIOUS_SHA256]
   oth cluster exercise NEW_DIRECTORY SEATS BASE_PORT BLOCKS BATCH_SIZE WINDOW_SECONDS
   oth cluster queue DIRECTORY COMMITMENT WAIT_MS [--adaptive]   Group one signed payment per line (1 to 1000 ms)
   oth cluster reconcile DIRECTORY COMMITMENT   Check a JSON array of receipt IDs on stdin
@@ -28,6 +29,7 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth cluster observe DIRECTORY COMMITMENT SAMPLES INTERVAL_MS NEW_LOG
   oth cluster inspect DIRECTORY COMMITMENT LOG EXTERNAL_ANCHOR
   oth cluster monitor DIRECTORY COMMITMENT SAMPLES INTERVAL_MS   Verify each seat and quorum
+  oth inspect-release ROOT SOURCE_SHA256 DOWNLOADS CATALOG_SHA256   Check runtime, source and signed files
   oth source ROOT [SOURCE_SHA256]   Inspect or verify the release inventory without running code
   oth readiness ROOT SHA256 PANEL PIN GENESIS ASSETS REVIEWS TRIAL PIN BLOCK REPORTS
   oth validators apply NEW_DIRECTORY SEAT PRIVATE_IPV4 GENESIS ROSTER_PIN CHALLENGE
@@ -40,6 +42,8 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth qualify SOURCE_SHA256 CONTEXT PIN GENESIS DOWNLOADS REPORTS   Check panel and all downloads
   oth reviews MANIFEST_SHA256 REPORTS_JSON PIN1 PIN2   Verify two offline review statements
   oth catalog DIRECTORY MANIFEST_SHA256   Verify a pinned hybrid release and all members
+  oth archive serve ROSTER COMMITMENT PARTS SHA3 MANIFEST_SHA3 PORT    Read-only loopback
+  oth archive fetch ROSTER COMMITMENT PORTS SHA3 MANIFEST_SHA3 NEW_SNAPSHOT
   oth archive migrate ROSTER COMMITMENT OLD_SNAPSHOT SHA3 NEW_COMPACT
   oth archive recover ROSTER COMMITMENT PARTS SHA3 MANIFEST_SHA3 NEW_SNAPSHOT OTHER_PARTS...
   oth archive delta ROSTER COMMITMENT NEWER NEWER_SHA3 BASE BASE_SHA3 NEW_DELTA
@@ -147,6 +151,9 @@ fn run() -> Result<()> {
     let params = &args[args.len().min(1)..];
     match (command, params) {
         #[cfg(feature = "node")]
+        ("inspect-release", args) => {
+            println!("{}", orethium_local::assurance::inspect_release(args)?)
+        }
         ("source", args) => println!("{}", orethium_local::assurance::source(args)?),
         #[cfg(feature = "node")]
         ("readiness", args) => println!("{}", orethium_local::assurance::readiness(args)?),

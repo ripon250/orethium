@@ -98,12 +98,13 @@ struct Reservation {
     digest: [u8; 32],
     proposal: Value,
 }
-// A V8 record may reference exactly one earlier independent frame. Its
-// location and verified ending checksum come from the locked local replay,
-// never an offset supplied by an untrusted archive or wire transaction.
-// Rotating the source bounds reuse and limits the lifetime of stale keys.
+// V8 through V10 use one independent frame. V11 can additionally refer
+// to its first dependent record, which can only use that same base.
+// Source offsets and checksums come from locked replay, never the network.
+// Rotation discards both sources and cannot create an unbounded chain.
 const WINDOW: u8 = 16;
 struct Location {
+    primary: Option<Arc<Self>>,
     start: Cursor,
     digest: [u8; 32],
 }
@@ -111,14 +112,15 @@ struct History {
     location: Arc<Location>,
     values: Arc<frames::Dictionary>,
     age: u8,
+    second: bool,
 }
 enum Update {
     Keep,
     Replace(Option<frames::Dictionary>),
-    Use,
+    Use(Option<frames::Dictionary>, bool),
 }
 
-// Only one or two adjacent records plus one independent frame are needed
+// One or two adjacent records plus at most two source frames are needed
 // for any height. Pin the end and the start so that even a rewritten frame
 // with a fresh checksum cannot replace an already verified block.
 struct BlockIndex {
@@ -137,9 +139,12 @@ impl Record {
         body.get("txs")?.as_array().map(Vec::as_slice)
     }
 
-    fn update(&self, compressed: bool) -> Result<Update> {
-        match (self.rows(), compressed) {
-            (Some([_, ..]), true) => Ok(Update::Use),
+    fn update(&self, bytes: &[u8], base: Option<&Arc<frames::Dictionary>>) -> Result<Update> {
+        match (self.rows(), frames::needs_source(bytes)) {
+            (Some(rows @ [_, ..]), true) => Ok(Update::Use(
+                base.and_then(|dict| frames::Dictionary::extend(dict, rows)),
+                frames::needs_second(bytes),
+            )),
             (_, true) => Err("Invalid V8 record type".into()),
             (Some(rows), false) => Ok(Update::Replace(frames::Dictionary::from_rows(rows))),
             (None, false) => Ok(Update::Keep),
@@ -224,7 +229,7 @@ impl EncodedRecord {
     fn prepare(
         record: &Record,
         previous: [u8; 32],
-        source: Option<&frames::Dictionary>,
+        source: Option<&Arc<frames::Dictionary>>,
     ) -> Result<Self> {
         let bytes = serde_json::to_vec(record)?;
         if bytes.len() > MAX_ENTRY {
@@ -234,7 +239,7 @@ impl EncodedRecord {
             (Some(dict), Some([_, ..])) => frames::delta(bytes, dict)?,
             _ => frames::journal(bytes)?,
         };
-        let update = record.update(frames::needs_source(&bytes))?;
+        let update = record.update(&bytes, source)?;
         let sum = Self::hash(previous, &bytes);
         Ok(Self {
             update,
@@ -286,31 +291,51 @@ impl Log {
     }
 
     fn location(&self) -> Option<Arc<Location>> {
-        self.history
-            .as_ref()
-            .filter(|h| h.age != 0)
-            .map(|h| h.location.clone())
+        self.history.as_ref().filter(|h| h.age != 0).map(|h| {
+            if !h.second {
+                h.location
+                    .primary
+                    .clone()
+                    .unwrap_or_else(|| h.location.clone())
+            } else {
+                h.location.clone()
+            }
+        })
     }
 
     fn install(&mut self, update: Update, start: Cursor) -> Result<()> {
         match update {
             Update::Keep => (),
-            Update::Use => {
+            Update::Use(extension, second) => {
                 let h = self
                     .history
                     .as_mut()
                     .filter(|h| h.age < WINDOW)
                     .ok_or("Missing or expired V8 source")?;
+                if let Some(values) = extension.filter(|_| h.age == 0) {
+                    if h.location.primary.is_some() {
+                        return Err("Invalid secondary source rotation".into());
+                    }
+                    h.location = Arc::new(Location {
+                        primary: Some(h.location.clone()),
+                        start,
+                        digest: self.checksum,
+                    });
+                    h.values = Arc::new(values);
+                }
+                h.second = second;
                 h.age += 1;
             }
             Update::Replace(dict) => {
                 self.history = dict.map(|values| History {
                     location: Arc::new(Location {
+                        primary: None,
                         start,
                         digest: self.checksum,
                     }),
                     values: Arc::new(values),
                     age: 0,
+                    second: false,
                 });
             }
         }
@@ -366,7 +391,7 @@ impl Log {
         let source = self.source();
         let raw = frames::unpack_with(&bytes, MAX_ENTRY, source.as_deref())?;
         let entry: Record = serde_json::from_slice(&raw)?;
-        self.install(entry.update(frames::needs_source(&bytes))?, start)?;
+        self.install(entry.update(&bytes, source.as_ref())?, start)?;
         Ok(Some(ReplayFrame {
             start,
             end: self.cursor(),
@@ -396,6 +421,11 @@ impl Log {
     // Random reads are separate from append state. Re-read and authenticate
     // the exact source even if its dictionary is still present in memory.
     fn independent(&mut self, location: &Arc<Location>) -> Result<Arc<frames::Dictionary>> {
+        let base = location
+            .primary
+            .as_ref()
+            .map(|parent| self.independent(parent))
+            .transpose()?;
         self.seek_to(location.start)?;
         let (bytes, sum) = self.raw_frame()?.ok_or("Missing V8 source frame")?;
         if sum != location.digest {
@@ -408,11 +438,29 @@ impl Log {
             // the source and comparing the original pinned frame checksum.
             return Ok(active.values.clone());
         }
-        let raw = frames::unpack(&bytes, MAX_ENTRY)?;
+        if let Some(active) = &self.history
+            && active
+                .location
+                .primary
+                .as_ref()
+                .is_some_and(|parent| Arc::ptr_eq(parent, location))
+        {
+            return active
+                .values
+                .primary_handle()
+                .ok_or_else(|| "Missing primary dictionary".into());
+        }
+        if frames::needs_source(&bytes) != base.is_some() {
+            return Err("Wrong dictionary source type".into());
+        }
+        let raw = frames::unpack_with(&bytes, MAX_ENTRY, base.as_deref())?;
         let entry: Record = serde_json::from_slice(&raw)?;
         entry
             .rows()
-            .and_then(frames::Dictionary::from_rows)
+            .and_then(|rows| match base {
+                Some(ref dict) => frames::Dictionary::extend(dict, rows),
+                None => frames::Dictionary::from_rows(rows),
+            })
             .map(Arc::new)
             .ok_or_else(|| "Invalid independent V8 source".into())
     }
@@ -481,7 +529,7 @@ impl Log {
         if self.fault || previous != self.checksum {
             return Err("Unhealthy storage or changed journal head".into());
         }
-        if matches!(update, Update::Use) && self.source().is_none() {
+        if matches!(update, Update::Use(..)) && self.source().is_none() {
             return Err("Expired V8 source".into());
         }
         let cursor = self.cursor();
@@ -1006,7 +1054,7 @@ impl Journal {
                     std::thread::Builder::new()
                         .stack_size(4 << 20)
                         .spawn_scoped(scope, move || {
-                            EncodedRecord::prepare(record, start.checksum, source.as_deref())
+                            EncodedRecord::prepare(record, start.checksum, source.as_ref())
                         })
                         .ok()
                 });
@@ -1068,7 +1116,7 @@ impl Journal {
                 std::thread::Builder::new()
                     .stack_size(4 << 20)
                     .spawn_scoped(scope, || {
-                        EncodedRecord::prepare(&record, previous, source.as_deref())
+                        EncodedRecord::prepare(&record, previous, source.as_ref())
                     })
                     .ok()
             } else {
@@ -2048,8 +2096,8 @@ mod tests {
             let f = Fixture::new()?;
             let mut log = f.open()?;
             let mut blocks = Vec::new();
-            let mut totals = [log.validated_length(); 3];
-            let mut previous = [log.log.checksum; 3];
+            let mut totals = [log.validated_length(); 4];
+            let mut previous = [log.log.checksum; 4];
             for height in 1..=3 {
                 let rows = (1..=size)
                     .map(|n| {
@@ -2078,8 +2126,43 @@ mod tests {
                         Some(dict) => frames::delta_v8(raw.clone(), dict)?,
                         None => frames::legacy(raw.clone(), None)?,
                     },
-                    frames::legacy(raw, source.as_deref())?,
+                    frames::legacy(
+                        raw.clone(),
+                        source.as_deref().map(frames::Dictionary::primary),
+                    )?,
+                    match source.as_deref() {
+                        Some(dict) => frames::previous_delta(raw.clone(), dict)?,
+                        None => frames::journal(raw.clone())?,
+                    },
                 ];
+                if let Some(dict) = source.as_deref() {
+                    let mut samples = [Vec::new(), Vec::new()];
+                    let new = frames::delta(raw.clone(), dict)?;
+                    assert!(new.len() <= versions[3].len());
+                    for wire in [&versions[3], &new] {
+                        assert_eq!(
+                            frames::unpack_with(wire, MAX_ENTRY, Some(dict))?.as_ref(),
+                            &raw
+                        );
+                    }
+                    for i in 0..12 {
+                        for x in [i % 2, 1 - i % 2] {
+                            let input = raw.clone();
+                            let start = std::time::Instant::now();
+                            let packed = if x == 0 {
+                                frames::previous_delta(input, dict)?
+                            } else {
+                                frames::delta(input, dict)?
+                            };
+                            samples[x].push(start.elapsed().as_micros());
+                            assert_eq!(packed, if x == 0 { &versions[3] } else { &new }.as_slice());
+                        }
+                    }
+                    eprintln!(
+                        "Encoding: {}",
+                        json!({"payments":size,"height":height,"priorUs":samples[0],"currentUs":samples[1]})
+                    );
+                }
                 let vote = log.vote(
                     &f.voters[0],
                     head.leader_order[0],
@@ -2090,7 +2173,7 @@ mod tests {
                 )?;
                 let reservation = log.log.cursor();
                 let block = f.certify(&proposal, vote)?;
-                let mut lengths = [0u64; 3];
+                let mut lengths = [0u64; 4];
                 for (i, bytes) in versions.iter().enumerate() {
                     let digest = EncodedRecord::hash(previous[i], bytes);
                     let mut seal =
@@ -2102,7 +2185,11 @@ mod tests {
                         unreachable!()
                     };
                     *sum = digest;
-                    let encoded = frames::legacy(serde_json::to_vec(&seal)?, None)?;
+                    let encoded = if i == 3 {
+                        frames::journal(serde_json::to_vec(&seal)?)?
+                    } else {
+                        frames::legacy(serde_json::to_vec(&seal)?, None)?
+                    };
                     previous[i] = EncodedRecord::hash(digest, &encoded);
                     lengths[i] = (bytes.len() + encoded.len() + 72) as u64;
                     totals[i] += lengths[i];
@@ -2112,6 +2199,7 @@ mod tests {
                 let current = log.validated_length() - start.offset;
                 blocks.push(block);
                 assert!(current < lengths[2]);
+                assert!(current <= lengths[3]);
                 eprintln!(
                     "Live record: {}",
                     json!({
@@ -2119,7 +2207,8 @@ mod tests {
                         "v7Bytes":lengths[0],"v7Cumulative":totals[0],
                         "v8Bytes":lengths[1],"v8Cumulative":totals[1],
                         "v9Bytes":lengths[2],"v9Cumulative":totals[2],
-                        "v10Bytes":current,"v10Cumulative":log.validated_length()
+                        "build37Bytes":lengths[3],"build37Cumulative":totals[3],
+                        "build38Bytes":current,"build38Cumulative":log.validated_length()
                     })
                 );
             }
@@ -2143,6 +2232,24 @@ mod tests {
             assert_eq!(replay.pin()?, pin);
             for n in [3, 1, 2, 3] {
                 assert_eq!(replay.block(n)?, blocks[n as usize - 1]);
+            }
+            // A cached extension still requires re-reading its exact source.
+            // A valid rolling checksum over changed bytes is insufficient.
+            if let Some(location) = replay.blocks[2].source.as_ref()
+                && location.primary.is_some()
+            {
+                let start = location.start;
+                let file = &mut replay.log.file;
+                file.seek(SeekFrom::Start(start.offset))?;
+                let (mut raw, _) = Log::read_file(file, None)?.unwrap();
+                raw[9] ^= 1;
+                file.seek(SeekFrom::Start(start.offset + 4))?;
+                file.write_all(&raw)?;
+                file.write_all(&EncodedRecord::hash(start.checksum, &raw))?;
+                assert!(replay.block(3).is_err());
+                assert!(replay.progress().is_err());
+                drop(replay);
+                assert!(Journal::open_pinned(&f.dir, 1, &f.cfg, Some(&pin)).is_err());
             }
         }
         Ok(())

@@ -1,4 +1,4 @@
-//! One bounded, independent source for V8 and V9 live frames. Only canonical
+//! A bounded, authenticated dictionary for V8 through V11. Only canonical
 //! public wire data participates. An index hit is never sufficient for a
 //! reference. Every byte must match before the encoder omits a literal.
 use super::{MAX_REFS, MIN_BINARY};
@@ -22,11 +22,12 @@ pub(super) fn slot(chunk: &[u8], i: usize) -> usize {
 
 pub(crate) struct Dictionary {
     values: Vec<Arc<[u8]>>,
-    slots: Vec<u16>,
+    slots: Arc<[u16]>,
+    primary: Option<Arc<Self>>,
 }
 
 impl Dictionary {
-    // Only full, independent reservations or certificates are sources. The
+    // Only full reservations or certificates supply dictionary values. The
     // order is fixed by the transaction array, never an object map's order.
     // Each pair is public key followed by signature. A block outside the
     // bounds still works normally as a self-contained record.
@@ -34,8 +35,17 @@ impl Dictionary {
         if !(1..=MAX_ROWS).contains(&rows.len()) {
             return None;
         }
-        let mut values: Vec<Arc<[u8]>> = Vec::with_capacity(rows.len() * 2);
         let mut slots = vec![u16::MAX; SLOTS];
+        let values = Self::values(rows, Some(&mut slots))?;
+        Some(Self {
+            values,
+            slots: slots.into(),
+            primary: None,
+        })
+    }
+
+    fn values(rows: &[Value], mut slots: Option<&mut [u16]>) -> Option<Vec<Arc<[u8]>>> {
+        let mut values: Vec<Arc<[u8]>> = Vec::with_capacity(rows.len() * 2);
         for tx in rows {
             for (field, size) in [("publicKey", KEY), ("signature", SIG)] {
                 let part = tx.get(field)?.as_str()?.as_bytes();
@@ -52,14 +62,50 @@ impl Dictionary {
                         continue;
                     }
                 }
-                let id = BASE | values.len() as u16;
-                for (i, span) in part.as_chunks::<WIDTH>().0.iter().enumerate() {
-                    slots[slot(span, i)] = id;
+                if let Some(slots) = slots.as_deref_mut() {
+                    let id = BASE | values.len() as u16;
+                    for (i, span) in part.as_chunks::<WIDTH>().0.iter().enumerate() {
+                        slots[slot(span, i)] = id;
+                    }
                 }
                 values.push(part.into());
             }
         }
-        Some(Self { values, slots })
+        Some(values)
+    }
+
+    pub(crate) fn primary(&self) -> &Self {
+        self.primary.as_deref().unwrap_or(self)
+    }
+
+    pub(crate) fn primary_handle(&self) -> Option<Arc<Self>> {
+        self.primary.clone()
+    }
+
+    pub(crate) fn extended(&self) -> bool {
+        self.primary.is_some()
+    }
+
+    // One dependent source can augment the independent one. No recursion.
+    // Retain the original direct-mapped span table so old streams and all
+    // previously available spans stay exact. Only suffix lookups grow.
+    pub(crate) fn extend(base: &Arc<Self>, rows: &[Value]) -> Option<Self> {
+        if base.extended() || !(1..=MAX_ROWS).contains(&rows.len()) {
+            return None;
+        }
+        let second = Self::values(rows, None)?;
+        let mut values = Vec::with_capacity(base.values.len() + second.len());
+        values.extend(base.values.iter().cloned());
+        values.extend(second);
+        Some(Self {
+            values,
+            slots: base.slots.clone(),
+            primary: Some(base.clone()),
+        })
+    }
+
+    pub(super) fn uses_extra(&self, id: u16) -> bool {
+        self.extended() && id >= BASE + self.primary().values.len() as u16
     }
 
     pub(super) fn key(&self, id: u8) -> Option<&[u8]> {
@@ -91,7 +137,18 @@ impl Dictionary {
         }
         let suffix = part.len() - 64;
         let mut result = None;
-        for (i, val) in self.values.iter().enumerate().rev() {
+        let primary = self.primary().values.len();
+        // The second source costs one version byte. Retain a prior suffix
+        // on a tie, including ties after paying for that byte.
+        for (i, val) in self.values[..primary]
+            .iter()
+            .enumerate()
+            .rev()
+            .chain(self.values.iter().enumerate().skip(primary).rev())
+        {
+            if i >= primary && limit <= 6 {
+                break;
+            }
             let probe = (limit.div_ceil(3) * 4).min(part.len());
             if val.len() != part.len()
                 || val[probe - 4..probe] != part[probe - 4..probe]
@@ -107,7 +164,7 @@ impl Dictionary {
                 prefix -= 4;
             }
             let bytes = prefix / 4 * 3;
-            if bytes < limit {
+            if bytes + usize::from(i >= primary) < limit {
                 result = Some((BASE | i as u16, bytes));
                 limit = bytes;
                 if limit == 3 {

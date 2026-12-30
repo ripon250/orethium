@@ -15,6 +15,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+#[path = "exercise_log.rs"]
+pub(super) mod exercise_log;
+
 struct Plan {
     seats: usize,
     base: u16,

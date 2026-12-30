@@ -22,7 +22,10 @@ function read<T extends object=Metadata>(origin:string,path:string,signal:AbortS
   return new Promise<T>((resolve,reject)=>{
     // Native HTTP clients omit the browser-only fetch metadata which the
     // operator's local API correctly rejects.
-    const req=get(url,{signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])},async res=>{
+    // Signing and archive replay can outlive an idle connection. Keep each
+    // public read independent so a socket from an earlier height cannot
+    // short-circuit a subsequent provider check. Never retry a write.
+    const req=get(url,{agent:false,signal:AbortSignal.any([signal,AbortSignal.timeout(10000)])},async res=>{
       try{
         check(res.statusCode===200&&res.headers['content-type']?.split(';')[0]===type&&
           !res.headers['content-encoding']&&!(Number(res.headers['content-length'])>limit),

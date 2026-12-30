@@ -1,11 +1,11 @@
-# Orethium desktop · Windows x64 · 0.11.0 · Build 37
+# Orethium desktop · Windows x64 · 0.11.0 · Build 38
 
-These are separate local test applications. Extract the entire archive for each application to its own installation directory. Use a current WebView2 Runtime and .NET Framework 4.8. Start the matching native Rust site with Start-Rust.ps1. Mount the signed local catalog to enable downloads. Both desktop programs expect the trusted local node on port 20037. Close the app before changing servers. Use [Downloads](http://127.0.0.1:20037/downloads) in either app or a regular browser for other builds. Check the file digest before use.
+These are separate local test applications. Extract the entire archive for each application to its own installation directory. Use a current WebView2 Runtime and .NET Framework 4.8. Start the matching native Rust site with Start-Rust.ps1. Mount the signed local catalog to enable downloads. Both desktop programs expect the trusted local node on port 20038. Close the app before changing servers. Use [Downloads](http://127.0.0.1:20038/downloads) in either app or a regular browser for other builds. Check the file digest before use.
 
 - Open **Orethium-Wallet.exe** to create or import a test account, check holdings and send transactions.
 - Open **Orethium-Miner.exe**, unlock a disposable wallet in its own profile and check the full mixed-case reward address. Choose CPU or WebGPU, review power settings and press **Start**. The worker repeats eligible searches and the wallet signs claims automatically. It waits when no reward is available. Check the receipt and credited amount in Explorer. If a receipt cannot be confirmed, the session stops. Reconcile the original transaction before starting again.
 - Keep the window visible and supervise your hardware. Mining uses power and can heat the device. **Stop**, hiding the view, leaving Mining or explicitly locking the wallet ends the session. Ten minutes of inactivity locks spending while the authorized foreground worker can continue. Always stop work before stepping away.
-- For [phone pairing](https://github.com/ripon250/orethium/blob/rust-devnet-37/LOCAL-NETWORK.md#pair-a-test-device), keep the signing view open. For a shared pool use the separate [foreground worker and operator](https://github.com/ripon250/orethium/blob/rust-devnet-37/pool/README.md#automatic-settlement) from the source package.
+- For [phone pairing](https://github.com/ripon250/orethium/blob/rust-devnet-38/LOCAL-NETWORK.md#pair-a-test-device), keep the signing view open. For a shared pool use the separate [foreground worker and operator](https://github.com/ripon250/orethium/blob/rust-devnet-38/pool/README.md#automatic-settlement) from the source package.
 - Each app keeps a separate WebView2 profile under LocalAppData/Orethium/Devnet. A wallet in another profile requires its encrypted backup and password. Keep copies before clearing storage. No recovery service exists.
 - The apps use packaged web assets and block navigation outside their local origin. They rely on the local node, system account and WebView2. Never run an untrusted node, import a production key or use real assets. These prototypes have no publisher signature or independent audit.
 - Clicking Network JSON, OpenAPI JSON, a signed block or transaction JSON link opens that exact loopback URL in your default browser. The embedded view stays on its current page. Local build and offline miner downloads accept binary attachments only.
@@ -35,17 +35,47 @@ Use the separate Orethium-Wallet and Orethium-Miner directories in the destinati
 
 PowerShell 7 builds embed SHA-256 hashes for the web assets, WebView2 dependencies and, for Wallet, the native signing library. At startup both applications reject missing or changed required files with exit code 5. They retain read handles on the checked libraries and serve the checked web bytes from memory. This protection depends on a trusted executable. Verify the downloaded archive independently before launching. A compile-only build without the Rust DLL cannot run Wallet.
 
-Development builds remain unsigned. For a publisher build, supply all four additional arguments to the build command above.
+Development builds remain unsigned. Publisher builds require a separate input review before anyone can use the Windows signing key.
 
-- Use `-WalletSha256` with an independently reviewed SHA-256 digest of the unsigned wallet DLL.
-- Use `-PublisherCertificateSha256` with the SHA-256 digest of a trusted code-signing certificate in the current user's personal store. Its private key stays with the Windows provider.
-- Use `-SignTool` with a trusted Windows SDK signtool.exe path and `-TimestampUrl` with your approved HTTPS timestamp service. Use a URL without credentials, a query or a fragment.
+### Review a publisher build
+
+Use PowerShell 7 on a trusted Windows machine. Obtain the approved wallet DLL, WebView2 package, Windows SDK signing-tool digest, publisher certificate fingerprint and HTTPS timestamp endpoint through an authenticated channel. Use the SHA-256 of the certificate's DER bytes and the SHA-256 of the individual signtool.exe file. Check the source tree and supplied files independently before creating the record.
+
+~~~powershell
+$inputs = @{
+    NugetZip = $sdkPackage
+    WalletDll = $walletLibrary
+    WalletSha256 = $approvedLibraryDigest
+    PublisherCertificateSha256 = $publisherPin
+    SignToolSha256 = $approvedToolDigest
+    TimestampUrl = $approvedHttpsEndpoint
+}
+$review = ./desktop/build.ps1 -ReviewPublisher @inputs
+$review.ReviewRecord
+$review.ReviewSha256
+~~~
+
+The review checks the wallet DLL digest and x64 header and the pinned WebView2 package. Its record includes the exact bytes of the desktop sources, build script, notices, web files, wallet DLL, SDK archive and C# compiler, plus the approved signing tool digest, certificate pin and timestamp URL. It uses UTF-8 without a byte order mark, LF line endings and a final LF. Identical files can reside in different directories.
+
+Keep the reviewed hash in an independent approval record. It is a checksum, so authenticate the approval channel separately. A review with only a signing tool digest leaves `SignToolVerified` false. It does not open a key store, sign code, create an output folder, contact the timestamp service or establish publisher identity.
+
+### Recheck and sign
+
+On the trusted signing machine, load the approved values and set `$approvedReview` from the independent record. Supply the actual `signtool.exe` file. Its hash and Microsoft signature must both match policy.
+
+~~~powershell
+$check = ./desktop/build.ps1 -ReviewPublisher @inputs -SignTool $signToolPath -ReviewSha256 $approvedReview
+if (!$check.ReviewMatched -or !$check.SignToolVerified) { throw 'Review failed' }
+./desktop/build.ps1 @inputs -SignTool $signToolPath -ReviewSha256 $approvedReview -Destination $freshOutput
+~~~
+
+The certificate must be a valid code-signing certificate in the current user's personal store. Its private key stays with the Windows provider. Use a timestamp URL without credentials, a query or a fragment. Use a private output directory and a trusted compiler. The review does not authenticate the operating system or every installed dependency. If any input changes, review the new inputs and obtain fresh approval.
 
 The build signs the DLL before computing the package hashes, then signs each executable. Every signature must validate with the pinned publisher and include a timestamp. Discard the entire output on any error. This process is separate from transaction signatures. The development downloads have no publisher identity.
 
 ## Verify a Windows download before launch
 
-Verify the complete ZIP against the digest from the signed download catalog. Keep the published filename. After verifying the catalog, extract into a fresh private folder. From a trusted Build 37 source tree set `$zipPath` to the archive path, `$appFolder` to the extracted directory containing the EXE and `$catalogDigest` to the independent digest. A digest computed from the same download cannot establish provenance. For a publisher-signed release also obtain its certificate pin independently.
+Verify the complete ZIP against the digest from the signed download catalog. Keep the published filename. After verifying the catalog, extract into a fresh private folder. From a trusted Build 38 source tree set `$zipPath` to the archive path, `$appFolder` to the extracted directory containing the EXE and `$catalogDigest` to the independent digest. A digest computed from the same download cannot establish provenance. For a publisher-signed release also obtain its certificate pin independently.
 
 ~~~powershell
 ./desktop/build.ps1 -VerifyPackage $zipPath -ExtractedDirectory $appFolder -PackageSha256 $catalogDigest -PublisherCertificateSha256 $publisherPin

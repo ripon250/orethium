@@ -1,17 +1,26 @@
 # Run on x64 Windows from PowerShell. Supply a fresh output directory and an official NuGet archive.
 [CmdletBinding(DefaultParameterSetName='Build')]
 param(
+    [Parameter(ParameterSetName='Review',Mandatory)][switch]$ReviewPublisher,
+    [Parameter(ParameterSetName='Review',Mandatory)]
     [Parameter(ParameterSetName='Build',Mandatory)][string]$NugetZip,
     [Parameter(ParameterSetName='Build',Mandatory)][string]$Destination,
+    [Parameter(ParameterSetName='Review',Mandatory)]
     [Parameter(ParameterSetName='Build')][string]$WalletDll,
     [Parameter(ParameterSetName='Verify',Mandatory)][string]$VerifyPackage,
     [Parameter(ParameterSetName='Verify',Mandatory)][string]$ExtractedDirectory,
     [Parameter(ParameterSetName='Verify',Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PackageSha256,
     [Parameter(ParameterSetName='Verify')][switch]$AllowUnsignedDeveloperBuild,
+    [Parameter(ParameterSetName='Review',Mandatory)][Parameter(ParameterSetName='Build')][Parameter(ParameterSetName='Verify')]
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherCertificateSha256,
-    [Parameter(ParameterSetName='Build')][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$WalletSha256,
-    [Parameter(ParameterSetName='Build')][string]$SignTool,
-    [Parameter(ParameterSetName='Build')][uri]$TimestampUrl)
+    [Parameter(ParameterSetName='Review',Mandatory)][Parameter(ParameterSetName='Build')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$WalletSha256,
+    [Parameter(ParameterSetName='Review')][Parameter(ParameterSetName='Build')][string]$SignTool,
+    [Parameter(ParameterSetName='Review',Mandatory)][Parameter(ParameterSetName='Build')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$SignToolSha256,
+    [Parameter(ParameterSetName='Review')][Parameter(ParameterSetName='Build')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ReviewSha256,
+    [Parameter(ParameterSetName='Review',Mandatory)][Parameter(ParameterSetName='Build')][uri]$TimestampUrl)
 $ErrorActionPreference='Stop'
 function Confirm-MicrosoftSignature([string]$Path){
     $proof=Get-AuthenticodeSignature -LiteralPath $Path
@@ -49,7 +58,7 @@ function Confirm-X64Image([string]$Path) {
 function Confirm-PackageBinary([string]$Path,[bool]$Vendor) {
     if(!$Vendor){Confirm-X64Image $Path}
     if([IO.Path]::GetExtension($Path) -ceq '.exe' -and
-        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.37'){
+        [Diagnostics.FileVersionInfo]::GetVersionInfo($Path).FileVersion -cne '0.11.0.38'){
         throw 'Unexpected desktop build'
     }
     if($Vendor){
@@ -119,24 +128,95 @@ if($PSCmdlet.ParameterSetName -eq 'Verify'){
                 if($relative -cin $vendorFiles){Confirm-PackageBinary $path $true}
             }
             foreach($name in $expected){if(!$seen.Contains($name)){throw 'Missing required package entry'}}
-            [pscustomobject]@{Build=37;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
+            [pscustomobject]@{Build=38;Product=$product;Entries=$seen.Count;Sha256=$PackageSha256;
                 PublisherVerified=![bool]$AllowUnsignedDeveloperBuild;MicrosoftDependenciesVerified=$true}
         }finally{$zip.Dispose()}
     }finally{$zipFile.Dispose()}
     return
 }
 $source=Split-Path -Parent $PSScriptRoot
-if(Test-Path -LiteralPath $Destination){throw 'Choose a new build directory'}
-if((Get-FileHash -LiteralPath $NugetZip).Hash -cne 'A570CB0767DB31C525040C4F889AA32CEDBD71FF92D5FC2E0E98B85F9530D44B'){throw 'Require Microsoft.Web.WebView2 1.0.4443.33 package'}
-$publish=$PSBoundParameters.ContainsKey('PublisherCertificateSha256')
+$compiler="$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
+$reviewOnly=$PSCmdlet.ParameterSetName -eq 'Review'
+if($reviewOnly -and !$ReviewPublisher){throw 'Explicit publisher review required'}
+if(!$reviewOnly -and (Test-Path -LiteralPath $Destination)){throw 'Choose a new build directory'}
+$publish=$PSBoundParameters.ContainsKey('PublisherCertificateSha256') -and !$reviewOnly
 if($WalletSha256 -and !$WalletDll){throw 'Supply the pinned wallet library'}
-if(!$publish -and ($SignTool -or $TimestampUrl)){throw 'Supply a pinned publisher certificate for signing'}
-if($publish) {
-    if(!$SignTool -or !$WalletSha256 -or !$WalletDll -or !$TimestampUrl -or
-        $TimestampUrl.Scheme -ne 'https' -or $TimestampUrl.UserInfo -or $TimestampUrl.Query -or $TimestampUrl.Fragment){throw 'Require pinned wallet, Windows SDK signtool.exe and HTTPS timestamp service'}
-    if((Split-Path -Leaf $SignTool) -ine 'signtool.exe'){throw 'Require Microsoft-signed signtool.exe'}
-    Confirm-MicrosoftSignature $SignTool
-    $SignTool=(Resolve-Path -LiteralPath $SignTool).Path
+if(!$publish -and !$reviewOnly -and ($SignTool -or $TimestampUrl -or $SignToolSha256 -or $ReviewSha256)){
+    throw 'Supply a pinned publisher certificate for signing'
+}
+function Get-InputHash([string]$Path){
+    $item=Get-Item -LiteralPath $Path -Force
+    if($item -isnot [IO.FileInfo] -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)){
+        throw 'Require a regular file for desktop review'
+    }
+    return (Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+}
+# The approval record contains relative names only. Reproduce it in another
+# trusted workspace with exactly the same source, binary and tool inputs.
+function Get-PublisherReview {
+    $files=[Collections.Generic.SortedDictionary[string,string]]::new([StringComparer]::Ordinal)
+    foreach($path in 'desktop/build.ps1','desktop/Orethium.cs','desktop/TransferDialog.cs','desktop/README.md','THIRD-PARTY.txt','rust/mobile/OthWallet.cs'){
+        $files.Add($path,(Get-InputHash (Join-Path $source $path)))
+    }
+    $files.Add('tool/csc.exe',(Get-InputHash $compiler))
+    $tree=Get-Item -LiteralPath "$source/web"
+    if($tree.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected web directory link'}
+    $webBytes=0
+    foreach($item in Get-ChildItem -LiteralPath $tree.FullName -Force -Recurse){
+        if($item.Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Unexpected web input link'}
+        if($item.PSIsContainer){continue}
+        $name='web/'+$item.FullName.Substring($tree.FullName.Length+1).Replace('\','/')
+        $webBytes+=$item.Length
+        if($name -cnotmatch '^web/(?:assets/|fonts/)?[A-Za-z0-9_-]+\.(?:js|css|html|svg|woff2|png|txt)$' -or
+           $item.Length -gt 64MB -or $webBytes -gt 160MB -or $files.Count -ge 512){
+            throw 'Unexpected web input for desktop review'
+        }
+        $files.Add($name,(Get-InputHash $item.FullName))
+    }
+    foreach($required in 'web/app.js','web/index.html','web/assets/oth.png'){
+        if(!$files.ContainsKey($required)){throw 'Missing required desktop web asset'}
+    }
+    $wallet=Get-InputHash $WalletDll
+    if($wallet -ne $WalletSha256){throw 'Unexpected wallet digest'}
+    Confirm-X64Image $WalletDll
+    $files.Add('native/oth_wallet.dll',$wallet)
+    $files.Add('tool/webview2.nupkg',$sdkHash)
+    $files.Add('tool/signtool.exe',$SignToolSha256.ToLowerInvariant())
+    $rows=[Collections.Generic.List[string]]::new()
+    $rows.Add('OTH-WINDOWS-REVIEW-1')
+    $rows.Add('build=38')
+    $rows.Add("publisher=$($PublisherCertificateSha256.ToLowerInvariant())")
+    $rows.Add("timestamp=$($TimestampUrl.AbsoluteUri)")
+    foreach($entry in $files.GetEnumerator()){$rows.Add("$($entry.Key)=$($entry.Value)")}
+    $record=[string]::Join([char]10,$rows.ToArray())+[char]10
+    $digest=[Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($record))
+    $hash=[Convert]::ToHexString($digest).ToLowerInvariant()
+    if($ReviewSha256 -and $ReviewSha256 -ne $hash){throw 'Desktop review digest mismatch'}
+    return [pscustomobject]@{
+        Build=38; ReviewSha256=$hash; ReviewRecord=$record; Entries=$files.Count
+        ReviewMatched=[bool]$ReviewSha256; SignToolVerified=[bool]$SignTool
+        PublisherVerified=$false; Signed=$false
+    }
+}
+$sdkHash=Get-InputHash $NugetZip
+if($sdkHash -ne 'A570CB0767DB31C525040C4F889AA32CEDBD71FF92D5FC2E0E98B85F9530D44B'){throw 'Require Microsoft.Web.WebView2 1.0.4443.33 package'}
+if($publish -or $reviewOnly){
+    if(!$WalletSha256 -or !$WalletDll -or !$SignToolSha256 -or !$TimestampUrl -or !$TimestampUrl.IsAbsoluteUri -or
+        $TimestampUrl.Scheme -ne 'https' -or !$TimestampUrl.Host -or $TimestampUrl.UserInfo -or $TimestampUrl.Query -or $TimestampUrl.Fragment){
+        throw 'Require pinned wallet, tool digest and HTTPS timestamp service'
+    }
+    if($publish -and (!$SignTool -or !$ReviewSha256)){
+        throw 'Require the approved desktop review digest and Windows SDK signtool.exe'
+    }
+    if($SignTool){
+        if((Split-Path -Leaf $SignTool) -ine 'signtool.exe' -or (Get-InputHash $SignTool) -ne $SignToolSha256){
+            throw 'Require the pinned Windows SDK signtool.exe'
+        }
+        Confirm-MicrosoftSignature $SignTool
+        $SignTool=(Resolve-Path -LiteralPath $SignTool).Path
+    }
+    $review=Get-PublisherReview
+    if($reviewOnly){return $review}
     $matchesPin=@(Get-ChildItem Cert:\CurrentUser\My -CodeSigningCert | Where-Object {
         $_.HasPrivateKey -and $_.GetCertHashString('SHA256') -eq $PublisherCertificateSha256 -and $_.Verify()
     })
@@ -146,6 +226,9 @@ if($publish) {
 function Protect-Binary([string]$Path) {
     Confirm-X64Image $Path
     if(!$publish){return}
+    # Refuse drift between the approval check and either signing operation.
+    if((Get-InputHash $SignTool) -ne $SignToolSha256){throw 'Signing tool changed'}
+    $null=Get-PublisherReview
     # /sha1 selects the previously SHA-256 pinned certificate from the Windows store.
     & $SignTool sign /sha1 $publisher.Thumbprint /fd SHA256 /tr $TimestampUrl.AbsoluteUri /td SHA256 $Path
     if($LASTEXITCODE -ne 0){throw 'Publisher signing or timestamp failed'}
@@ -195,7 +278,6 @@ $bmp=[System.Drawing.Bitmap]::new($original,128,128)
 $icon=[System.Drawing.Icon]::FromHandle($bmp.GetHicon())
 $file=[IO.File]::Create("$folder/oth.ico")
 try{$icon.Save($file)}finally{$file.Dispose();$bmp.Dispose();$original.Dispose();$icon.Dispose()}
-$compiler="$env:windir/Microsoft.NET/Framework64/v4.0.30319/csc.exe"
 foreach ($product in 'Wallet','Miner') {
     $program="$bin/Orethium-$product.exe"
     $manifest="$folder/$product.pins"

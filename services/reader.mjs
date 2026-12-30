@@ -142,6 +142,10 @@ export async function listenReader({net,status,port,metadata,lineage=undefined,e
   schema.paths['/api/rpc'].post.summary='Read-only JSON-RPC. Mutating methods are unavailable.';
   schema.info.title='Orethium verified read-only replica';
   const server=createServer({headersTimeout:15000,requestTimeout:30000},async(req,res)=>{
+    // The compatibility server may spend longer than a pooled client's
+    // idle window signing or replaying blocks. End local API responses on
+    // their own connection. Static site and upgrade requests are unaffected.
+    if(req.url?.startsWith('/api/'))res.shouldKeepAlive=false;
     securityHeaders(res);
     const send=(code,v)=>{res.writeHead(code,{'Content-Type':'application/json; charset=utf-8','Cache-Control':'no-store'});res.end(v===undefined?undefined:JSON.stringify(v))};
     try{

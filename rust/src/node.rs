@@ -128,11 +128,12 @@ fn checked_vote(vote: Value, id: u8, hash: &str, keys: &OperatorKeys) -> Result<
         .as_str()
         .filter(|s| s.len() == 51_968)
         .ok_or("Missing Suite 04 vote")?;
-    let bytes = crate::verify::decode64(sig)?;
-    if bytes.first() != Some(&4) {
-        return Err("Invalid vote encoding".into());
-    }
-    keys.verify(id, &vote_message(id, hash), &bytes)?;
+    crate::verify::with_signature(sig, |bytes| {
+        if bytes.first() != Some(&4) {
+            return Err("Invalid vote encoding".into());
+        }
+        keys.verify(id, &vote_message(id, hash), bytes)
+    })?;
     Ok(vote)
 }
 fn request_votes(
@@ -598,10 +599,24 @@ impl Seat {
         if source != pinned && !(source.is_loopback() && pinned.is_loopback()) {
             return Err("Unenrolled operator source IP".into());
         }
+        let seats = self.cfg.transport_keys.len();
+        let local = self.cfg.hosts.iter().all(|host| host.is_loopback());
         for _ in 0..crate::mesh::MAX_REQUESTS {
             let call = serde_json::from_value(link.receive()?)?;
             let compact = link.compact_return() && matches!(&call, Call::Forward { .. });
-            let reply = match self.dispatch(link.peer(), call) {
+            // Empty host lists default to loopback. Only simultaneous follower
+            // work shares lanes. A forwarded proposer on this same link still
+            // receives its normal full budget, as does a multi-host mesh.
+            let answer = if local
+                && matches!(
+                    &call,
+                    Call::Vote { .. } | Call::Commit { .. } | Call::Seal { .. }
+                ) {
+                crate::verify::with_local_voters(seats, || self.dispatch(link.peer(), call))
+            } else {
+                self.dispatch(link.peer(), call)
+            };
+            let reply = match answer {
                 Ok(mut result) => {
                     if compact {
                         compact_forward_reply(&mut result)?;

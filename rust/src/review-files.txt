@@ -142,7 +142,9 @@ docs/BUILD-34.md
 docs/BUILD-35.md
 docs/BUILD-36.md
 docs/BUILD-37.md
+docs/BUILD-38.md
 docs/COMPATIBILITY-37.md
+docs/COMPATIBILITY-38.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
@@ -154,6 +156,7 @@ docs/JOURNAL-34.md
 docs/JOURNAL-35.md
 docs/JOURNAL-36.md
 docs/JOURNAL-37.md
+docs/JOURNAL-38.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -175,6 +178,7 @@ docs/OPERATORS-34.md
 docs/OPERATORS-35.md
 docs/OPERATORS-36.md
 docs/OPERATORS-37.md
+docs/OPERATORS-38.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -349,6 +353,7 @@ rust/rpc-interop.mjs
 rust/src/accounts.rs
 rust/src/admission.rs
 rust/src/archive.rs
+rust/src/archive_transport.rs
 rust/src/asset_profile.rs
 rust/src/assets.rs
 rust/src/assurance.rs
@@ -361,6 +366,7 @@ rust/src/devnet.rs
 rust/src/distribution.rs
 rust/src/evidence.rs
 rust/src/execution.rs
+rust/src/exercise_log.rs
 rust/src/explorer.rs
 rust/src/field.rs
 rust/src/frame_delta.rs

@@ -28,7 +28,7 @@ COMPONENTS = {
             ["backend/exchange/", "backend/records.mts", "typescript/sdk/", "typescript/web/portable.ts", "typescript/web/publication.ts", "typescript/web/proof-format.ts", "typescript/tsconfig.json", "sdk/", "API.md"],
             "npm run check:typescript"),
     "sdk-rust": ("Rust SDK", "Native client, hybrid wallet, validator, certified replay and RPC library with locked dependencies.",
-                 RUST + ["rust/mobile/", "docs/BUILD-37.md", "docs/JOURNAL-37.md", "docs/OPERATORS-37.md", "docs/BUILD-35.md", "docs/JOURNAL-35.md", "docs/OPERATORS-35.md", "docs/BUILD-34.md", "docs/JOURNAL-34.md", "docs/OPERATORS-34.md", "docs/BUILD-33.md", "docs/JOURNAL-33.md", "docs/OPERATORS-33.md", "docs/BUILD-32.md", "docs/JOURNAL-32.md", "docs/OPERATORS-32.md", "docs/BUILD-31.md", "docs/JOURNAL-31.md", "docs/OPERATORS-31.md", "docs/BUILD-30.md", "docs/JOURNAL-30.md", "docs/OPERATORS-30.md", "docs/BUILD-29.md", "docs/BUILD-28.md", "docs/JOURNAL-28.md", "docs/OPERATORS-28.md", "docs/BUILD-27.md", "docs/JOURNAL-29.md", "docs/OPERATORS-29.md", "docs/BUILD-26.md", "docs/BUILD-25.md", "docs/ARCHIVE-25.md", "docs/BUILD-24.md", "Start-Rust.ps1", "docs/NATIVE-23.md", "docs/OPERATORS-23.md", "docs/BUILD-23.md", "docs/ADMISSION-23.md", "docs/PORTAL-23.md", "docs/POOL-23.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
+                 RUST + ["rust/mobile/", "docs/BUILD-38.md", "docs/JOURNAL-38.md", "docs/OPERATORS-38.md", "docs/COMPATIBILITY-38.md", "docs/BUILD-37.md", "docs/OPERATORS-37.md", "docs/JOURNAL-37.md", "docs/COMPATIBILITY-37.md", "docs/BUILD-36.md", "docs/JOURNAL-36.md", "docs/OPERATORS-36.md", "docs/BUILD-35.md", "docs/JOURNAL-35.md", "docs/OPERATORS-35.md", "docs/BUILD-34.md", "docs/JOURNAL-34.md", "docs/OPERATORS-34.md", "docs/BUILD-33.md", "docs/JOURNAL-33.md", "docs/OPERATORS-33.md", "docs/BUILD-32.md", "docs/JOURNAL-32.md", "docs/OPERATORS-32.md", "docs/BUILD-31.md", "docs/JOURNAL-31.md", "docs/OPERATORS-31.md", "docs/BUILD-30.md", "docs/JOURNAL-30.md", "docs/OPERATORS-30.md", "docs/BUILD-29.md", "docs/BUILD-28.md", "docs/JOURNAL-28.md", "docs/OPERATORS-28.md", "docs/BUILD-27.md", "docs/JOURNAL-29.md", "docs/OPERATORS-29.md", "docs/BUILD-26.md", "docs/BUILD-25.md", "docs/ARCHIVE-25.md", "docs/BUILD-24.md", "Start-Rust.ps1", "docs/NATIVE-23.md", "docs/OPERATORS-23.md", "docs/BUILD-23.md", "docs/ADMISSION-23.md", "docs/PORTAL-23.md", "docs/POOL-23.md"], "cargo test --release --locked --manifest-path rust/Cargo.toml"),
     "wallet": ("Wallet", "Browser extension, desktop wallet and offline transfer approval adapters.",
                ["wallets/extension/", "wallets/app.js", "wallets/build.mjs", "wallets/platform.d.ts", "wallets/README.md", "wallets/smoke.mjs", "desktop/", "typescript/wallets/", "rust/mobile/", "typescript/web/wallet.ts", "web/wallet.css"],
                "node wallets/smoke.mjs"),
@@ -97,7 +97,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 
 {purpose}
 
-**Build 37 · Devnet candidate** · [Core source]({UPSTREAM}/tree/rust-devnet-37) · [Local installation]({UPSTREAM}/blob/rust-devnet-37/docs/BUILD-37.md) · [Project updates](https://x.com/orethium_qt)
+**Build 38 · Devnet candidate** · [Core source]({UPSTREAM}/tree/rust-devnet-38) · [Local installation]({UPSTREAM}/blob/rust-devnet-38/docs/BUILD-38.md) · [Project updates](https://x.com/orethium_qt)
 
 {intro} Use disposable credentials and test assets. Suite 04 requires both ML-DSA-65 and SLH-DSA-SHA2-192f. This release has no production approval or external audit.
 
@@ -106,7 +106,7 @@ def project(component: str, tree: str, out: Path) -> dict:
 Clone the matching release next to this directory. From that checkout, verify and apply this component to a fresh integration copy. Node.js 24.21 or later, Python 3.11 or later and stable Rust are used by the project. Apple builds require Xcode.
 
 ```sh
-git clone --branch rust-devnet-37 --depth 1 {UPSTREAM}.git ../orethium-base
+git clone --branch rust-devnet-38 --depth 1 {UPSTREAM}.git ../orethium-base
 cd ../orethium-base
 python release-tools/components.py integrate {component} ../integration --source ../orethium-{component}
 cd ../integration
@@ -116,7 +116,7 @@ npm ci --ignore-scripts
 
 SOURCE.json records the exact upstream Git tree and SHA-256 digest of each supplied source. Run the integration command with --edited only for changes you have reviewed. The tool refuses to overwrite an existing integration folder. Work on TypeScript sources before running npm run build:typescript.
 
-[Operating guide]({UPSTREAM}/blob/rust-devnet-37/docs/BUILD-37.md) · [Security policy]({UPSTREAM}/blob/rust-devnet-37/SECURITY.md)
+[Operating guide]({UPSTREAM}/blob/rust-devnet-38/docs/BUILD-38.md) · [Security policy]({UPSTREAM}/blob/rust-devnet-38/SECURITY.md)
 """
     (out/"README.md").write_bytes(doc.encode())
     return info

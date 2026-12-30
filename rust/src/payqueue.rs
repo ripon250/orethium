@@ -12,6 +12,25 @@ use std::{
 };
 
 const LIMIT: usize = 48;
+const DENSE_LIMIT: usize = 56;
+pub(super) const MAX_BATCH: usize = 3 * 1024 * 1024;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Fixed,
+    Adaptive,
+    Dense,
+}
+impl Mode {
+    pub(super) fn limit(self) -> usize {
+        if self == Self::Dense {
+            DENSE_LIMIT
+        } else {
+            LIMIT
+        }
+    }
+}
+
 const MAX_LINE: usize = 64 * 1024;
 const MAX_IDS: usize = 4096;
 
@@ -54,10 +73,36 @@ fn dispatch(mut reader: impl BufRead, tx: SyncSender<Event>) {
 struct Policy {
     seats: Option<usize>,
     cap: usize,
+    byte_limit: Option<usize>,
 }
 impl Policy {
     fn new(seats: Option<usize>) -> Self {
-        Self { seats, cap: LIMIT }
+        Self {
+            seats,
+            cap: LIMIT,
+            byte_limit: None,
+        }
+    }
+    fn dense() -> Self {
+        Self {
+            seats: None,
+            cap: DENSE_LIMIT,
+            byte_limit: Some(MAX_BATCH),
+        }
+    }
+
+    // The typed payment has exactly the fields emitted through Value.
+    // Object order cannot affect its byte count. Include both array brackets
+    // and every separator, even when input lines contain extra whitespace.
+    fn item_bytes(&self, row: &Payment) -> Result<usize> {
+        if let Some(max) = self.byte_limit {
+            let n = crate::verify::encoded_len(row)?;
+            if n + 2 > max {
+                return Err("Individual transfer exceeds the wire limit".into());
+            }
+            return Ok(n);
+        }
+        Ok(0)
     }
     fn delay(&self, left: Duration, count: usize) -> Duration {
         let Some(seats) = self.seats else { return left };
@@ -99,14 +144,20 @@ where
     T: FnMut(Vec<Payment>) -> Result<()>,
 {
     let mut any = false;
+    let mut carried = None;
     loop {
-        let mut rows = Vec::with_capacity(LIMIT);
-        match rx.recv()? {
-            Event::Item(row) => rows.push(*row),
-            Event::End if any => return Ok(()),
-            Event::End => return Err("Empty payment queue".into()),
-            Event::Invalid => return Err("Invalid signed payment line".into()),
-        }
+        let mut rows = Vec::with_capacity(policy.cap);
+        let first = match carried.take() {
+            Some(row) => row,
+            None => match rx.recv()? {
+                Event::Item(row) => row,
+                Event::End if any => return Ok(()),
+                Event::End => return Err("Empty payment queue".into()),
+                Event::Invalid => return Err("Invalid signed payment line".into()),
+            },
+        };
+        let mut bytes = 2 + policy.item_bytes(&first)?;
+        rows.push(*first);
         let deadline = Instant::now() + wait;
         let mut eof = false;
         while rows.len() < policy.cap {
@@ -114,7 +165,16 @@ where
                 break;
             };
             match rx.recv_timeout(policy.delay(left, rows.len())) {
-                Ok(Event::Item(row)) => rows.push(*row),
+                Ok(Event::Item(row)) => {
+                    bytes += 1 + policy.item_bytes(&row)?;
+                    if policy.byte_limit.is_some_and(|max| bytes > max) {
+                        // The next group starts with the unsubmitted item.
+                        // A failed submission below still stops all progress.
+                        carried = Some(row);
+                        break;
+                    }
+                    rows.push(*row);
+                }
                 Ok(Event::End) => {
                     eof = true;
                     break;
@@ -137,27 +197,31 @@ where
     }
 }
 
-pub(crate) fn run(cfg: &Enrollment, wait: Duration, adaptive: bool) -> Result<()> {
+pub(crate) fn run(cfg: &Enrollment, wait: Duration, mode: Mode) -> Result<()> {
     let network = cfg.genesis["network"].as_str().ok_or("No network")?;
     let mut members = seats(cfg)?;
     let mut previous = None;
     let mut index = 0_u64;
-    let policy = Policy::new(adaptive.then_some(members.len()));
-    let (tx, rx) = sync_channel(if adaptive { LIMIT } else { 4 });
+    let policy = match mode {
+        Mode::Fixed => Policy::new(None),
+        Mode::Adaptive => Policy::new(Some(members.len())),
+        Mode::Dense => Policy::dense(),
+    };
+    let (tx, rx) = sync_channel(if mode == Mode::Fixed { 4 } else { mode.limit() });
     // This reader belongs to the CLI process. It has no handle to any seat.
     // A failed submit exits the command even if the producer still has stdin open.
     thread::Builder::new()
         .name("signed-input".into())
         .spawn(move || dispatch(io::stdin().lock(), tx))?;
     collect_groups(rx, wait, policy, |rows| {
-        let txs = validated(rows, network)?;
+        let txs = validated(rows, network, mode)?;
         index = index.checked_add(1).ok_or("Queue index overflow")?;
         previous = Some(submit(&mut members, previous.as_ref(), index, txs)?);
         Ok(())
     })
 }
 
-fn identifiers(reader: impl Read) -> Result<Vec<Value>> {
+fn identifiers(reader: impl Read, mode: Mode) -> Result<Vec<Value>> {
     let mut bytes = Vec::new();
     reader.take((MAX_IDS + 1) as u64).read_to_end(&mut bytes)?;
     if bytes.len() > MAX_IDS {
@@ -165,7 +229,7 @@ fn identifiers(reader: impl Read) -> Result<Vec<Value>> {
     }
     let ids: Vec<String> = serde_json::from_slice(&bytes)?;
     let mut seen = BTreeSet::new();
-    if !(1..=LIMIT).contains(&ids.len())
+    if !(1..=mode.limit()).contains(&ids.len())
         || ids.iter().any(|id| {
             id.len() != 64
                 || !id
@@ -174,15 +238,15 @@ fn identifiers(reader: impl Read) -> Result<Vec<Value>> {
                 || !seen.insert(id)
         })
     {
-        return Err("Expected 1 to 48 unique transaction identifiers".into());
+        return Err("Expected a bounded list of unique transaction identifiers".into());
     }
     Ok(ids.into_iter().map(Value::String).collect())
 }
 
 // Rebuild each seat's index from independently certified history. Unknown
 // identifiers stay unknown. A missing row never authorizes resubmission.
-pub(crate) fn reconcile(cfg: &Enrollment) -> Result<Value> {
-    let ids = identifiers(io::stdin().lock())?;
+pub(crate) fn reconcile(cfg: &Enrollment, mode: Mode) -> Result<Value> {
+    let ids = identifiers(io::stdin().lock(), mode)?;
     let mut members = seats(cfg)?;
     for source in &mut members {
         source.replay.recent = Some(crate::rpc::Recent::default());
@@ -352,12 +416,74 @@ mod tests {
         Ok(())
     }
     #[test]
+    fn dense_preserves_order_and_splits_on_bytes() -> Result<()> {
+        let run = |policy, count: u64| -> Result<Vec<Vec<u64>>> {
+            let mut groups = vec![];
+            collect_groups(
+                feed((1..=count).map(line).collect()),
+                Duration::from_secs(1),
+                policy,
+                |group| {
+                    groups.push(group.into_iter().map(|row| row.nonce).collect());
+                    Ok(())
+                },
+            )?;
+            Ok(groups)
+        };
+        assert_eq!(
+            run(Policy::dense(), 57)?,
+            [(1..=56).collect::<Vec<_>>(), vec![57]]
+        );
+        let one: Payment = serde_json::from_str(&line(1))?;
+        let size = crate::verify::encoded_len(&one)?;
+        let capped = |n| Policy {
+            byte_limit: Some(n),
+            ..Policy::dense()
+        };
+        assert_eq!(
+            run(capped(3 + 2 * size), 5)?,
+            [vec![1, 2], vec![3, 4], vec![5]]
+        );
+        assert_eq!(run(capped(2 + 2 * size), 3)?, [vec![1], vec![2], vec![3]]);
+        assert!(run(capped(1 + size), 1).is_err());
+        let mut submitted = 0;
+        assert!(
+            collect_groups(
+                feed(line(1).repeat(4)),
+                Duration::from_secs(1),
+                capped(2 + size),
+                |_| {
+                    submitted += 1;
+                    Err("Unconfirmed".into())
+                }
+            )
+            .is_err()
+        );
+        assert_eq!(submitted, 1);
+        Ok(())
+    }
+
+    #[test]
+    fn dense_reconcile_retains_the_default_bound() -> Result<()> {
+        let ids = (1..=57).map(|n| format!("{n:064X}")).collect::<Vec<_>>();
+        let dense = serde_json::to_vec(&ids[..56])?;
+        assert!(identifiers(dense.as_slice(), Mode::Fixed).is_err());
+        assert_eq!(identifiers(dense.as_slice(), Mode::Dense)?.len(), 56);
+        assert!(identifiers(serde_json::to_vec(&ids)?.as_slice(), Mode::Dense).is_err());
+        assert!(identifiers(&vec![b' '; MAX_IDS + 1][..], Mode::Dense).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn bounded_unique_receipt_request() {
         let ids = (1..=49).map(|n| format!("{n:064X}")).collect::<Vec<_>>();
         assert_eq!(
-            identifiers(json!(ids[..48].to_vec()).to_string().as_bytes())
-                .unwrap()
-                .len(),
+            identifiers(
+                json!(ids[..48].to_vec()).to_string().as_bytes(),
+                Mode::Fixed
+            )
+            .unwrap()
+            .len(),
             48
         );
         for invalid in [
@@ -367,8 +493,8 @@ mod tests {
             json!(["B".repeat(64), "B".repeat(64)]),
             json!([1]),
         ] {
-            assert!(identifiers(invalid.to_string().as_bytes()).is_err());
+            assert!(identifiers(invalid.to_string().as_bytes(), Mode::Fixed).is_err());
         }
-        assert!(identifiers(&vec![b' '; MAX_IDS + 1][..]).is_err());
+        assert!(identifiers(&vec![b' '; MAX_IDS + 1][..], Mode::Fixed).is_err());
     }
 }

@@ -2,11 +2,11 @@
 
 ## Group independent payments on the Rust gateway
 
-Build 39 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 27218`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
+Build 40 adds `await gateway.submitGrouped(head, signedTransfer)` to `NativeGateway`. Each sender independently reviews and signs one ordinary transfer. Use a gateway started with `-GatewayPort 27418`. Pin the verified genesis through a trusted channel. The method accepts a single signed transaction. A successful response includes its original ID, a zero-based position and the block transaction count. Unrelated senders can share a certificate. Every wallet still signs with both Suite 04 algorithms.
 
 ```ts
-const gateway = new NativeGateway(genesis, 27218)
-const reader = new NativeReader(genesis, 27219)
+const gateway = new NativeGateway(genesis, 27418)
+const reader = new NativeReader(genesis, 27419)
 const result = await gateway.submitGrouped(head, signedTransfer)
 const receipt = await reader.receiptSummary(signedTransfer.id)
 if (receipt.status !== 'finalized' || receipt.block.hash !== result.head.tip ||
@@ -173,7 +173,7 @@ for (const item of receipts) {
 
 Pass one to 28 distinct IDs saved before sending. This fits a compact request inside the reader's 2,047-byte frame. For larger batches, query subsequent groups and compare tips. Results preserve request order. The local reader executes one search of its bounded certified history. An absent item cannot justify resubmission. Authenticate the executable and provision the genesis digest independently before using the SDK.
 
-## Build 39 signed payment export
+## Build 40 signed payment export
 
 Generate one line at a time using a disposable local wallet opened by the caller. Confirm the network and the next nonce with a pinned reader. Review every payment before signing. Write the resulting JSON lines to a private file or pipe them directly to the Rust consumer. Keep each line complete.
 
@@ -195,6 +195,24 @@ The local `oth cluster queue DIRECTORY COMMITMENT WAIT_MS` command receives one 
 
 To check uncertain receipts, pass one JSON array of 1 to 48 unique uppercase IDs on stdin to `oth cluster reconcile DIRECTORY COMMITMENT`. Check the exit code first. The `OTH-RECONCILE-34` response carries the verified head, matching seat numbers, a finalized count and ordered receipts. Check each ID and status. Missing indexed results can refer to older confirmed payments. Check verified history before taking further action. The existing gateway method and its shorter independent queue retain their own limits.
 
-### Build 39 queue scheduling
+### Build 40 queue scheduling
 
-Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 39 operator guide.
+Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 40 operator guide.
+
+## Opt-in dense payments
+
+Use this method with a Rust operator that accepts the Build 40 dense format. An input plan must contain 1 to 56 individual payments, use a verified network pin and consecutive nonces, and stay within the sender's available balance. Validate the account state first. The SDK validates the plan and checks the final signed size before returning. Each transaction carries its own two signatures. The call never submits funds.
+
+~~~js
+import {signDenseTransfers04} from './sdk/index.mjs'
+const signed = await signDenseTransfers04(wallet, network, firstNonce, payments)
+~~~
+
+For an authorized local directory, an operator can pipe line-delimited signed payments to the native queue. Use one signed transaction per line in the same input format as the normal queue. The final line must end with a newline. Feed receipt IDs to the separate reconciliation command as a JSON array.
+
+~~~text
+oth cluster queue DIRECTORY COMMITMENT WAIT_MS --dense
+oth cluster reconcile DIRECTORY COMMITMENT --dense
+~~~
+
+The queue stops growing at 56 rows, the 3 MiB serialized array bound, or the collection deadline. A complete input stream can become several finalized blocks. Check uncertain receipts before submitting further work. The existing adaptive and default modes retain their existing limits. Never combine the two flags. For comparison run tools/native-rate.mjs with --size=56 and --pipeline on disposable data. The harness includes signing and a full certificate check.

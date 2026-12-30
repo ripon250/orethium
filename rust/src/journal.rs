@@ -130,6 +130,43 @@ struct BlockIndex {
     digest: [u8; 32],
 }
 impl Record {
+    // Reserve and import records are dominated by public Base64 fields.
+    // Reuse the compact wire writer, retaining the tag and field order
+    // emitted by Serialize. Short seals and permits stay on serde.
+    fn wire(&self) -> Result<Vec<u8>> {
+        let Some(rows) = self.rows() else {
+            return Ok(serde_json::to_vec(self)?);
+        };
+        let capacity = rows.iter().fold(512usize, |total, row| {
+            total
+                .saturating_add(row["signature"].as_str().map_or(0, str::len))
+                .saturating_add(row["publicKey"].as_str().map_or(0, str::len))
+                .saturating_add(256)
+        });
+        let mut out = Vec::with_capacity(capacity.min(MAX_ENTRY));
+        match self {
+            Self::Reserve {
+                proposal,
+                proposer,
+                eligible,
+            } => {
+                out.extend_from_slice(br#"{"entry":"reserve","proposal":"#);
+                crate::verify::write_wire(&mut out, proposal)?;
+                out.extend_from_slice(br#","proposer":"#);
+                serde_json::to_writer(&mut out, proposer)?;
+                out.extend_from_slice(br#","eligible":"#);
+                serde_json::to_writer(&mut out, eligible)?;
+            }
+            Self::Finalize { block } => {
+                out.extend_from_slice(br#"{"entry":"finalize","block":"#);
+                crate::verify::write_wire(&mut out, block)?;
+            }
+            _ => return Ok(serde_json::to_vec(self)?),
+        }
+        out.push(b'}');
+        Ok(out)
+    }
+
     fn rows(&self) -> Option<&[Value]> {
         let body = match self {
             Self::Reserve { proposal, .. } => proposal,
@@ -231,7 +268,7 @@ impl EncodedRecord {
         previous: [u8; 32],
         source: Option<&Arc<frames::Dictionary>>,
     ) -> Result<Self> {
-        let bytes = serde_json::to_vec(record)?;
+        let bytes = record.wire()?;
         if bytes.len() > MAX_ENTRY {
             return Err("Journal limit exceeded".into());
         }
@@ -1324,6 +1361,30 @@ mod tests {
     }
 
     #[test]
+    fn journal_wire_preserves_serde_order_and_escapes() -> Result<()> {
+        let wire = BASE64.encode(&[73; 38_974]);
+        for proposal in [
+            json!({"txs":[]}),
+            json!({"txs":[{"publicKey": BASE64.encode(&[8;2001]),"signature": wire,
+                "escaped": {"\n": "tab\t", "q": "\""}},null]}),
+            json!({"txs":[{"signature":format!("{wire}\"\\\t")}] }),
+            json!({"txs":null}),
+        ] {
+            for row in [
+                Record::Reserve {
+                    proposal: proposal.clone(),
+                    proposer: 3,
+                    eligible: vec![1, 3, 4],
+                },
+                Record::Finalize { block: proposal },
+            ] {
+                assert_eq!(row.wire()?, serde_json::to_vec(&row)?);
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn suite_preflight_requires_exact_hybrid_field_lengths_and_canonical_padding() -> Result<()> {
         let tx = Fixture::new()?.payment.clone();
         require_transfers04(std::slice::from_ref(&tx))?;
@@ -2153,8 +2214,36 @@ mod tests {
                 ];
                 if let Some(dict) = source.as_deref() {
                     let mut samples = [Vec::new(), Vec::new()];
+                    let old = frames::build39_delta(raw.clone(), dict)?;
                     let new = frames::delta(raw.clone(), dict)?;
+                    assert_eq!(
+                        frames::unpack_with(&old, MAX_ENTRY, Some(dict))?.as_ref(),
+                        &raw
+                    );
+                    assert!(new.len() <= old.len());
                     assert!(new.len() <= versions[3].len());
+                    // Compare the same proposal with both encoders. Include
+                    // compact JSON generation and range selection, excluding
+                    // signing, hashing and disk I/O. Verify bytes out of band.
+                    let mut costs = [Vec::new(), Vec::new()];
+                    for i in 0..12 {
+                        for x in [i % 2, 1 - i % 2] {
+                            let begin = std::time::Instant::now();
+                            let packed = if x == 0 {
+                                frames::build39_delta(serde_json::to_vec(&record)?, dict)?
+                            } else {
+                                frames::delta(record.wire()?, dict)?
+                            };
+                            costs[x].push(begin.elapsed().as_micros());
+                            assert_eq!(packed, if x == 0 { &old } else { &new }.as_slice());
+                        }
+                    }
+                    eprintln!(
+                        "Reservation: {}",
+                        json!({"payments":size,"height":height,
+                            "previousBytes":old.len(),"currentBytes":new.len(),
+                            "previousUs":costs[0],"currentUs":costs[1]})
+                    );
                     for wire in [&versions[3], &new] {
                         assert_eq!(
                             frames::unpack_with(wire, MAX_ENTRY, Some(dict))?.as_ref(),
@@ -2358,7 +2447,7 @@ mod tests {
         assert!(!marker.exists());
         assert!(fs::read_dir(&root)?.next().is_none());
         let report = stage(&pin, 65_536)?;
-        assert_eq!(report["format"], "OTH-STORAGE-39");
+        assert_eq!(report["format"], "OTH-STORAGE-40");
         assert_eq!(report["restoreVerified"], true);
         assert_eq!(report["installed"], false);
         assert!(stage(&pin, 65_536).is_err());

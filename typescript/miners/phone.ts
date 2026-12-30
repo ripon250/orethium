@@ -24,6 +24,9 @@ const limit = 55_000, cap = 2_097_152;
 let item: Work|undefined, test: ReturnType<typeof classify>|undefined, timer: ReturnType<typeof setTimeout>, running = false, next = 0, attempts = 0, started = 0, workKey = '';
 let shares: number[] = [], pooled = false, thermal = '', gentle = false, importing = false;
 let pair: Pair|undefined, session: Session|undefined, submitted = '', requestId = 0;
+// These counters belong only to the reviewed pairing. A delayed or stale
+// reply must never replace a previously acknowledged credit on this device.
+let totals: {claims:number;earned:number}|undefined;
 const status = (text: string) => { get('state').textContent = text; };
 const message = (text: string) => { get('message').textContent = text; };
 const elapsed = () => Math.max(0,performance.now()-started);
@@ -71,6 +74,7 @@ function invalidate() {
   if(pair) { workKey=''; next=0; }
   submitted='';
   pair=undefined;
+  totals=undefined;
   pin.value='';
   get('issue').hidden=true;
   get('claims').textContent='0';
@@ -215,6 +219,12 @@ async function poll(run:Session,proof?:object) {
     if(!result.code) throw Error(relayFailure);
     const {job,claims,earned,nextUnlockAt}=parseRelay(result.text,pair!);
     if(result.code!==200) throw Error('Local relay declined the request ('+result.code+').');
+    if(totals) {
+      const count=claims-totals.claims, amount=earned-totals.earned;
+      if(count<0 || amount<count || (count===0 && amount!==0))
+        throw Error('Inconsistent reward totals. Check the wallet receipts before pairing again.');
+    }
+    totals={claims,earned};
     get('claims').textContent=claims.toLocaleString('en-US');
     get('earned').textContent=(earned/1e6).toLocaleString('en-US',{maximumFractionDigits:6})+' OTH';
     update();

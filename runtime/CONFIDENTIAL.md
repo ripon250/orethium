@@ -1,6 +1,6 @@
 # Confidential state and delegated proof interfaces
 
-The local Devnet exposes a bounded asynchronous proof queue. By default it reports `unavailable`. An operator can explicitly enable the experimental `OTH-TFHE-ADD-1` profile below. It computes one encrypted addition and checks a transparent STARK. The separate `OTH-BLIND-1` interface is reserved for a future reviewed threshold and zero-knowledge provider. Neither profile lets an RPC caller choose a prover URL, change ledger balances or authorize payments.
+The local Devnet exposes a bounded asynchronous proof queue. By default it reports `unavailable`. An operator can explicitly enable the experimental `OTH-TFHE-ADD-1` profile below. Each job adds two encrypted two-bit digits and checks a transparent STARK. The Rust client also supports unsigned 16-bit addition across eight independently authenticated jobs. The separate `OTH-BLIND-1` interface is reserved for a future reviewed threshold and zero-knowledge provider. Neither profile lets an RPC caller choose a prover URL, change ledger balances or authorize payments.
 
 ## Running encrypted addition
 
@@ -51,10 +51,30 @@ export async function addLocally(url, publicKey, signer) {
 }
 ```
 
+### Adding larger values with the Rust client
+
+For two unsigned integers between 0 and 65,535, import `clientAddU16` from the same module. Use the same trusted options as in the previous example. Build the updated Rust client before calling this helper. A client missing the `client-u16` role fails without switching profiles.
+
+```js
+import { clientAddU16 } from './privacy/provider.mjs'
+
+export async function addCounters(options) {
+  const sum = await clientAddU16(options, 65535, 1)
+  if (sum !== 65536) throw Error('Unexpected counter sum')
+  return sum
+}
+```
+
+The Rust client always processes eight base-four digits, including leading zeros. It encrypts each pair under a fresh client key and keeps the corresponding key in the client process. Each job has a new random nonce, fresh ciphertext and its own dual signature. The helper verifies both signatures locally before submission. Every request uses the original network, head, signer and shared 60-second deadline.
+
+The client checks each proof and ciphertext before decrypting that digit's full sum, including its carry. It combines the verified sums locally using their positional weights and returns one integer in the range 0–131,070. For example, 65,535 plus 1 returns 65,536. No intermediate plaintext digit is returned over RPC.
+
+This operation uses eight queue entries. Allow enough free capacity for all eight, including retained results. The queue admits each job separately. A changed tip, cancellation, full queue, invalid proof or failed signature aborts the call without releasing a partial sum. Earlier completed jobs remain subject to the standard retention policy. A manual retry requires a fresh request at the current head. The server can observe the signer, request count and timing. The proofs cover separate ciphertext additions. Carry propagation is local and there is no single public proof of the combined sum.
+
 ### What is verified
 
 1. The local [client process](../privacy/src/main.rs) creates a fresh [TFHE-rs short integer](https://docs.rs/tfhe/1.9.0/tfhe/shortint/index.html) key and encrypts two integers in the range 0–3. The fixed parameter set is `V1_9_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128`. The only operation is a single native-modulus LWE addition with sufficient carry space. This circuit needs no bootstrapping. Both inputs share one client key. The client holds it in memory until the process exits.
-2. The queue verifies both signatures before admission and again on execution. The exact request contains `format, signerId, network, tip, nonce, expires, ciphertext, authorization`. The Base64 ciphertext contains two arrays of 2,049 little-endian 64-bit words. The SHA3-256 request binding covers the operation, authorized signer, chain, head, random nonce, millisecond deadline and ciphertext. The signature lifetime is at most 60 seconds. The queue keeps nonce records for at least this long while running. Restart clears the in-memory replay cache.
+2. The client verifies both signatures before submission. The queue verifies them before admission and again on execution. The exact request contains `format, signerId, network, tip, nonce, expires, ciphertext, authorization`. The Base64 ciphertext contains two arrays of 2,049 little-endian 64-bit words. The SHA3-256 request binding covers the operation, authorized signer, chain, head, random nonce, millisecond deadline and ciphertext. The signature lifetime is at most 60 seconds. The queue keeps nonce records for at least this long while running. Restart clears the in-memory replay cache.
 3. A separate prover process adds the ciphertexts and uses [Winterfell](https://docs.rs/winterfell/0.13.1/winterfell/) to prove the public coefficient relation. The [constraint system](../privacy/src/air.rs) checks that each integer difference between the sum of the input words and the corresponding output word equals either zero or 2^64. The transcript binds all input and output words and the request binding.
 4. A fresh verifier process recomputes every coefficient, checks the fixed proof profile and verifies the STARK. The verified result contains only `format, binding, output, proof`. The client repeats these checks before decrypting. The result from this example is 6. No decryption key or plaintext appears in the job, result or command arguments.
 

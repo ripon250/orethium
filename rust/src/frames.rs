@@ -103,15 +103,20 @@ const TEXT_LEN: std::ops::RangeInclusive<usize> = 5..=127;
 
 // Only substitute exact, canonical Base64. Preserve the literal bytes for
 // concatenated strings, noncanonical padding and malformed input.
-fn binary(part: &[u8]) -> Option<Vec<u8>> {
+// Wire bytes are public. Reuse one bounded allocation for all large
+// fields in a record. Only initialized decoder output can be returned.
+fn binary<'a>(part: &[u8], scratch: &'a mut Vec<u8>) -> Option<&'a [u8]> {
     if !part.len().is_multiple_of(4)
         || !(MIN_BINARY.div_ceil(3) * 4..=MAX_BINARY.div_ceil(3) * 4).contains(&part.len())
     {
         return None;
     }
-    let bytes = crate::verify::decode64(std::str::from_utf8(part).ok()?).ok()?;
-    (MIN_BINARY..=MAX_BINARY)
-        .contains(&bytes.len())
+    let decoded = part.len() / 4 * 3;
+    scratch.reserve(decoded + part.len());
+    let (raw, canonical) = scratch.spare_capacity_mut().split_at_mut(decoded);
+    let bytes = STANDARD.decode(part, raw.as_out()).ok()?;
+    ((MIN_BINARY..=MAX_BINARY).contains(&bytes.len())
+        && STANDARD.encode(bytes, canonical.as_out()) == part)
         .then_some(bytes)
 }
 
@@ -185,6 +190,7 @@ const SLOTS: usize = 16_384;
 struct Tiles<'a> {
     slots: Vec<u16>,
     blobs: Vec<&'a [u8]>,
+    used_second: bool,
 }
 
 impl<'a> Tiles<'a> {
@@ -219,7 +225,10 @@ impl<'a> Tiles<'a> {
             u16::MAX,
         );
         let mut ids = [u16::MAX; MAX_BINARY / frame_delta::TILE];
+        let mut refined = [u16::MAX; MAX_BINARY / frame_delta::TILE];
+        let extra = source.filter(|dict| choice.refine && dict.extended());
         let mut matched = 0;
+        let mut extra_matches = false;
         for (i, slot) in ids[..count].iter_mut().enumerate() {
             let pos = i * width;
             let chunk = &part[pos..pos + width];
@@ -235,6 +244,16 @@ impl<'a> Tiles<'a> {
                 *slot = found;
                 matched += 1;
             }
+            if choice.refine {
+                refined[i] = if *slot == u16::MAX
+                    && let Some(found) = extra.and_then(|dict| dict.extra_span(key, chunk, i))
+                {
+                    extra_matches = true;
+                    found
+                } else {
+                    *slot
+                };
+            }
         }
         self.blobs.resize(usize::from(id), &[]);
         self.blobs.push(part);
@@ -242,15 +261,23 @@ impl<'a> Tiles<'a> {
         let map_size = count.div_ceil(8);
         let tiled = 3 + map_size + bytes.len() - matched * (tile - 2);
         if choice.ranges
-            && matched != 0
-            && frame_runs::write(
-                &ids[..count],
+            && (matched != 0 || extra_matches)
+            && let Some(source) = source
+            && let Some(used_second) = (frame_runs::Spans {
                 bytes,
+                part,
+                local: &self.blobs,
+                source,
+            })
+            .write(
+                &ids[..count],
+                choice.refine.then_some(&refined[..count]),
                 choice.tail,
                 tiled.min(choice.threshold - 1),
                 out,
             )
         {
+            self.used_second |= used_second;
             return true;
         }
         if tiled >= choice.threshold {
@@ -352,6 +379,11 @@ fn encode<const VERSION: u8>(raw: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn delta(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
+    encode_live::<10>(raw, Some(source), true)
+}
+
+#[cfg(test)]
+pub(crate) fn build39_delta(raw: Vec<u8>, source: &Dictionary) -> Result<Vec<u8>> {
     encode_with::<10>(raw, Some(source))
 }
 
@@ -386,6 +418,14 @@ pub(crate) fn needs_source(frame: &[u8]) -> bool {
 }
 
 fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> Result<Vec<u8>> {
+    encode_live::<VERSION>(raw, source, false)
+}
+
+fn encode_live<const VERSION: u8>(
+    raw: Vec<u8>,
+    source: Option<&Dictionary>,
+    refine: bool,
+) -> Result<Vec<u8>> {
     // Reserved tag bytes cannot occur in UTF-8. Quote boundaries are just
     // cheap candidate ranges, including when a quote is escaped.
     let text = std::str::from_utf8(&raw)?;
@@ -405,6 +445,7 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
     let mut extended = false;
     let mut tails: HashMap<_, Candidates<'_>> = HashMap::new();
     let mut tiles = Tiles::default();
+    let mut scratch = Vec::new();
     let mut previous_key = None;
     let mut fields = HashMap::new();
     let mut count = 0usize;
@@ -496,7 +537,7 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
                 out.extend_from_slice(&[TEXT, part.len() as u8]);
                 out.extend_from_slice(part);
             }
-        } else if let Some(bytes) = binary(part) {
+        } else if let Some(bytes) = binary(part, &mut scratch) {
             out.extend_from_slice(&raw[last..begin]);
             let tail = if VERSION >= 4 {
                 tails
@@ -520,12 +561,13 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
             let choice = frame_runs::Choice {
                 threshold,
                 ranges: VERSION == 10 && source.is_some(),
+                refine,
                 tail: independent.or(tail),
             };
             if let Some(id) = key {
                 out.extend_from_slice(&[SOURCE_KEY, id]);
             } else if VERSION >= 6
-                && tiles.write_if_smaller(part, &bytes, count as u16, choice, &mut out, source)
+                && tiles.write_if_smaller(part, bytes, count as u16, choice, &mut out, source)
             {
                 upgraded |= out[tag] == RUNS;
             } else if let Some((id, prefix)) = independent.or(tail) {
@@ -539,7 +581,7 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
             } else {
                 out.push(BLOB);
                 out.extend_from_slice(&(bytes.len() as u16).to_be_bytes());
-                out.extend_from_slice(&bytes);
+                out.extend_from_slice(bytes);
             }
             if matches!(out[tag], TAIL | RUNS)
                 && independent.is_some_and(|(id, _)| source.is_some_and(|dict| dict.uses_extra(id)))
@@ -558,7 +600,7 @@ fn encode_with<const VERSION: u8>(raw: Vec<u8>, source: Option<&Dictionary>) -> 
         out[..V10.len()].copy_from_slice(V10);
         out.insert(V10.len(), u8::from(source.is_some()));
     }
-    if extended {
+    if extended || tiles.used_second {
         let mode = out[4];
         out[..V11.len()].copy_from_slice(V11);
         out.insert(V11.len(), mode);
@@ -915,10 +957,14 @@ mod tests {
 
     #[test]
     fn compact_fields_preserve_all_padding_forms_and_noncanonical_input() -> Result<()> {
-        for len in [128, 129, 130, 2001, 38974, 65535] {
+        let mut scratch = Vec::new();
+        for len in [128, 129, 130, 2001, 38974, 65535, 65534, 128] {
             let bytes = vec![7; len];
             let wire = BASE64.encode(&bytes);
-            assert_eq!(binary(wire.as_bytes()).as_deref(), Some(bytes.as_slice()));
+            assert_eq!(
+                binary(wire.as_bytes(), &mut scratch),
+                Some(bytes.as_slice())
+            );
         }
         let bad = [
             format!("{}AB==", "A".repeat(172)),     // Nonzero trailing bits.
@@ -928,7 +974,7 @@ mod tests {
             format!("{}A===", "A".repeat(172)),
         ];
         for value in &bad {
-            assert!(binary(value.as_bytes()).is_none());
+            assert!(binary(value.as_bytes(), &mut scratch).is_none());
         }
         let raw = serde_json::to_vec(&(bad, BASE64.encode(&[0xfc; 256])))?;
         assert_eq!(unpack(&pack(raw.clone())?, raw.len())?.as_ref(), raw);
@@ -1126,6 +1172,73 @@ mod tests {
         let mut unsupported = packed;
         unsupported[5] = 8;
         assert!(unpack_with(&unsupported, raw.len(), Some(&next)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v11_second_source_ranges_and_exact_opaque_edges() -> Result<()> {
+        let row = |byte| {
+            serde_json::json!({
+                "publicKey":BASE64.encode(&[41;2001]),
+                "signature":BASE64.encode(&vec![byte;38974]),
+            })
+        };
+        let base = std::sync::Arc::new(Dictionary::from_rows(&[row(1u8)]).unwrap());
+        let next = Dictionary::extend(&base, &[row(2u8)]).unwrap();
+        let mut bytes = vec![17; 38974];
+        bytes[39..513].fill(2);
+        bytes[544..803].fill(1);
+        bytes[1094..1473].fill(2);
+        let raw = serde_json::to_vec(&BASE64.encode(&bytes))?;
+        let prior = build39_delta(raw.clone(), &next)?;
+        let packed = delta(raw.clone(), &next)?;
+        assert_eq!(&packed[..8], &[V11, &[10, 1, b'"']].concat());
+        assert_eq!(packed[8], RUNS);
+        assert_eq!(packed[11], 3);
+        assert_eq!(&packed[12..18], &[0, 39, 2, 1, 0x80, 3]);
+        assert!(packed.len() + 800 < prior.len());
+        assert_eq!(unpack_with(&packed, raw.len(), Some(&next))?.as_ref(), raw);
+        assert!(unpack_with(&packed, raw.len(), Some(&base)).is_err());
+        assert!(unpack_with(&packed, raw.len() - 1, Some(&next)).is_err());
+        let mut bad = packed.clone();
+        bad[17] = 4;
+        assert!(unpack_with(&bad, raw.len(), Some(&next)).is_err());
+        // A secondary reference can never masquerade as a primary frame.
+        bad = packed;
+        bad.remove(4);
+        assert!(unpack_with(&bad, raw.len(), Some(&next)).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn v11_extended_ranges_keep_a_strict_size_limit() -> Result<()> {
+        let row = |byte| {
+            serde_json::json!({
+                "publicKey":BASE64.encode(&[31;2001]),
+                "signature":BASE64.encode(&vec![byte;38974]),
+            })
+        };
+        let base = std::sync::Arc::new(Dictionary::from_rows(&[row(9u8)]).unwrap());
+        let next = Dictionary::extend(&base, &[row(8u8)]).unwrap();
+        for n in [128, 192, 193, 38972, 38973, 38974, 38975, 65535] {
+            let mut bytes = vec![7; n];
+            for (i, range) in bytes.chunks_mut(96).enumerate() {
+                if i.is_multiple_of(3) {
+                    range.fill(8);
+                }
+            }
+            if n > 512 {
+                bytes[199..507].fill(9);
+            }
+            let mut alternate = bytes.clone();
+            alternate[125] ^= 1;
+            let raw = serde_json::to_vec(&[BASE64.encode(&bytes), BASE64.encode(&alternate)])?;
+            let old = build39_delta(raw.clone(), &next)?;
+            let packed = delta(raw.clone(), &next)?;
+            assert!(packed.len() <= old.len());
+            assert_eq!(unpack_with(&old, raw.len(), Some(&next))?.as_ref(), raw);
+            assert_eq!(unpack_with(&packed, raw.len(), Some(&next))?.as_ref(), raw);
+        }
         Ok(())
     }
 

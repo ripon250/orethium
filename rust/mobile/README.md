@@ -6,7 +6,7 @@ The C interface consumes a valid writable 104-byte seed, 211-byte export or 1–
 
 ## Encrypted handoff API
 
-Build 39 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
+Build 40 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
 
 1. Load the device’s own password-encrypted Suite 04 backup. Construct a JSON array containing exactly the encrypted backup and one `OTH-REQUEST-1` object. Limit the combined input to 8,192 UTF-8 bytes. Do not accept caller-selected key material in an embedded web view.
 2. Call with an empty password. Split the raw result after 64 bytes. Retain those bytes as a review token and display all remaining UTF-8 text in native controls. Verify the account, network, balance, spending policy, next nonce, memo, recipient and amount separately. An offline signer cannot check any remote state.

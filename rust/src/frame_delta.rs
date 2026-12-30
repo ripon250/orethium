@@ -22,7 +22,7 @@ pub(super) fn slot(chunk: &[u8], i: usize) -> usize {
 
 pub(crate) struct Dictionary {
     values: Vec<Arc<[u8]>>,
-    slots: Arc<[u16]>,
+    slots: Box<[u16]>,
     primary: Option<Arc<Self>>,
 }
 
@@ -36,7 +36,7 @@ impl Dictionary {
             return None;
         }
         let mut slots = vec![u16::MAX; SLOTS];
-        let values = Self::values(rows, Some(&mut slots))?;
+        let values = Self::values(rows, 0, &mut slots)?;
         Some(Self {
             values,
             slots: slots.into(),
@@ -44,7 +44,7 @@ impl Dictionary {
         })
     }
 
-    fn values(rows: &[Value], mut slots: Option<&mut [u16]>) -> Option<Vec<Arc<[u8]>>> {
+    fn values(rows: &[Value], start: usize, slots: &mut [u16]) -> Option<Vec<Arc<[u8]>>> {
         let mut values: Vec<Arc<[u8]>> = Vec::with_capacity(rows.len() * 2);
         for tx in rows {
             for (field, size) in [("publicKey", KEY), ("signature", SIG)] {
@@ -62,11 +62,9 @@ impl Dictionary {
                         continue;
                     }
                 }
-                if let Some(slots) = slots.as_deref_mut() {
-                    let id = BASE | values.len() as u16;
-                    for (i, span) in part.as_chunks::<WIDTH>().0.iter().enumerate() {
-                        slots[slot(span, i)] = id;
-                    }
+                let id = BASE | (start + values.len()) as u16;
+                for (i, span) in part.as_chunks::<WIDTH>().0.iter().enumerate() {
+                    slots[slot(span, i)] = id;
                 }
                 values.push(part.into());
             }
@@ -87,19 +85,21 @@ impl Dictionary {
     }
 
     // One dependent source can augment the independent one. No recursion.
-    // Retain the original direct-mapped span table so old streams and all
-    // previously available spans stay exact. Only suffix lookups grow.
+    // Keep both indices separate. Primary tile references and legacy frames
+    // use the same IDs as before. The second table costs 128 KiB per active
+    // journal dictionary and is built only once per source window.
     pub(crate) fn extend(base: &Arc<Self>, rows: &[Value]) -> Option<Self> {
         if base.extended() || !(1..=MAX_ROWS).contains(&rows.len()) {
             return None;
         }
-        let second = Self::values(rows, None)?;
+        let mut slots = vec![u16::MAX; SLOTS];
+        let second = Self::values(rows, base.values.len(), &mut slots)?;
         let mut values = Vec::with_capacity(base.values.len() + second.len());
         values.extend(base.values.iter().cloned());
         values.extend(second);
         Some(Self {
             values,
-            slots: base.slots.clone(),
+            slots: slots.into(),
             primary: Some(base.clone()),
         })
     }
@@ -116,7 +116,7 @@ impl Dictionary {
         if part.len() != base64_simd::STANDARD.encoded_length(KEY) {
             return None;
         }
-        let id = self.slots[slot(part, 0)].checked_sub(BASE)?;
+        let id = self.primary().slots[slot(part, 0)].checked_sub(BASE)?;
         let index = u8::try_from(id / 2).ok()?;
         (self.key(index)? == part).then_some(index)
     }
@@ -182,7 +182,13 @@ impl Dictionary {
     }
 
     pub(super) fn find_span(&self, key: usize, span: &[u8], i: usize) -> Option<u16> {
-        let id = self.slots[key];
+        let id = self.primary().slots[key];
         (self.span(id, i)? == span).then_some(id)
+    }
+
+    // Secondary IDs may appear only inside a V11 range or suffix.
+    pub(super) fn extra_span(&self, key: usize, span: &[u8], i: usize) -> Option<u16> {
+        let id = self.slots[key];
+        (self.uses_extra(id) && self.span(id, i)? == span).then_some(id)
     }
 }

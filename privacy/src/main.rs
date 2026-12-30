@@ -124,16 +124,13 @@ fn send(value: Value) -> Result<()> {
         .map_err(|_| "Output failed")
 }
 
-// One local session. Both ciphertexts are freshly randomized by TFHE-rs
-// with the same client key. The result stays on the client side.
-fn client() -> Result<()> {
-    let [x, y] = receive()?;
-    let small = |v: &Value| {
-        v.as_u64()
-            .filter(|&n| n < PARAMS.message_modulus.0)
-            .ok_or("Expected two-bit integer")
-    };
-    let (x, y) = (small(&x)?, small(&y)?);
+// Each pair gets its own ephemeral key. A remote job never receives the
+// plaintext, a client key, or an intermediate decrypted digit.
+fn add_digit(
+    x: u64,
+    y: u64,
+    exchange: &mut impl FnMut(&Value) -> Result<[Value; 3]>,
+) -> Result<u64> {
     let key = ClientKey::new(PARAMS);
     let mut left = key.encrypt(x);
     let right = key.encrypt(y);
@@ -141,15 +138,60 @@ fn client() -> Result<()> {
         return Err("Unexpected TFHE profile");
     }
     let input = Value::String(encode(&[left.ct.as_ref(), right.ct.as_ref()].concat()));
-    send(input.clone())?;
-    let [binding, result, proof] = receive()?;
+    let [binding, result, proof] = exchange(&input)?;
     let sum = check(&binding, &input, &result, &proof)?;
     left.ct.as_mut().copy_from_slice(&sum);
     let clear = key.decrypt_message_and_carry(&left);
     if clear != x + y {
         return Err("Client result mismatch");
     }
-    send(json!(clear))
+    Ok(clear)
+}
+
+#[derive(Clone, Copy)]
+enum Width {
+    TwoBits,
+    Unsigned16,
+}
+
+// Radix-4 decomposition keeps every encrypted job identical to ADD-1.
+// Each decrypted digit sum includes its carry (0..=6). Weighting those
+// full sums propagates carries locally, including the seventeenth bit.
+fn add_checked(
+    [x, y]: [Value; 2],
+    width: Width,
+    mut exchange: impl FnMut(&Value) -> Result<[Value; 3]>,
+) -> Result<u64> {
+    const RADIX: u64 = 4;
+    const _: () = assert!(PARAMS.message_modulus.0 == RADIX);
+    let digits = match width {
+        Width::TwoBits => 1,
+        Width::Unsigned16 => 8,
+    };
+    let parse = |v: Value| {
+        v.as_u64()
+            .filter(|&n| n < RADIX.pow(digits))
+            .ok_or("Input outside profile")
+    };
+    let (x, y) = (parse(x)?, parse(y)?);
+    let mut total = 0;
+    for i in 0..digits {
+        let weight = RADIX.pow(i);
+        let digit = add_digit(x / weight % RADIX, y / weight % RADIX, &mut exchange)?;
+        total += digit * weight;
+    }
+    if total != x + y {
+        return Err("Client sum mismatch");
+    }
+    Ok(total)
+}
+
+fn client(width: Width) -> Result<()> {
+    let total = add_checked(receive()?, width, |input| {
+        send(input.clone())?;
+        receive()
+    })?;
+    send(json!(total))
 }
 
 fn run() -> Result<()> {
@@ -157,7 +199,8 @@ fn run() -> Result<()> {
         return Err("Expected one role");
     }
     match std::env::args().nth(1).as_deref() {
-        Some("client") => client(),
+        Some("client") => client(Width::TwoBits),
+        Some("client-u16") => client(Width::Unsigned16),
         Some("prove") => {
             let [binding, input] = receive()?;
             send(prove(&binding, &input)?)
@@ -233,5 +276,50 @@ mod tests {
         assert!(words(&json!("AQ=="), WORDS).is_err());
         assert!(bytes(&json!("AB=="), 1).is_err());
         assert!(bytes(&json!("AQI="), 1).is_err());
+    }
+
+    #[test]
+    fn wide_client_verifies_every_digit_and_propagates_carries() {
+        for (x, y) in [(0, 0), (255, 1), (65535, 1), (65535, 65535), (43210, 12345)] {
+            let mut rounds = 0;
+            let sum = add_checked([json!(x), json!(y)], Width::Unsigned16, |input| {
+                rounds += 1;
+                let binding = json!(STANDARD.encode([rounds; 32]));
+                let [output, proof] = serde_json::from_value(prove(&binding, input)?).unwrap();
+                Ok([binding, output, proof])
+            });
+            assert_eq!(sum, Ok(x + y));
+            assert_eq!(rounds, 8);
+        }
+    }
+
+    #[test]
+    fn wide_client_rejects_out_of_range_or_replaced_digit() {
+        for invalid in [
+            json!(-1),
+            json!(65536),
+            json!(1.25),
+            json!("0"),
+            Value::Null,
+        ] {
+            for pair in [[invalid.clone(), json!(0)], [json!(0), invalid]] {
+                assert!(add_checked(pair, Width::Unsigned16, |_| panic!("dispatched")).is_err());
+            }
+        }
+        let mut first = None;
+        let mut rounds = 0;
+        let sum = add_checked([json!(0), json!(0)], Width::Unsigned16, |input| {
+            rounds += 1;
+            if let Some(previous) = first.take() {
+                return Ok(previous);
+            }
+            let binding = json!(STANDARD.encode([1u8; 32]));
+            let [output, proof] = serde_json::from_value(prove(&binding, input)?).unwrap();
+            let response = [binding, output, proof];
+            first = Some(response.clone());
+            Ok(response)
+        });
+        assert!(sum.is_err());
+        assert_eq!(rounds, 2);
     }
 }

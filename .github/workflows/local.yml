@@ -87,3 +87,5 @@ jobs:
       - run: cargo test --release --manifest-path privacy/Cargo.toml --locked
       - run: cargo build --release --manifest-path privacy/Cargo.toml --locked
       - run: OTH_PRIVATE_ADD="$PWD/privacy/target/release/orethium-private-add" node --test --test-concurrency=1 privacy/provider.test.mjs test/blind-jobs.test.mjs
+      - run: cargo build --release --locked --manifest-path rust/Cargo.toml --bin oth
+      - run: node rust/proof-check.mjs rust/target/release/oth privacy/target/release/orethium-private-add

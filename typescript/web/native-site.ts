@@ -52,7 +52,7 @@ const navigation=pages.map(([path,title,name])=>'<a class="'+(path===route?'on':
 element('header').innerHTML='<div class="wrap top"><a class="brand" href="/"><span class="logo-art"><img src="/assets/oth.png" width="32" height="32" alt=""></span><span>Ore<span>thium</span></span></a><nav class="native-links">'+navigation+'</nav><div class="right">'+motionButton()+'<a class="btn primary compact" href="/wallet">Wallet</a></div></div>';
 if(route==='/'){
   element('opening').innerHTML=`<section class="hero">${atmosphere(true)}<div class="heroText">
-  <div class="overline"><span class="badge"><i></i><span id="pin">Checking</span></span><i></i> Local Devnet · Build 39</div>
+  <div class="overline"><span class="badge"><i></i><span id="pin">Checking</span></span><i></i> Local Devnet · Build 40</div>
   <h1>Orethium<br><span>Layer one.</span></h1>
   <p>Mine OTH, create tokens and send payments<br class="large"> with post-quantum signatures.</p>
   <div class="actions"><a class="btn primary" href="/wallet">${icon('wallet',17)}Open wallet</a><a class="btn" href="/explorer">${icon('scan',17)}Explorer</a><a class="btn" href="/faucet">${icon('droplet',17)}Faucet</a></div>

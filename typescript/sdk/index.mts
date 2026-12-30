@@ -34,13 +34,13 @@ function validMemo(memo:unknown){
   return typeof memo==='string'&&memo.length<=120&&memo.isWellFormed()&&
     (memo===''||(memo.trim().length>0&&!/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(memo)));
 }
-function transferPlan(signer:Pick<API.Wallet,'publicKey'|'address'>,network:string,first:number,payments:readonly API.Transfer04[]){
+function transferPlan(signer:Pick<API.Wallet,'publicKey'|'address'>,network:string,first:number,payments:readonly API.Transfer04[],limit=48){
   if(keyVersion(signer.publicKey)!==4||addressFromPublicKey(signer.publicKey)!==signer.address)
     throw Error('Expected a matching Suite 04 wallet');
   if(typeof network!=='string'||!/^[a-f0-9]{64}$/.test(network))throw Error('Expected a network pin');
-  if(!Array.isArray(payments)||payments.length<1||payments.length>48||
+  if(!Array.isArray(payments)||payments.length<1||payments.length>limit||
     !Number.isSafeInteger(first)||first<1||first>Number.MAX_SAFE_INTEGER-(payments.length-1))
-    throw Error('Expected 1 to 48 transfers with consecutive positive nonces');
+    throw Error('Expected 1 to '+limit+' transfers with consecutive positive nonces');
   let remaining=SUPPLY;
   return Array.from(payments,(row:API.Transfer04,index)=>{
     if(!row||Object.getPrototypeOf(row)!==Object.prototype||
@@ -59,6 +59,15 @@ export async function signTransfers04(wallet:API.Wallet,network:string,firstNonc
   const signer={address:wallet.address,publicKey:wallet.publicKey,privateKey:wallet.privateKey};
   const plan=transferPlan(signer,network,firstNonce,payments);
   return signBatch(plan.map(({nonce,action})=>({wallet:signer,nonce,action})));
+}
+// Opt-in dense blocks. Capture all intents before dispatch. A refusal never
+// sends a prefix or returns an incomplete set of signed transactions.
+export async function signDenseTransfers04(wallet:API.Wallet,network:string,firstNonce:number,payments:readonly API.Transfer04[]):Promise<API.Tx[]>{
+  const signer={address:wallet.address,publicKey:wallet.publicKey,privateKey:wallet.privateKey};
+  const plan=transferPlan(signer,network,firstNonce,payments,56);
+  const rows=await signBatch(plan.map(({nonce,action})=>({wallet:signer,nonce,action})));
+  if(Buffer.byteLength(JSON.stringify(rows))>3*1024*1024)throw Error('Signed transfers exceed the block byte limit');
+  return rows;
 }
 // External devices must reconstruct and display the canonical intent. Never
 // request a private key, accept a replacement transaction or trust a device ID.

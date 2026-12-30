@@ -139,7 +139,7 @@ fn verify_trial(
         .as_u64()
         .ok_or("Missing trial expiry")?;
     if context["format"] != "OTH-FIELD-1"
-        || context["build"] != 39
+        || context["build"] != 40
         || context["manifestSHA256"] != manifest
         || !["challenge", "network", "prevHash"]
             .iter()

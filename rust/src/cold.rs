@@ -957,7 +957,7 @@ fn produce(
         stats.report(&mut report, hot);
     }
     if let Some(limit) = segment_limit {
-        report["format"] = json!("OTH-STORAGE-39");
+        report["format"] = json!("OTH-STORAGE-40");
         report["segmentLimitBytes"] = json!(limit.to_string());
         report["commitBytes"] = json!(hot.to_string());
         report["addedBytes"] = json!(

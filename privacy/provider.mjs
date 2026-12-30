@@ -56,7 +56,9 @@ function pinned(binary, sha256) {
 }
 
 async function invoke(binary, sha256, role, args, signal, exchange) {
-  ensure(!signal?.aborted && ['client', 'prove', 'verify'].includes(role));
+  ensure(!signal?.aborted && ['client', 'client-u16', 'prove', 'verify'].includes(role));
+  const rounds = role === 'client-u16' ? 8 : role === 'client' ? 1 : 0;
+  ensure((rounds > 0) === (typeof exchange === 'function'));
   const child = spawn(pinned(binary, sha256), [role], {
     shell: false, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
     env: process.platform === 'win32' ? { SystemRoot: process.env.SystemRoot } : {},
@@ -66,6 +68,8 @@ async function invoke(binary, sha256, role, args, signal, exchange) {
     child.once('error', () => resolve(false));
     child.once('close', (code) => resolve(code === 0));
   });
+  const session = new AbortController();
+  void exit.then(() => session.abort());
   child.stdin.on('error', () => child.kill());
   try {
     child.stdin.write(JSON.stringify(args) + '\n');
@@ -78,17 +82,18 @@ async function invoke(binary, sha256, role, args, signal, exchange) {
       ensure(buffer.indexOf('\n') === buffer.length - 1);
       value = JSON.parse(buffer);
       buffer = '';
-      if (exchange && lines === 0) {
+      if (lines < rounds) {
         const response = await Promise.race([
-          exchange(value),
+          exchange(value, session.signal),
           exit.then(() => { throw Error('Private addition client ended'); }),
         ]);
-        child.stdin.end(JSON.stringify(response) + '\n');
+        child.stdin.write(JSON.stringify(response) + '\n');
+        if (lines + 1 === rounds) child.stdin.end();
       }
       lines++;
-      ensure(lines <= (exchange ? 2 : 1));
+      ensure(lines <= rounds + 1);
     }
-    ensure(buffer === '' && lines === (exchange ? 2 : 1) && await exit && !signal?.aborted);
+    ensure(buffer === '' && lines === rounds + 1 && await exit && !signal?.aborted);
     return value;
   } finally {
     child.kill();
@@ -133,20 +138,28 @@ export function privateAddition({ binary, sha256, publicKey }) {
 /** Adapter for the existing local Orethium SDK. The input is a signed,
  * encrypted job. Never pass a signing handle or decryption key to this API. */
 export function submitWith(client) {
-  return async (job) => {
+  /** @param {{signerId: string, expires: number}} job
+   * @param {AbortSignal} [signal] */
+  return async (job, signal) => {
+    const fresh = () => !signal?.aborted && Date.now() < job.expires;
+    ensure(fresh());
     const caps = await client.rpc('orethium_blindProofCapabilities');
     ensure(caps.configured === true && caps.format === profile && caps.signerId === job.signerId);
-    ensure(caps.externalDelegation === false && caps.ledgerWrites === false);
+    ensure(caps.externalDelegation === false && caps.ledgerWrites === false && fresh());
     const { jobId } = await client.rpc('orethium_submitBlindProofJob', job);
     ensure(digestField(jobId));
     const request = { jobId };
     try {
-      while (Date.now() < job.expires) {
+      while (fresh()) {
         const status = await client.rpc('orethium_getBlindProofJob', request);
-        ensure(status.jobId === jobId);
-        if (status.status === 'verified') return await client.rpc('orethium_getBlindProofResult', request);
+        ensure(status.jobId === jobId && fresh());
+        if (status.status === 'verified') {
+          const result = await client.rpc('orethium_getBlindProofResult', request);
+          ensure(fresh());
+          return result;
+        }
         ensure(['queued', 'running', 'verifying'].includes(status.status));
-        await pause(100);
+        await pause(100, undefined, { signal });
       }
       throw Error('Private addition expired');
     } catch (error) {
@@ -156,25 +169,41 @@ export function submitWith(client) {
   };
 }
 
-/** Only run this in the trusted client's process. submit receives ciphertexts. */
-export async function clientAdd({ binary, sha256, network, tip, publicKey, sign, submit }, left, right) {
-  ensure([left, right].every((v) => Number.isSafeInteger(v) && v >= 0 && v < 4));
+async function compute({ binary, sha256, network, tip, publicKey, sign, submit }, left, right, role) {
+  const limit = role === 'client-u16' ? 65536 : 4;
+  ensure([left, right].every((v) => Number.isSafeInteger(v) && v >= 0 && v < limit));
   ensure(digestField(network) && digestField(tip));
-  const { signerId } = identity(publicKey);
-  const result = await invoke(binary, sha256, 'client', [left, right], undefined, async (ciphertext) => {
+  const { signerId, verifier } = identity(publicKey);
+  // A single deadline, signer and pinned tip apply to all digits. Never
+  // retry a partial sum against a later tip or extend the signing window.
+  const expires = Date.now() + 60_000;
+  const result = await invoke(binary, sha256, role, [left, right], undefined, async (ciphertext, signal) => {
+    ensure(!signal.aborted && Date.now() < expires);
     ciphertexts(ciphertext);
     const job = Object.freeze({
       format: profile, signerId, network, tip, ciphertext,
-      nonce: randomBytes(32).toString('hex'), expires: Date.now() + 60_000,
+      nonce: randomBytes(32).toString('hex'), expires,
     });
     const authorization = await sign(message(job));
-    decode(authorization, signatureSize(FAST));
-    const result = await submit(Object.freeze({ ...job, authorization }));
+    ensure(await verifier.verifyAsync(message(job), decode(authorization, signatureSize(FAST))));
+    ensure(!signal.aborted && Date.now() < expires);
+    const result = await submit(Object.freeze({ ...job, authorization }), signal);
     const id = binding(job);
     checkResult(result, id);
-    ensure(Date.now() < job.expires);
+    ensure(!signal.aborted && Date.now() < expires);
     return [id, result.output, result.proof];
   });
-  ensure(result === left + right);
+  ensure(Date.now() < expires && result === left + right);
   return result;
+}
+
+/** Only run this in the trusted client's process. submit receives ciphertexts. */
+export function clientAdd(options, left, right) {
+  return compute(options, left, right, 'client');
+}
+
+/** Eight authenticated ADD-1 jobs. The trusted client checks every digit
+ * proof and propagates carries locally before releasing a 17-bit sum. */
+export function clientAddU16(options, left, right) {
+  return compute(options, left, right, 'client-u16');
 }

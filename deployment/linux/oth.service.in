@@ -1,0 +1,30 @@
+[Unit]
+Description=Orethium private Devnet %i
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=oth-%i
+Group=oth-%i
+WorkingDirectory=/opt/orethium
+EnvironmentFile=/etc/orethium/%i.env
+ExecStart=/opt/orethium/run-role %i
+Restart=on-failure
+RestartSec=12
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictSUIDSGID=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

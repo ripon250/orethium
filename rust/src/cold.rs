@@ -219,14 +219,7 @@ fn new_private(path: &Path) -> std::io::Result<File> {
     options.open(path)
 }
 
-// A maintenance pass owns the stopped, locked journal. Stream original bytes
-// in order regardless of prior placement. No decoded object is reserialized.
-fn walk(
-    log: &mut Log,
-    first: &[u8],
-    mut write: impl FnMut(u64, &[u8], &[u8; 32]) -> Result<()>,
-) -> Result<()> {
-    let last = log.cursor();
+fn rewind(log: &mut Log, first: &[u8]) -> Result<()> {
     log.file.rewind()?;
     let mut header = vec![0; first.len()];
     log.file.read_exact(&mut header)?;
@@ -239,6 +232,41 @@ fn walk(
         cold.seek(log.offset)?;
         log.file.seek(SeekFrom::Start(cold.hot_start))?;
     }
+    Ok(())
+}
+
+// Prove recoverability against the locked source without writing a second
+// complete journal. Compare every logical frame in order, including checksums
+// and trailing length, after an independent replay of the prepared output.
+fn compare(source: &mut Log, copy: &mut Log, first: &[u8]) -> Result<()> {
+    let tip = copy.cursor();
+    rewind(copy, first)?;
+    walk(source, first, |offset, bytes, sum| {
+        if copy.offset != offset {
+            return Err("Restore offset changed".into());
+        }
+        let (other, checksum) = copy.raw_frame()?.ok_or("Truncated restore candidate")?;
+        if other != bytes || checksum != *sum {
+            return Err("Restored journal bytes differ".into());
+        }
+        Ok(())
+    })?;
+    if copy.offset != tip.offset || copy.checksum != tip.checksum || copy.raw_frame()?.is_some() {
+        return Err("Unexpected restore length or checkpoint".into());
+    }
+    usage(copy)?;
+    Ok(())
+}
+
+// A maintenance pass owns the stopped, locked journal. Stream original bytes
+// in order regardless of prior placement. No decoded object is reserialized.
+fn walk(
+    log: &mut Log,
+    first: &[u8],
+    mut write: impl FnMut(u64, &[u8], &[u8; 32]) -> Result<()>,
+) -> Result<()> {
+    let last = log.cursor();
+    rewind(log, first)?;
     while log.offset < last.offset {
         let offset = log.offset;
         let (bytes, sum) = log.raw_frame()?.ok_or("Truncated maintenance source")?;
@@ -363,6 +391,126 @@ pub(super) fn prepare_retained(
     produce(journal, dir, cfg, pin, output, Layout::Retained(root, keep))
 }
 
+// An automatic pass always authenticates and locks the original first.
+// The plan is informational. Staging recomputes the cutoff from the current
+// verified chain and refuses stale pins or unsafe journal states.
+fn ready(journal: &Journal, cfg: &Enrollment, pin: &str) -> Result<super::Progress> {
+    let head = journal.progress()?;
+    if journal.pin()? != pin
+        || head.height == 0
+        || journal.pending().is_some()
+        || journal.permit().is_some()
+        || !journal.active(cfg)?
+    {
+        return Err("Require the exact trusted pin of a stopped, finalized active seat".into());
+    }
+    Ok(head)
+}
+
+pub(super) fn automatic(
+    journal: Journal,
+    dir: &Path,
+    cfg: &Enrollment,
+    pin: &str,
+    budget: u64,
+    minimum: u64,
+    stage: Option<(&Path, &Path)>,
+) -> Result<Value> {
+    if budget == 0 || minimum == 0 {
+        return Err("Require positive active byte budget and block floor".into());
+    }
+    let head = ready(&journal, cfg, pin)?;
+    let seat = journal.seat;
+    let total = journal.validated_length();
+    let active = journal.log.file.metadata()?.len();
+    let prefix = journal.log.cold.as_ref().map_or(0, |p| p.end);
+    let already = journal.blocks.partition_point(|b| b.end <= prefix);
+    let kept = head
+        .height
+        .checked_sub(already as u64)
+        .ok_or("Inconsistent block count")?;
+    let marker = (header(seat, &cfg.identity_pin(dir, seat)?).len() + EXTRA + GUARD) as u64;
+    let remaining = |end: u64| total - end + marker;
+    let least = head
+        .height
+        .checked_sub(minimum)
+        .and_then(|n| n.checked_sub(1))
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| journal.blocks.get(i))
+        .map_or(total, |b| remaining(b.end));
+    let status = if minimum > head.height {
+        "too-few-blocks"
+    } else if kept < minimum {
+        "window-too-short"
+    } else if active <= budget {
+        "within-budget"
+    } else if least > budget {
+        "insufficient-budget"
+    } else {
+        "ready"
+    };
+    let mut result = json!({
+        "format":"OTH-RETENTION-36","seat":seat,"suite":4,"head":head,
+        "journalPin":pin,"journalBytes":total.to_string(),"activeBytes":active.to_string(),
+        "budgetBytes":budget.to_string(),"minimumBlocks":minimum,"minimumHotBytes":least.to_string(),
+        "status":status,"hotBytes":active.to_string(),"keepBlocks":kept,"archiveHeight":already,
+        "archivePin":journal.log.cold.as_ref().map(|p| HEXLOWER.encode(&p.pin)),
+        "staged":false,"installed":false,"restoreVerified":false,"publicLaunch":false
+    });
+    if status != "ready" {
+        return Ok(result);
+    }
+
+    // Earliest feasible finalized boundary retains the most recent history.
+    // Each height index covers all record headers, checksums and reservations.
+    let index = journal
+        .blocks
+        .partition_point(|b| remaining(b.end) > budget);
+    let cut = journal
+        .blocks
+        .get(index)
+        .ok_or("No safe archive boundary")?;
+    let height = index as u64 + 1;
+    let keep = head
+        .height
+        .checked_sub(height)
+        .ok_or("Invalid archive height")?;
+    let bytes = remaining(cut.end);
+    if keep < minimum || index < already || bytes > budget || bytes >= active {
+        return Err("Inconsistent automatic retention plan".into());
+    }
+    let archive_pin = HEXLOWER.encode(&cut.digest);
+    result["archiveHeight"] = json!(height);
+    result["archivePin"] = json!(archive_pin);
+    result["keepBlocks"] = json!(keep);
+    result["hotBytes"] = json!(bytes.to_string());
+    if let Some((output, root)) = stage {
+        let staged = prepare_retained(journal, dir, cfg, pin, output, root, keep)?;
+        if staged["archivePin"] != archive_pin
+            || staged["hotBytes"] != result["hotBytes"]
+            || staged["restoreVerified"] != true
+        {
+            return Err("Automatic staging disagrees with verified plan".into());
+        }
+        for field in [
+            "coldBytes",
+            "coldIndexBytes",
+            "newIndexBytes",
+            "newObjectBytes",
+            "reusedObjectBytes",
+            "objectsWritten",
+            "objectsReused",
+            "addedBytes",
+        ] {
+            result[field] = staged[field].clone();
+        }
+        result["staged"] = json!(true);
+        result["status"] = json!("staged");
+        result["restoreVerified"] = json!(true);
+    }
+    Ok(result)
+}
+
 fn produce(
     mut journal: Journal,
     dir: &Path,
@@ -372,22 +520,14 @@ fn produce(
     layout: Layout<'_>,
 ) -> Result<Value> {
     let seat = journal.seat;
-    let head = journal.progress()?;
+    let head = ready(&journal, cfg, pin)?;
     let bytes = journal.validated_length();
-    if journal.pin()? != pin
-        || head.height == 0
-        || journal.pending().is_some()
-        || journal.permit().is_some()
-        || !journal.active(cfg)?
-    {
-        return Err("Require the exact trusted pin of a stopped, finalized active seat".into());
-    }
     unused(output)?;
     let first = header(seat, &cfg.identity_pin(dir, seat)?);
     // Independently replay the staged output while holding the source lock.
     // Failure leaves new output in quarantine and never alters the active file.
-    let verify = |path: &Path, root: Option<&Path>| -> Result<()> {
-        let copy = Journal::replay(dir, seat, cfg, Some(pin), path, root)?;
+    let verify = |source: &mut Log, path: &Path, root: Option<&Path>| -> Result<()> {
+        let mut copy = Journal::replay(dir, seat, cfg, Some(pin), path, root)?;
         if copy.pin()? != pin
             || copy.validated_length() != bytes
             || serde_json::to_value(copy.progress()?)? != serde_json::to_value(&head)?
@@ -396,7 +536,7 @@ fn produce(
         {
             return Err("Staged journal changed during verification".into());
         }
-        Ok(())
+        compare(source, &mut copy.log, &first)
     };
     let mut stats = None;
     let mut retained = None;
@@ -440,7 +580,7 @@ fn produce(
             }
             unused(&path)?;
             flatten(&mut journal.log, &first, &path)?;
-            verify(&path, None)?;
+            verify(&mut journal.log, &path, None)?;
             Some(root)
         }
         Layout::Shared(root) => {
@@ -458,28 +598,28 @@ fn produce(
         }
         Layout::Restore if journal.log.cold.is_some() => {
             flatten(&mut journal.log, &first, output)?;
-            verify(output, None)?;
+            verify(&mut journal.log, output, None)?;
             None
         }
         Layout::Restore => return Err("Expected a tiered journal to restore".into()),
     };
     let hot = if let Some((hot, _, _, _)) = retained {
-        verify(output, root)?;
+        verify(&mut journal.log, output, root)?;
         hot
     } else if let Some(root) = root {
-        let mut marker = first;
+        let mut marker = first.clone();
         marker.extend_from_slice(if stats.is_some() { SHARED } else { MAGIC });
         marker.extend_from_slice(&bytes.to_be_bytes());
         marker.extend_from_slice(&journal.log.checksum);
         vault::create(output, &marker)?;
-        verify(output, Some(root))?;
+        verify(&mut journal.log, output, Some(root))?;
         marker.len() as u64
     } else {
         bytes
     };
     let mut report = json!({
         "format":"OTH-STORAGE-32", "seat":seat, "journalPin":pin,
-        "head":head, "suite":4, "publicLaunch":false, "installed":false,
+        "head":head, "suite":4, "publicLaunch":false, "installed":false, "restoreVerified":true,
         "journalBytes":bytes.to_string(), "hotBytes":hot.to_string(),
         "coldBytes":if root.is_some() {bytes} else {0}.to_string(),
     });
@@ -496,15 +636,45 @@ fn produce(
     Ok(report)
 }
 
+fn positive(value: &str) -> Result<u64> {
+    let n = value.parse::<u64>()?;
+    if n == 0 || n.to_string() != value {
+        return Err("Expected a canonical positive integer".into());
+    }
+    Ok(n)
+}
+
+fn authenticated(dir: &Path, commitment: &str, pin: &str) -> Result<(Enrollment, Journal)> {
+    if !crate::valid_hash(pin) {
+        return Err("Missing trusted journal checkpoint".into());
+    }
+    let cfg = Enrollment::load(dir, commitment)?;
+    let seat = vault::open(dir, &cfg, &vault::read_password()?)?.id;
+    regular(&dir.join("votes.oth"))?;
+    let journal = Journal::open(dir, seat, &cfg)?;
+    Ok((cfg, journal))
+}
+
 pub fn storage(args: &[String]) -> Result<()> {
+    if let [op, dir, cfg, pin, budget, minimum, extra @ ..] = args
+        && matches!(op.as_str(), "auto-plan" | "auto-stage")
+    {
+        let stage = match (op.as_str(), extra) {
+            ("auto-plan", []) => None,
+            ("auto-stage", [output, root]) => Some((Path::new(output), Path::new(root))),
+            _ => return Err("Invalid automatic retention arguments".into()),
+        };
+        let (budget, minimum) = (positive(budget)?, positive(minimum)?);
+        let dir = Path::new(dir);
+        let (cfg, journal) = authenticated(dir, cfg, pin)?;
+        let report = automatic(journal, dir, &cfg, pin, budget, minimum, stage)?;
+        println!("{report}");
+        return Ok(());
+    }
     let mut count = None;
     let (seat_dir, commitment, pin, output, root) = match args {
         [op, dir, cfg, pin, dest, root, keep] if op == "retain" => {
-            let n = keep.parse::<u64>()?;
-            if n == 0 || n.to_string() != *keep {
-                return Err("Expected positive retained block count".into());
-            }
-            count = Some(n);
+            count = Some(positive(keep)?);
             (dir, cfg, pin, dest, Some(Path::new(root)))
         }
         [op, dir, cfg, pin, dest, root] if op == "stage" || op == "share" => {
@@ -517,14 +687,8 @@ pub fn storage(args: &[String]) -> Result<()> {
             );
         }
     };
-    if !crate::valid_hash(pin) {
-        return Err("Missing trusted journal checkpoint".into());
-    }
     let dir = Path::new(seat_dir);
-    let cfg = Enrollment::load(dir, commitment)?;
-    let seat = vault::open(dir, &cfg, &vault::read_password()?)?.id;
-    regular(&dir.join("votes.oth"))?;
-    let journal = Journal::open(dir, seat, &cfg)?;
+    let (cfg, journal) = authenticated(dir, commitment, pin)?;
     let result = if let Some(keep) = count {
         prepare_retained(
             journal,

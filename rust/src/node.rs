@@ -174,6 +174,40 @@ fn forward_frame(txs: &[Value]) -> Result<PeerFrame> {
     })
 }
 
+// Only a completed, ordinary Forward can omit its duplicated array. All
+// votes, commitments and metadata still travel on the authenticated link.
+// A Commit, seal fallback, block sync, handoff or recovery always sends
+// the original payload, even on a connection that supports this encoding.
+fn compact_forward_reply(result: &mut Value) -> Result<()> {
+    if result.get("handoff").is_some()
+        || result["votes"].as_array().is_none_or(Vec::is_empty)
+        || result["txs"].as_array().is_none_or(Vec::is_empty)
+    {
+        return Err("Expected a completed forwarded block".into());
+    }
+    result
+        .as_object_mut()
+        .ok_or("Invalid forward result")?
+        .remove("txs");
+    Ok(())
+}
+
+// Reconstruct solely from the original signed request. Never take the
+// omitted rows from a network cache or replace a field sent by the peer.
+// The normal journal verification and exact local receipt comparison below
+// are mandatory for both encodings.
+fn restore_forward_reply(reply: &mut Value, txs: Vec<Value>) -> Result<()> {
+    if txs.is_empty()
+        || reply.get("txs").is_some()
+        || reply.get("handoff").is_some()
+        || reply["votes"].as_array().is_none_or(Vec::is_empty)
+    {
+        return Err("Invalid compact forward receipt".into());
+    }
+    reply["txs"] = Value::Array(txs);
+    Ok(())
+}
+
 // A forwarded proposal is complete only after the local journal has verified
 // the exact receipt. Keep just the transport for participants whose signatures
 // are present in that local certificate. Never carry their head into a new round.
@@ -569,9 +603,13 @@ impl Seat {
             return Err("Unenrolled operator source IP".into());
         }
         for _ in 0..crate::mesh::MAX_REQUESTS {
-            let request = link.receive()?;
-            let reply = match self.dispatch(link.peer(), serde_json::from_value(request)?) {
-                Ok(result) => {
+            let call = serde_json::from_value(link.receive()?)?;
+            let compact = link.compact_return() && matches!(&call, Call::Forward { .. });
+            let reply = match self.dispatch(link.peer(), call) {
+                Ok(mut result) => {
+                    if compact {
+                        compact_forward_reply(&mut result)?;
+                    }
                     let mut reply = serde_json::Map::new();
                     reply.insert("result".into(), result);
                     Value::Object(reply)
@@ -669,8 +707,10 @@ impl Seat {
             };
             lead.channel.send_frame(&job)?;
             drop(job);
-            let certificate = reply(&mut lead.channel)?;
-            if (!recovering && certificate["txs"].as_array() != Some(&txs))
+            let mut certificate = reply(&mut lead.channel)?;
+            if !recovering && target.is_none() && lead.channel.compact_return() {
+                restore_forward_reply(&mut certificate, txs)?;
+            } else if (!recovering && certificate["txs"].as_array() != Some(&txs))
                 || target
                     .as_ref()
                     .is_some_and(|pin| certificate["handoff"]["commitment"] != *pin)
@@ -1335,6 +1375,44 @@ mod compact_tests {
             let mut invalid = vote.clone();
             invalid["signature"] = json!(BASE64.encode(&edited));
             assert!(checked_vote(invalid, 1, &hash, &keys).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn forward_receipts_preserve_every_vote_and_exact_signed_rows() -> Result<()> {
+        let txs = (0..32)
+            .map(|i| json!({"nonce":i+1,"signature":"A".repeat(51_968),"publicKey":"B".repeat(2668)}))
+            .collect::<Vec<_>>();
+        for seats in [4, 7] {
+            let votes = (1..=seats)
+                .map(|id| json!({"id":id,"signature":"C".repeat(51_968)}))
+                .collect::<Vec<_>>();
+            let certificate = json!({"height":8,"timestamp":45,"hash":"a".repeat(64),
+                "prevHash":"b".repeat(64),"stateRoot":"c".repeat(64),"txs":txs,"votes":votes});
+            let mut short = certificate.clone();
+            compact_forward_reply(&mut short)?;
+            assert!(short.get("txs").is_none());
+            assert_eq!(short["votes"], certificate["votes"]);
+            let full = encoded_len(&certificate)?;
+            let compact = encoded_len(&short)?;
+            assert!(compact < full / 5);
+            eprintln!("{seats} votes, 32 rows, forward result {full} -> {compact} bytes");
+            for field in ["txs", "handoff"] {
+                let mut changed = short.clone();
+                changed[field] = Value::Null;
+                assert!(restore_forward_reply(&mut changed, txs.clone()).is_err());
+            }
+            assert!(restore_forward_reply(&mut short, vec![]).is_err());
+            let mut unsigned = short.clone();
+            unsigned["votes"] = json!([]);
+            assert!(restore_forward_reply(&mut unsigned, txs.clone()).is_err());
+            assert!(compact_forward_reply(&mut short).is_err());
+            restore_forward_reply(&mut short, txs.clone())?;
+            assert_eq!(short, certificate);
+            assert!(restore_forward_reply(&mut short, txs.clone()).is_err());
+            short["handoff"] = json!({});
+            assert!(compact_forward_reply(&mut short).is_err());
         }
         Ok(())
     }

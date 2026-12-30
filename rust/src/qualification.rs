@@ -112,7 +112,7 @@ fn context(data: &[u8], manifest: &str, pin: &str, time: u64) -> Result<Context>
     }
     let c: Context = serde_json::from_slice(data)?;
     if c.format != "OTH-REVIEW-1"
-        || c.build != 35
+        || c.build != 36
         || c.manifest != manifest
         || !strong_pin(&c.challenge)
         || !strong_pin(&c.genesis)
@@ -139,7 +139,43 @@ fn component(encoded: &str, len: usize) -> Result<Vec<u8>> {
     Ok(raw)
 }
 
-fn inspect(c: &Context, pin: &str, dir: &Path) -> Result<Value> {
+/// Write only the exact domain-separated message for external signing. No signatures,
+/// private keys or authority are created. No existing output may be replaced.
+pub(crate) fn export(id: &str, output: &Path, data: Option<Vec<u8>>) -> Result<Value> {
+    use std::io::Write;
+    let bytes = data.ok_or("Unknown evidence reviewer")?;
+    let mut opts = fs::OpenOptions::new();
+    opts.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        opts.mode(0o600);
+    }
+    let mut file = opts.open(output)?;
+    file.write_all(&bytes)?;
+    file.sync_all()?;
+    Ok(
+        json!({"id":id,"messageSHA256":digest(&bytes),"detachedSignatureRequired":true,
+        "suite":4,"authorized":false,"publicLaunch":false}),
+    )
+}
+
+pub fn prepare(args: &[String]) -> Result<Value> {
+    let [manifest, file, pin, genesis, catalog, dir, id, out] = args else {
+        return Err(
+            "Expected a pinned panel, attachments, report directory, ID and new output path".into(),
+        );
+    };
+    let c = context(&read(Path::new(file), 65536)?, manifest, pin, now()?)?;
+    if digest(&read(Path::new(genesis), ATTACHMENT)?) != c.genesis
+        || digest(&read(Path::new(catalog), ATTACHMENT)?) != c.catalog
+    {
+        return Err("Unexpected review attachments".into());
+    }
+    inspect(&c, pin, Path::new(dir), Some((id, Path::new(out))))
+}
+
+fn inspect(c: &Context, pin: &str, dir: &Path, output: Option<(&str, &Path)>) -> Result<Value> {
     if !fs::symlink_metadata(dir)?.is_dir() {
         return Err("Expected a review directory".into());
     }
@@ -149,6 +185,7 @@ fn inspect(c: &Context, pin: &str, dir: &Path) -> Result<Value> {
     let mut digests = BTreeSet::new();
     let mut reports = Vec::new();
     let mut unresolved = Vec::new();
+    let mut message = None;
     for reviewer in &c.reviewers {
         let id = &reviewer.id;
         if id.len() != 3
@@ -165,6 +202,9 @@ fn inspect(c: &Context, pin: &str, dir: &Path) -> Result<Value> {
             || !parts.insert(key[1953..].to_vec())
         {
             return Err("Publisher key or repeated reviewer component".into());
+        }
+        if output.is_some_and(|(who, _)| who != id) {
+            continue;
         }
         let data = read(&dir.join(format!("{id}.json")), 2048)?;
         if !serde_json::from_slice::<Value>(&data)?.is_object() {
@@ -191,6 +231,10 @@ fn inspect(c: &Context, pin: &str, dir: &Path) -> Result<Value> {
         let value = serde_json::to_value(report)?;
         let mut signed = b"OTH/REVIEW-EVIDENCE/1\0".to_vec();
         signed.extend(verify::canonical(&value)?);
+        if output.is_some() {
+            message = Some(signed);
+            continue;
+        }
         let bytes = read(&dir.join(format!("{id}.sig")), 53000)?;
         let text = std::str::from_utf8(&bytes)?;
         let sig = component(
@@ -204,6 +248,9 @@ fn inspect(c: &Context, pin: &str, dir: &Path) -> Result<Value> {
     }
     if now()? >= c.expires_at {
         return Err("Review expired during verification".into());
+    }
+    if let Some((id, path)) = output {
+        return export(id, path, message);
     }
     Ok(
         json!({"advisoryOnly":true,"authorized":false,"publicLaunch":false,
@@ -233,7 +280,7 @@ pub fn command(args: &[String], full: bool) -> Result<Value> {
         }
         None
     };
-    let mut out = inspect(&c, pin, Path::new(dir))?;
+    let mut out = inspect(&c, pin, Path::new(dir), None)?;
     out["artifactCatalogSHA256"] = json!(c.catalog);
     out["verifiedFiles"] = json!(files.unwrap_or(0));
     out["build"] = json!(c.build);
@@ -247,7 +294,7 @@ mod tests {
     fn rejects_old_build_and_invalid_time_and_pin() -> Result<()> {
         let source = "1".repeat(64);
         let reviewers = ROLES.map(|role| json!({"id":"r01","role":role,"publicKey":"dummy"}));
-        let mut row = json!({"format":"OTH-REVIEW-1","build":35,"manifestSHA256":source,"challenge":"2".repeat(64),
+        let mut row = json!({"format":"OTH-REVIEW-1","build":36,"manifestSHA256":source,"challenge":"2".repeat(64),
           "issuedAt":100,"expiresAt":200,"proposedGenesisSHA256":"3".repeat(64),
           "artifactCatalogSHA256":"4".repeat(64),"reviewers":reviewers});
         let check = |v: &Value, t| {
@@ -277,8 +324,154 @@ mod tests {
         row["build"] = json!(34);
         assert!(check(&row, 150).is_err());
         row["build"] = json!(35);
+        assert!(check(&row, 150).is_err());
+        row["build"] = json!(36);
         row["reviewers"][1] = json!(["r01", "economics", "dummy"]);
         assert!(check(&row, 150).is_err());
+        Ok(())
+    }
+}
+
+/// An offline migration rehearsal. The independent challenge and pins must
+/// come from the operator. This command never changes the trusted key.
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct Change {
+    build: u32,
+    suite: u8,
+    network: String,
+    previous: String,
+    next: String,
+    source: String,
+    challenge: String,
+    issued_at: u64,
+    expires_at: u64,
+}
+impl Change {
+    fn message(&self, expected: &[String], time: u64) -> Result<Vec<u8>> {
+        let pins = [
+            &self.network,
+            &self.previous,
+            &self.next,
+            &self.source,
+            &self.challenge,
+        ];
+        if self.build != 36
+            || self.suite != 4
+            || expected.len() != pins.len()
+            || !pins
+                .iter()
+                .zip(expected)
+                .all(|(p, q)| strong_pin(p) && *p == q)
+            || pins.into_iter().collect::<BTreeSet<_>>().len() != 5
+            || self.issued_at == 0
+            || self.issued_at > time
+            || time >= self.expires_at
+            || self.expires_at - self.issued_at > 86_400_000
+        {
+            return Err("Unexpected rotation pins, suite, challenge or validity window".into());
+        }
+        let mut message = b"OTH/KEY-CHANGE/1\0".to_vec();
+        message.extend(verify::canonical(&serde_json::to_value(self)?)?);
+        Ok(message)
+    }
+    fn verify_pair(&self, message: &[u8], proofs: [(&[u8], &[u8]); 2]) -> Result<()> {
+        for ((key, signature), pin) in proofs.iter().zip([&self.previous, &self.next]) {
+            if key.len() != 2001
+                || key[0] != 4
+                || signature.len() != 38974
+                || signature[0] != 4
+                || digest(key) != *pin
+            {
+                return Err("Invalid rotation evidence".into());
+            }
+            verify::verify_envelope(key, message, signature)?;
+        }
+        let [a, b] = proofs.map(|p| p.0);
+        if a[1..1953] == b[1..1953] || a[1953..] == b[1953..] {
+            return Err("Both public key components must change".into());
+        }
+        Ok(())
+    }
+}
+
+pub fn rotation(args: &[String]) -> Result<Value> {
+    let [mode, context, _, _, _, _, _, files @ ..] = args else {
+        return Err("Missing change context or expected pins".into());
+    };
+    let raw = crate::field::read(Path::new(context), 2048)?;
+    if !serde_json::from_slice::<Value>(&raw)?.is_object() {
+        return Err("Expected a change object".into());
+    }
+    let change: Change = serde_json::from_slice(&raw)?;
+    let message = change.message(&args[2..7], now()?)?;
+    match (mode.as_str(), files) {
+        ("prepare", [out]) => export("rotation", Path::new(out), Some(message)),
+        ("verify", [old, signature, next, acceptance]) => {
+            let load = |path: &String, max| crate::field::read(Path::new(path), max);
+            change.verify_pair(
+                &message,
+                [
+                    (&load(old, 2001)?, &load(signature, 38974)?),
+                    (&load(next, 2001)?, &load(acceptance, 38974)?),
+                ],
+            )?;
+            if now()? >= change.expires_at {
+                return Err("Rotation proof expired".into());
+            }
+            Ok(
+                json!({"renewalVerified":true,"messageSHA256":digest(&message),"suite":4,"authorized":false,"installationChanged":false,"publicLaunch":false}),
+            )
+        }
+        _ => Err("Expected prepare NEW_MESSAGE or verify OLD_KEY OLD_SIG NEW_KEY NEW_SIG".into()),
+    }
+}
+
+#[cfg(test)]
+mod rotation_checks {
+    use super::*;
+    #[test]
+    fn independent_proof_of_possession_for_both_keys() -> Result<()> {
+        let a = crate::HybridSigningKey::generate()?;
+        let b = crate::HybridSigningKey::generate()?;
+        let (ak, bk) = (a.public_key(), b.public_key());
+        let mut c = Change {
+            build: 36,
+            suite: 4,
+            network: "1".repeat(64),
+            previous: digest(&ak),
+            next: digest(&bk),
+            source: "2".repeat(64),
+            challenge: "3".repeat(64),
+            issued_at: 100,
+            expires_at: 200,
+        };
+        let pins = [
+            c.network.clone(),
+            c.previous.clone(),
+            c.next.clone(),
+            c.source.clone(),
+            c.challenge.clone(),
+        ];
+        let msg = c.message(&pins, 150)?;
+        let (sa, sb) = (a.sign_envelope(&msg)?, b.sign_envelope(&msg)?);
+        let check = |x: &[u8], y: &[u8]| c.verify_pair(&msg, [(&ak, x), (&bk, y)]);
+        check(&sa, &sb)?;
+        for i in [0, 1, 38973] {
+            let mut x = sa.clone();
+            x[i] ^= 1;
+            assert!(check(&x, &sb).is_err());
+            let mut y = sb.clone();
+            y[i] ^= 1;
+            assert!(check(&sa, &y).is_err());
+        }
+        assert!(c.message(&pins, 200).is_err());
+        assert!(c.message(&pins, 99).is_err());
+        c.suite = 1;
+        assert!(c.message(&pins, 150).is_err());
+        c.suite = 4;
+        c.challenge = "4".repeat(64);
+        assert!(c.message(&pins, 150).is_err());
         Ok(())
     }
 }

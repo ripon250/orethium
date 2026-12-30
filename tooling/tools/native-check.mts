@@ -275,7 +275,7 @@ try {
   const rows=run(args);
   const {commitment:pin}=rows[0];
   assert.equal(rows.length,10);
-  assert.equal(rows[0].format,'OTH-EXERCISE-35');
+  assert.equal(rows[0].format,'OTH-EXERCISE-36');
   assert.deepEqual(rows.slice(1,-1).map(r=>r.offlineSeat),[null,1,1,null,null,4,4,null]);
   const summary=rows.at(-1);
   assert.equal(summary.stage,'complete');
@@ -283,6 +283,9 @@ try {
   assert.equal(summary.suite,4);
   assert.equal(summary.replayedSeats,4);
   assert.equal(summary.recoveries,2);
+  assert.equal(summary.liveRejoins,2);
+  assert.deepEqual(rows.slice(1,-1).map(r=>r.rejoined),[null,null,null,1,null,null,null,4]);
+  assert.deepEqual(rows.slice(1,-1).map(r=>r.newVotes),[4,3,3,4,4,3,3,4]);
   assert.equal(summary.publicLaunch,false);
   run(args,true);
   const inspect=['node','inspect',seat,pin];

@@ -1,5 +1,6 @@
 import {fixtureValue} from '../tools/fixture.mjs';
 import {budget,disposable} from '../tools/build-space.mjs'
+import {retryableReaderConnect} from '../sdk/native.ts'
 // Exercise isolated operator vaults, WebSocket heads, snapshots and rotation.
 // Every key and file is disposable. No live data directory is opened.
 import assert from 'node:assert/strict'
@@ -80,10 +81,22 @@ async function chooseBase(){
   }
   throw Error('No port range available')
 }
+let readRetries=0
 async function rpc(id: number,method: string,params:unknown[]=[],deny=false){
-  const r=await fetch('http://127.0.0.1:'+reader(id)+'/rpc',{
-    method:'POST',headers:{'content-type':'application/json'},
-    body:JSON.stringify({jsonrpc:'2.0',id:8,method,params}),signal:AbortSignal.timeout(45000)
+  const signal=AbortSignal.timeout(45000)
+  const body=JSON.stringify({jsonrpc:'2.0',id:8,method,params})
+  const url='http://127.0.0.1:'+reader(id)+'/rpc'
+  const send=()=>fetch(url,{
+    method:'POST',redirect:'error',credentials:'omit',headers:{'content-type':'application/json'},body,signal
+  })
+  // One connect-only retry for named reads, sharing the original deadline.
+  // Never resend a signed submission, a state change or a failed response.
+  const r=await send().catch(error=>{
+    if(signal.aborted||cancellation.signal.aborted||!retryableReaderConnect(method,error))throw error
+    readRetries++
+    return send()
+  }).catch(error=>{
+    throw Error('Local RPC failed at seat '+id+' during '+method+' after '+readRetries+' total read retries',{cause:error})
   })
   const reply=await r.json()
   assert.equal(r.status,200)
@@ -235,7 +248,7 @@ try{
   }
   assert.equal(run(['validate',old.genesis],{port:reader(1)}).tip,final.hash)
   run(['verify',old.genesis],{port:reader(2),text:true})
-  console.log(JSON.stringify({independentVaults:seats*2,simulatedHosts:ids.map(ip),websocketHead:true,
+  console.log(JSON.stringify({independentVaults:seats*2,readRetries,simulatedHosts:ids.map(ip),websocketHead:true,
     changedAt:changed.height,finalHeight:final.height,retiredRejected:true,account:303,
     restored:seats,invalidBootstrapUnchanged:true,publicLaunch:false}))
 
@@ -391,7 +404,7 @@ try{
   }
   assert.equal(run(['validate',old.genesis],{port:reader(1)}).tip,certificate.hash)
   run(['verify',old.genesis],{port:reader(seats),text:true})
-  console.log(JSON.stringify({seats,quorum,retained:kept,replacement:seats,relay:order[0],
+  console.log(JSON.stringify({seats,quorum,readRetries,retained:kept,replacement:seats,relay:order[0],
     approvingSeats:signers,signedPreflight:true,offline:isolated,allRecovered:true,identityAndJournalUnchanged:true,
     applicationReviewed:true,wrongParentRejected:true,alteredApplicationsRejected:2,
     belowQuorum:minority.length,belowQuorumJournalsUnchanged:true,
@@ -451,7 +464,7 @@ try{
     }
     height=tip.height
     assert.equal(run(['validate',old.genesis],{port:reader(1)}).tip,tip.hash)
-    console.log(JSON.stringify({seats,epoch:2,rewardMicroOth:reward,claimed:true,unstaked:true,
+    console.log(JSON.stringify({seats,epoch:2,readRetries,rewardMicroOth:reward,claimed:true,unstaked:true,
       weightedLeaderCounts:orderCounts,atHeight:height}))
   }
   if(founderOff){
@@ -522,7 +535,7 @@ try{
       assert.equal(run(['validate',old.genesis],{port:reader(id)}).tip,paid.hash)
     }
     assert.deepEqual(readFileSync(journal(1)),stopped)
-    console.log(JSON.stringify({seats,quorum,suite:4,offlineThroughEnd:[1],survivors,
+    console.log(JSON.stringify({seats,quorum,suite:4,readRetries,offlineThroughEnd:[1],survivors,
       founderJournalUnchanged:true,coldRestarted:survivors.length,replayed:survivors.length,
       rewardMicroOth:emission.reward,spentMicroOth:amount,claimReplayRejected:true,spendReplayRejected:true,
       genesis:old.genesis,claimBlock:mined.hash,tip:paid.hash,stateRoot:paid.stateRoot,
@@ -631,7 +644,7 @@ try{
       p95ConsensusMs:list.map(r=>r.consensusMs).sort((a,b)=>a-b)[Math.ceil(list.length*.95)-1],
       bytes:list.reduce((n: number,r)=>n+r.bytes,0)
     })
-    console.log(JSON.stringify({singleHost:true,seats,quorum,suite:4,publicLaunch:false,transactions:count*width,
+    console.log(JSON.stringify({singleHost:true,seats,quorum,suite:4,readRetries,publicLaunch:false,transactions:count*width,
       blocks:count,transactionsPerBlock:width,signing:soak?'parallel':'serial',checkedEveryActiveTip:true,
       checkedBothBalancesAndNonce:true,offlineSeat:1,recoveredMs:recoveries[0].recoveredMs,
       recoveries,elapsedMs:elapsed,observedWallTps:rate(results,elapsed),journalGrowth,samples,

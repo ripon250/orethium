@@ -40,6 +40,14 @@ const PROTOCOL: &[u8] = b"orethium-devnet/17";
 // TLS binds the framing choice. Both protocols require exactly the same
 // transport keys, hybrid key exchange, cipher suite and channel proofs.
 const PACKED_PROTOCOL: &[u8] = b"orethium-devnet/31";
+// A forwarding peer already has the exact signed transactions. Only when
+// TLS negotiates this version may a Forward reply omit that duplicate array.
+const RETURN_PROTOCOL: &[u8] = b"orethium-devnet/36";
+fn protocols() -> Vec<Vec<u8>> {
+    [RETURN_PROTOCOL, PACKED_PROTOCOL, PROTOCOL]
+        .map(<[u8]>::to_vec)
+        .into()
+}
 const PACKED_V2: &[u8] = b"\xffOTH\x02";
 const PACK_AT: usize = 128 * 1024;
 const HOST: &str = "validator.orethium.invalid";
@@ -293,12 +301,15 @@ enum Wire {
 }
 
 impl Wire {
-    fn accepts_packed(&self) -> bool {
-        let alpn = match self {
+    fn protocol(&self) -> Option<&[u8]> {
+        match self {
             Self::Incoming(s) => s.conn.alpn_protocol(),
             Self::Outgoing(s) => s.conn.alpn_protocol(),
-        };
-        alpn == Some(PACKED_PROTOCOL)
+        }
+    }
+
+    fn accepts_packed(&self) -> bool {
+        matches!(self.protocol(), Some(RETURN_PROTOCOL | PACKED_PROTOCOL))
     }
 
     fn stream(&mut self) -> &mut dyn Duplex {
@@ -427,6 +438,10 @@ impl Channel {
         self.packed_target
     }
 
+    pub(crate) fn compact_return(&self) -> bool {
+        self.wire.as_ref().and_then(Wire::protocol) == Some(RETURN_PROTOCOL)
+    }
+
     pub fn send(&mut self, message: &Value) -> Result<()> {
         let frame = PeerFrame::with_payload(|bytes| verify::write_wire(bytes, message))
             .inspect_err(|_| self.wire = None)?;
@@ -553,7 +568,7 @@ impl Mesh {
             .with_cert_resolver(Arc::new(AlwaysResolvesServerRawPublicKeys::new(
                 identity.clone(),
             )));
-        server.alpn_protocols = vec![PACKED_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
+        server.alpn_protocols = protocols();
         server.send_tls13_tickets = 0;
         server.session_storage = Arc::new(NoServerSessionStorage {});
         let mut clients = Vec::new();
@@ -569,7 +584,7 @@ impl Mesh {
                 .with_client_cert_resolver(Arc::new(AlwaysResolvesClientRawPublicKeys::new(
                     identity.clone(),
                 )));
-            config.alpn_protocols = vec![PACKED_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
+            config.alpn_protocols = protocols();
             config.resumption = Resumption::disabled();
             clients.push(Arc::new(config));
         }
@@ -628,7 +643,10 @@ impl Mesh {
             || tls.protocol_version() != Some(ProtocolVersion::TLSv1_3)
             || tls.negotiated_key_exchange_group().map(|g| g.name()) != Some(KX)
             || tls.negotiated_cipher_suite().map(|c| c.suite()) != Some(SUITE)
-            || !matches!(tls.alpn_protocol(), Some(PACKED_PROTOCOL | PROTOCOL))
+            || !matches!(
+                tls.alpn_protocol(),
+                Some(RETURN_PROTOCOL | PACKED_PROTOCOL | PROTOCOL)
+            )
         {
             return Err("Required hybrid TLS settings were not negotiated".into());
         }
@@ -1118,14 +1136,14 @@ mod tests {
     }
 
     #[test]
-    fn multicast_negotiates_both_transport_versions() -> Result<()> {
+    fn multicast_and_return_negotiate_all_transport_versions() -> Result<()> {
         let roster = Fixture::new();
         let payload = json!({"votes":vec!["A".repeat(51_968);4]});
         let local = PeerFrame::encode(&payload)?.multicast(false)?;
         assert!(local.1.is_none());
         let msg = local.multicast(true)?;
         assert!(msg.bytes(true).len() < msg.bytes(false).len());
-        for legacy in [0, 1, 2] {
+        for legacy in [0, 1, 2, 3, 4] {
             let mut a = roster.seat(1)?;
             let mut b = roster.seat(2)?;
             if legacy == 1 {
@@ -1134,21 +1152,32 @@ mod tests {
             if legacy == 2 {
                 Arc::get_mut(&mut b.server).unwrap().alpn_protocols = vec![PROTOCOL.to_vec()];
             }
+            if legacy == 3 {
+                Arc::get_mut(&mut a.clients[1]).unwrap().alpn_protocols =
+                    vec![PACKED_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
+            }
+            if legacy == 4 {
+                Arc::get_mut(&mut b.server).unwrap().alpn_protocols =
+                    vec![PACKED_PROTOCOL.to_vec(), PROTOCOL.to_vec()];
+            }
+            let packed = !matches!(legacy, 1 | 2);
             let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?;
             let port = listener.local_addr()?.port();
             let worker = thread::spawn(move || -> Result<Value> {
                 let mut link = b.accept(listener.accept()?.0)?;
-                assert_eq!(link.wire.as_ref().unwrap().accepts_packed(), legacy == 0);
+                assert_eq!(link.wire.as_ref().unwrap().accepts_packed(), packed);
+                assert_eq!(link.compact_return(), legacy == 0);
                 link.receive()
             });
             let mut caller = a.connect(port, 2)?;
-            assert_eq!(caller.wire.as_ref().unwrap().accepts_packed(), legacy == 0);
+            assert_eq!(caller.wire.as_ref().unwrap().accepts_packed(), packed);
+            assert_eq!(caller.compact_return(), legacy == 0);
             assert!(!caller.packed_target());
             // Exercise the remote encoding policy over this disposable
             // authenticated connection without requiring a second host.
             caller.packed_target =
                 pack_for(Ipv4Addr::new(10, 0, 0, 1), caller.wire.as_ref().unwrap());
-            assert_eq!(caller.packed_target(), legacy == 0);
+            assert_eq!(caller.packed_target(), packed);
             caller.send_frame(&msg)?;
             assert_eq!(worker.join().unwrap()?, payload);
         }

@@ -12,12 +12,15 @@ use std::{
 const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth storage inspect|budget|plan|report|verify|clean PLAN_SHA256   Build storage only
   oth storage share SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE SHARED_DIR
+  oth storage auto-plan SEAT_DIR COMMITMENT JOURNAL_PIN HOT_BUDGET_BYTES MIN_BLOCKS
+  oth storage auto-stage SEAT_DIR COMMITMENT JOURNAL_PIN HOT_BUDGET_BYTES MIN_BLOCKS NEW_HOT_FILE COLD_DIR
   oth storage retain SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR KEEP_BLOCKS
   oth storage stage SEAT_DIR COMMITMENT JOURNAL_PIN NEW_HOT_FILE COLD_DIR
   oth storage restore SEAT_DIR COMMITMENT JOURNAL_PIN NEW_FULL_FILE
   oth trial begin NEW_DIR SECONDS SEATS RUNNER_SHA256   Start a private trial log
   oth trial append DIR ANCHOR RUNNER_SHA256 ELAPSED_MS   Check and append stage reports from stdin
   oth trial verify DIRECTORY EXTERNAL_ANCHOR   Verify a local trial without Node.js
+  oth cluster rejoin DIRECTORY COMMITMENT SEAT   Recover one offline seat from live peers and serve it
   oth cluster exercise NEW_DIRECTORY SEATS BASE_PORT BLOCKS BATCH_SIZE WINDOW_SECONDS
   oth cluster queue DIRECTORY COMMITMENT WAIT_MS [--adaptive]   Group one signed payment per line (1 to 1000 ms)
   oth cluster reconcile DIRECTORY COMMITMENT   Check a JSON array of receipt IDs on stdin
@@ -30,6 +33,9 @@ const HELP: &str = "ORETHIUM LOCAL CLIENT
   oth validators apply NEW_DIRECTORY SEAT PRIVATE_IPV4 GENESIS ROSTER_PIN CHALLENGE
   oth validators review ROSTER_DIR ROSTER_PIN CHALLENGE NEW_MANIFEST APPLICATION...
   oth field SOURCE_SHA256 CONTEXT PIN BLOCK REPORTS   Check detached operator/device evidence
+  oth rotation prepare|verify CONTEXT NETWORK OLD_PIN NEXT_PIN SOURCE CHALLENGE FILES  Offline proof only
+  oth prepare-review SOURCE_SHA256 CONTEXT PIN GENESIS CATALOG REPORTS ID NEW_FILE
+  oth prepare-field SOURCE_SHA256 CONTEXT PIN BLOCK REPORTS ID ARTIFACT NEW_FILE
   oth review-panel SOURCE_SHA256 CONTEXT PIN GENESIS CATALOG REPORTS   Check review statements
   oth qualify SOURCE_SHA256 CONTEXT PIN GENESIS DOWNLOADS REPORTS   Check panel and all downloads
   oth reviews MANIFEST_SHA256 REPORTS_JSON PIN1 PIN2   Verify two offline review statements
@@ -145,6 +151,12 @@ fn run() -> Result<()> {
         #[cfg(feature = "node")]
         ("reviews", args) => println!("{}", orethium_local::reviews::command(args)?),
         #[cfg(feature = "node")]
+        ("rotation", args) => println!("{}", orethium_local::qualification::rotation(args)?),
+        #[cfg(feature = "node")]
+        ("prepare-review", args) => println!("{}", orethium_local::qualification::prepare(args)?),
+        #[cfg(feature = "node")]
+        ("prepare-field", args) => println!("{}", orethium_local::field::prepare(args)?),
+        #[cfg(feature = "node")]
         ("field", args) => println!("{}", orethium_local::field::command(args)?),
         #[cfg(feature = "node")]
         ("qualify" | "review-panel", args) => println!(
@@ -159,7 +171,10 @@ fn run() -> Result<()> {
         ("archive", args) => orethium_local::archive::command(args)?,
         #[cfg(feature = "node")]
         ("storage", [action, ..])
-            if matches!(action.as_str(), "retain" | "stage" | "share" | "restore") =>
+            if matches!(
+                action.as_str(),
+                "auto-plan" | "auto-stage" | "retain" | "stage" | "share" | "restore"
+            ) =>
         {
             orethium_local::storage(params)?
         }

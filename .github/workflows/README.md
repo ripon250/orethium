@@ -25,3 +25,11 @@ The local readiness check deliberately keeps public launch disabled. See the [co
 The Windows job traces both builds in [desktop/build.ps1](../../desktop/build.ps1). That script checks the fixed WebView2 package digest and the Microsoft signatures. The macOS job builds the two iOS simulator targets on Intel without a signing identity. Update the runner label and simulator architecture together when migrating to Apple silicon.
 
 All jobs upload findings and wait for processing. JavaScript and TypeScript skip only the optional database archive upload. In the repository security dashboard, check that each language reports the expected commit. A missing configuration or a failed build leaves coverage incomplete even when no alerts are displayed.
+
+## Build 36 Linux verification
+
+The linux-tests job compiles the locked Rust CLI on Ubuntu, exercises disposable four and seven validator networks, checks selective rejoin and retention, and runs performance gate self-tests. It never starts a public network.
+
+After publishing a candidate, dispatch release-verify.yml at the matching tag with the independently recorded signed catalog SHA-256 as the catalog input. The job rebuilds a verifier from source, checks all 17 public files and the pinned Linux executable, then runs the packaged executable on fresh local networks. A successful pull request check alone cannot demonstrate the downloadable Linux kit works.
+
+Run `python3 tools/performance-gate.py --help` to compare pinned releases on one quiet host. The measured gate runs separately from hosted CI to avoid treating shared runner contention as a performance result. Keep the JSON output and include regressions and timeouts in the report.

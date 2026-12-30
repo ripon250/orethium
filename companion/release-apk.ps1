@@ -5,8 +5,16 @@ param(
     [Parameter(Mandatory)][string]$UnsignedApk,
     [Parameter(Mandatory)][ValidatePattern('^[a-fA-F0-9]{64}$')][string]$InputSha256,
     [Parameter(Mandatory,ParameterSetName='Sign')][Parameter(ParameterSetName='Preflight')]
+    [Parameter(Mandatory,ParameterSetName='VerifyRelease')]
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherSha256,
-    [Parameter(ParameterSetName='Preflight')][ValidateNotNullOrEmpty()][string]$PublisherCertificate,
+    [Parameter(ParameterSetName='Preflight')][Parameter(Mandatory,ParameterSetName='VerifyRelease')]
+    [ValidateNotNullOrEmpty()][string]$PublisherCertificate,
+    [Parameter(Mandatory,ParameterSetName='VerifyRelease')][switch]$VerifyRelease,
+    [Parameter(Mandatory,ParameterSetName='VerifyDevelopment')][switch]$VerifyDevelopment,
+    [Parameter(Mandatory,ParameterSetName='VerifyRelease')][Parameter(Mandatory,ParameterSetName='VerifyDevelopment')]
+    [ValidateNotNullOrEmpty()][string]$SignedApk,
+    [Parameter(Mandatory,ParameterSetName='VerifyRelease')][Parameter(Mandatory,ParameterSetName='VerifyDevelopment')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$SignedSha256,
     [Parameter(Mandatory)][string]$BuildTools,
     [Parameter(Mandatory)][string]$Jdk,
     [Parameter(Mandatory,ParameterSetName='Sign')][string]$KeyStore,
@@ -21,10 +29,14 @@ if($PSCmdlet.ParameterSetName -eq 'Preflight' -and !$Preflight){throw 'Explicit 
 if($Preflight -and ($PSBoundParameters.ContainsKey('PublisherCertificate') -ne $PSBoundParameters.ContainsKey('PublisherSha256'))){
     throw 'Supply both a public DER certificate and its independent publisher pin'
 }
-if($PublisherSha256 -eq '669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb'){
-    throw 'Refusing the local development certificate'
-}
-if(!$Preflight -and (!$env:OTH_PUBLISH_STORE_PASS -or !$env:OTH_PUBLISH_KEY_PASS)){
+$developmentPin='669a772a0dd1615d9c3add646efa6dce20fdf7c1e366579203f412a5afb07cbb'
+$verifyOnly=$PSCmdlet.ParameterSetName -in 'VerifyRelease','VerifyDevelopment'
+if($verifyOnly -and !($VerifyRelease -or $VerifyDevelopment)){throw 'Explicit verification mode required'}
+if($PublisherSha256 -eq $developmentPin){throw 'Refusing the local development certificate'}
+# Development verification accepts only the established test certificate. It cannot
+# be combined with production inputs or the signing parameter set.
+$expectedSigner=if($VerifyDevelopment){$developmentPin}else{$PublisherSha256}
+if($PSCmdlet.ParameterSetName -eq 'Sign' -and (!$env:OTH_PUBLISH_STORE_PASS -or !$env:OTH_PUBLISH_KEY_PASS)){
     throw 'Require OTH_PUBLISH_STORE_PASS and OTH_PUBLISH_KEY_PASS in the signing environment'
 }
 function Resolve-LocalFile([string]$Path){
@@ -69,7 +81,7 @@ function Confirm-PublisherCertificate([string]$Path,[string]$Pin){
     } finally { $cert.Dispose() }
 }
 $expiry=$null
-if($Preflight -and $PublisherCertificate){
+if($VerifyRelease -or ($Preflight -and $PublisherCertificate)){
     $expiry=Confirm-PublisherCertificate $PublisherCertificate $PublisherSha256
 }
 $java=Resolve-LocalFile "$Jdk/bin/java.exe"
@@ -78,7 +90,11 @@ $aapt=Resolve-LocalFile "$BuildTools/aapt.exe"
 $align=Resolve-LocalFile "$BuildTools/zipalign.exe"
 $inputFile=Resolve-LocalFile $UnsignedApk
 if((Get-Item -LiteralPath $inputFile).Length -gt 128MB){throw 'APK too large'}
-if($Preflight){
+if($verifyOnly){
+    $signedInput=Resolve-LocalFile $SignedApk
+    if((Get-Item -LiteralPath $signedInput).Length -gt 128MB){throw 'Signed APK too large'}
+}
+if($Preflight -or $verifyOnly){
     $work=[IO.Path]::GetTempPath()
 } else {
     $keytool=Resolve-LocalFile "$Jdk/bin/keytool.exe"
@@ -136,6 +152,7 @@ function Confirm-UnsignedContainer([string]$Path){
 function Read-ApkPayload([string]$Path){
     $archive=[IO.Compression.ZipFile]::OpenRead($Path)
     try {
+        if($archive.Entries.Count -gt 1024){throw 'Unexpected APK entry count'}
         $members=[Collections.Generic.Dictionary[string,string]]::new([StringComparer]::Ordinal)
         $size=0
         $chunk=[byte[]]::new(65536)
@@ -173,7 +190,7 @@ function Confirm-Apk([string]$Path){
     $launcher=if($Name -eq 'phoneminer'){'MinerActivity'}else{'MainActivity'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='35' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='36' versionName='0\.11\.0' ") -or
         !($details -cmatch "^launchable-activity: name='dev\.orethium\.$Name\.$launcher' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
@@ -211,7 +228,7 @@ try {
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        $review=[ordered]@{Package="dev.orethium.$Name";Build=35;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
+        $review=[ordered]@{Package="dev.orethium.$Name";Build=36;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
         if($expiry){
             $review.CertificateSha256=$PublisherSha256.ToLowerInvariant()
             $review.CertificateExpiresUtc=$expiry
@@ -219,11 +236,25 @@ try {
         [pscustomobject]$review
         return
     }
-    & $keytool -exportcert -alias $Alias -keystore $store -storepass:env OTH_PUBLISH_STORE_PASS -file $certificate
-    if($LASTEXITCODE -ne 0){throw 'Cannot export the publisher certificate'}
-    $expiry=Confirm-PublisherCertificate $certificate $PublisherSha256
-    & $java -jar $signer sign --ks $store --ks-key-alias $Alias --ks-pass env:OTH_PUBLISH_STORE_PASS --key-pass env:OTH_PUBLISH_KEY_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $signed $copy
-    if($LASTEXITCODE -ne 0){throw 'APK signing failed'}
+    if($verifyOnly){
+        [IO.File]::Copy($signedInput,$signed)
+        if((Get-FileHash -LiteralPath $signed).Hash -ne $SignedSha256){throw 'Signed APK digest mismatch'}
+    } else {
+        & $keytool -exportcert -alias $Alias -keystore $store -storepass:env OTH_PUBLISH_STORE_PASS -file $certificate
+        if($LASTEXITCODE -ne 0){throw 'Cannot export the publisher certificate'}
+        $expiry=Confirm-PublisherCertificate $certificate $PublisherSha256
+        & $java -jar $signer sign --ks $store --ks-key-alias $Alias --ks-pass env:OTH_PUBLISH_STORE_PASS --key-pass env:OTH_PUBLISH_KEY_PASS --v1-signing-enabled false --v2-signing-enabled true --v3-signing-enabled true --v4-signing-enabled false --out $signed $copy
+        if($LASTEXITCODE -ne 0){throw 'APK signing failed'}
+    }
+    $before=(Get-FileHash -LiteralPath $signed).Hash
+    $proof=& $java -jar $signer verify --verbose --print-certs $signed
+    if($LASTEXITCODE -ne 0 -or !($proof -ceq 'Verified using v3 scheme (APK Signature Scheme v3): true')){
+        throw 'APK v3 verification failed'
+    }
+    $signers=@($proof -match '^Signer #\d+ certificate SHA-256 digest:')
+    if($signers.Count -ne 1 -or $signers[0] -ne "Signer #1 certificate SHA-256 digest: $expectedSigner"){
+        throw 'Unexpected APK signing identity'
+    }
     Confirm-Apk $signed
     $output=Read-ApkPayload $signed
     if($reviewed.Count -ne $output.Count){throw 'APK member count changed during signing'}
@@ -232,17 +263,16 @@ try {
             throw 'APK payload changed during signing'
         }
     }
-    $proof=& $java -jar $signer verify --verbose --print-certs $signed
-    if($LASTEXITCODE -ne 0 -or !($proof -ceq 'Verified using v3 scheme (APK Signature Scheme v3): true')){
-        throw 'APK v3 verification failed'
-    }
-    $signers=@($proof -match '^Signer #\d+ certificate SHA-256 digest:')
-    if($signers.Count -ne 1 -or $signers[0] -ne "Signer #1 certificate SHA-256 digest: $PublisherSha256"){
-        throw 'Unexpected APK signing identity'
-    }
     $hash=(Get-FileHash -LiteralPath $signed).Hash
-    [IO.File]::Move($signed,$dest)
-    [pscustomobject]@{Package="dev.orethium.$Name";Build=35;Sha256=$hash;CertificateSha256=$PublisherSha256;CertificateExpiresUtc=$expiry;Entries=$output.Count;PayloadVerified=$true}
+    if($hash -ne $before -or ($verifyOnly -and $hash -ne $SignedSha256) -or
+       (Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during verification'}
+    if(!$verifyOnly){[IO.File]::Move($signed,$dest)}
+    [pscustomobject]@{
+        Package="dev.orethium.$Name"; Build=36; Mode=$PSCmdlet.ParameterSetName
+        InputSha256=$InputSha256; Sha256=$hash; CertificateSha256=$expectedSigner
+        CertificateExpiresUtc=$expiry; Entries=$output.Count; PayloadVerified=$true
+        SignatureV3Verified=$true; PublisherVerified=!$VerifyDevelopment
+    }
 } finally {
     foreach($path in $copy,$certificate,$signed){
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}

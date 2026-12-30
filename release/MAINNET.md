@@ -1,8 +1,8 @@
-# Mainnet readiness decision · v0.7.0
+# Mainnet readiness decision · Build 36 · v0.11.0
 
 **Decision — Hold mainnet and public testnet. Continue isolated local testing.**
 
-Four peer processes share a host, administration and data custody. A single machine failure can stop every validator. The local release demonstrates a useful rehearsal environment. Public operation requires separate evidence of independent control, reliability and external review.
+The four-seat and seven-seat local exercises share a host, administration and data custody. Single-seat rejoin and cryptographic evidence checks cannot prove independent control. A single machine failure can stop every validator. The local release demonstrates a useful rehearsal environment. Public operation requires separate evidence of independent control, reliability and external review.
 
 | Gate | Evidence required to reconsider | Proposed owner |
 | --- | --- | --- |

@@ -1,15 +1,15 @@
 # Orethium local API changes in 0.11
 
-## Build 35 native APIs
+## Build 36 native APIs
 
-GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-35.md#build-30-native-services).
+GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-36.md#build-30-native-services).
 
 
 The native CLI works offline for source and evidence review. Run `oth source ROOT` to compute the local review digest. Pass an independent 64-character lowercase SHA-256 digest as the last argument to require a match. Only the compiled inventory is read. Verify the source ZIP digest separately.
 
-The [readiness procedure](docs/BUILD-35.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-35.md).
+The [readiness procedure](docs/BUILD-36.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-36.md).
 
-The [native guide](docs/BUILD-35.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-36.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|
@@ -419,6 +419,10 @@ The local `oth cluster queue DIRECTORY COMMITMENT WAIT_MS` command receives one 
 
 To check uncertain receipts, pass one JSON array of 1 to 48 unique uppercase IDs on stdin to `oth cluster reconcile DIRECTORY COMMITMENT`. Check the exit code first. The `OTH-RECONCILE-34` response carries the verified head, matching seat numbers, a finalized count and ordered receipts. Check each ID and status. Missing indexed results can refer to older confirmed payments. Check verified history before taking further action. The existing gateway method and its shorter independent queue retain their own limits.
 
-### Build 35 queue scheduling
+### Build 36 queue scheduling
 
-Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 35 operator guide.
+Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 36 operator guide.
+
+## Build 36 operator interfaces
+
+The local site exposes the Linux x64 package as GET /api/downloads/linux. The signed inventory now includes 16 entries plus the descriptor. The operator-only rejoin, auto-plan, auto-stage, prepare-field, prepare-review and rotation commands are offline or local shell interfaces. They are intentionally unavailable as remote administrative RPC methods. Use the operator guide and journal manual. Wallet and existing payment API formats are unchanged.

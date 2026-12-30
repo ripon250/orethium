@@ -8,11 +8,12 @@ import {BUILD_PIN} from './build-pin.mjs';
 const version='0.11.0';
 // The extracted node includes this client even without a sibling build catalog.
 // Updated by miners/build.mjs when the offline page is rebuilt.
-export const MINER_SHA256='483ac38a9e22591813a3b9f4fc090f4e72bcdcaf7495e01f870527b9685e6c67';
+export const MINER_SHA256='9d825412382ac4707f235606ad4f6a6e25539d6034aaf83c789d42affcf20773';
 const record=(name,group,title,kind,description)=>({name,group,title,kind,description});
 export const manifestName='Orethium-0.11.0-Builds.json';
 export const artifacts=Object.freeze({
   rust:record('Orethium-Rust-0.11.0-Windows-x64.zip','Developers','Rust node tools','Windows x64 · ZIP','Run a local four or seven validator chain with encrypted identities and hybrid votes. Includes the native GPU tool, offline wallet library and setup guide.'),
+  linux:record('Orethium-Rust-0.11.0-Linux-x64.tar.gz','Developers','Linux node tools','Linux x64 · TAR.GZ','Run the Rust validator, local website, gateway or read-only explorer on Linux x86-64. Includes operator service templates.'),
   windows:record('Orethium-Wallet-0.11.0-Windows-x64.zip','Windows','Desktop wallet','x64 · ZIP','Extract the whole folder before opening the wallet. Local node required.'),
   winminer:record('Orethium-Miner-0.11.0-Windows-x64.zip','Windows','Desktop miner','x64 · ZIP','Unlock your test wallet and start continuous CPU or WebGPU mining. Stop from the mining page.'),
   android:record('Orethium-Wallet-0.11.0-android-debug.apk','Android','Mobile wallet','Debug APK','Keep a separate test wallet on your Android device. Back up the encrypted wallet before changing installations.'),

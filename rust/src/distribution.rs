@@ -17,6 +17,7 @@ pub(crate) const KEY: &str = "c0a3252914c8767085dfa0f89bae79d9f55a04df06f39ed1df
 const MANIFEST: &str = "Orethium-0.11.0-Builds.json";
 const PRODUCTS: &[(&str, &str)] = &[
     ("rust", "Orethium-Rust-0.11.0-Windows-x64.zip"),
+    ("linux", "Orethium-Rust-0.11.0-Linux-x64.tar.gz"),
     ("windows", "Orethium-Wallet-0.11.0-Windows-x64.zip"),
     ("winminer", "Orethium-Miner-0.11.0-Windows-x64.zip"),
     ("android", "Orethium-Wallet-0.11.0-android-debug.apk"),

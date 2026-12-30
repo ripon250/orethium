@@ -5,6 +5,12 @@
     "description": "Run a local four or seven validator chain with encrypted identities and hybrid votes. Includes the native GPU tool, offline wallet library and setup guide.",
     "kind": "Windows x64 · ZIP"
   },
+  "linux": {
+    "group": "Developers",
+    "title": "Linux node tools",
+    "description": "Run the Rust validator, local website, gateway or read-only explorer on Linux x86-64. Includes operator service templates.",
+    "kind": "Linux x64 · TAR.GZ"
+  },
   "windows": {
     "group": "Windows",
     "title": "Desktop wallet",

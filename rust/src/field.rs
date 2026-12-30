@@ -111,7 +111,13 @@ impl Components {
     }
 }
 
-fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path) -> Result<Value> {
+fn verify_trial(
+    manifest: &str,
+    context: &Value,
+    block: &Value,
+    directory: &Path,
+    output: Option<(&str, &Path, &Path)>,
+) -> Result<Value> {
     fields(
         context,
         &[
@@ -133,7 +139,7 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
         .as_u64()
         .ok_or("Missing trial expiry")?;
     if context["format"] != "OTH-FIELD-1"
-        || context["build"] != 35
+        || context["build"] != 36
         || context["manifestSHA256"] != manifest
         || !["challenge", "network", "prevHash"]
             .iter()
@@ -212,6 +218,7 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
     let block_hash = digest(&verify::canonical(block)?);
     let mut ids = BTreeSet::new();
     let mut hosts = 0;
+    let mut message = None;
     for reviewer in panel {
         fields(reviewer, &["id", "role", "publicKey", "artifactSHA256"])?;
         let id = text(&reviewer["id"])?;
@@ -243,6 +250,14 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
             ]),
             _ => return Err("Invalid reviewer role".into()),
         };
+        if let Some((who, artifact, _)) = output {
+            if who != id {
+                continue;
+            }
+            if digest(&read(artifact, 128 * 1024 * 1024)?) != reviewer["artifactSHA256"] {
+                return Err("Device or host artifact pin mismatch".into());
+            }
+        }
         let report = document(&read(&directory.join(format!("{id}.json")), 2048)?)?;
         if report != json!({"id":id,"blockHash":block["hash"],"tests":tests}) {
             return Err("Unexpected trial report".into());
@@ -252,6 +267,10 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
             "contextSHA256":context_hash,"blockSHA256":block_hash,"report":report,
             "role":reviewer["role"],"artifactSHA256":reviewer["artifactSHA256"]
         }))?);
+        if output.is_some() {
+            message = Some(bytes);
+            continue;
+        }
         let raw = read(&directory.join(format!("{id}.sig")), 53000)?;
         let signature = BASE64.decode(line(&raw))?;
         if BASE64.encode(&signature).as_bytes() != line(&raw) {
@@ -261,6 +280,9 @@ fn verify_trial(manifest: &str, context: &Value, block: &Value, directory: &Path
     }
     if hosts < 2 || hosts == panel.len() || now()? >= expires {
         return Err("Incomplete or expired trial".into());
+    }
+    if let Some((who, _, path)) = output {
+        return crate::qualification::export(who, path, message);
     }
     Ok(
         json!({"verifiedReports":panel.len(),"hostReports":hosts,"deviceReports":panel.len()-hosts,
@@ -274,12 +296,40 @@ pub fn command(args: &[String]) -> Result<Value> {
     Ok(inspect(args)?.0)
 }
 
+pub fn prepare(args: &[String]) -> Result<Value> {
+    let [manifest, context, pin, block, reports, id, artifact, out] = args else {
+        return Err(
+            "Expected a pinned field context, block, reports, ID, artifact and new output".into(),
+        );
+    };
+    let (ctx, observed) = load(context, pin, block, reports, manifest)?;
+    verify_trial(
+        manifest,
+        &ctx,
+        &observed,
+        Path::new(reports),
+        Some((id, Path::new(artifact), Path::new(out))),
+    )
+}
+
 pub(crate) fn inspect(args: &[String]) -> Result<(Value, Value, Value)> {
     let [manifest, context, pin, block, reports] = args else {
         return Err(
             "Expected MANIFEST_SHA256 CONTEXT CONTEXT_SHA256 BLOCK REPORT_DIRECTORY".into(),
         );
     };
+    let (ctx, observed) = load(context, pin, block, reports, manifest)?;
+    let result = verify_trial(manifest, &ctx, &observed, Path::new(reports), None)?;
+    Ok((result, ctx, observed))
+}
+
+fn load(
+    context: &str,
+    pin: &str,
+    block: &str,
+    reports: &str,
+    manifest: &str,
+) -> Result<(Value, Value)> {
     if !valid_hash(manifest) || !valid_hash(pin) || !fs::symlink_metadata(reports)?.is_dir() {
         return Err("Invalid source pin, context pin or report directory".into());
     }
@@ -289,8 +339,7 @@ pub(crate) fn inspect(args: &[String]) -> Result<(Value, Value, Value)> {
     }
     let ctx = document(&raw)?;
     let observed = document(&read(Path::new(block), 1024 * 1024)?)?;
-    let result = verify_trial(manifest, &ctx, &observed, Path::new(reports))?;
-    Ok((result, ctx, observed))
+    Ok((ctx, observed))
 }
 
 #[cfg(test)]

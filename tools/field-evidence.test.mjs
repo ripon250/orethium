@@ -34,7 +34,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const block = {...body,votes};
     const artifact = randomBytes(140000);
     const artifactSHA256 = createHash('sha256').update(artifact).digest('hex');
-    const context = {format:'OTH-FIELD-1',build:35,manifestSHA256:manifest().sha256,
+    const context = {format:'OTH-FIELD-1',build:36,manifestSHA256:manifest().sha256,
       challenge:randomBytes(32).toString('hex'),expiresAt:Date.now()+600000,
       network, prevHash:parent.hash, height:5, transaction:tx.id, committee:peers.map(pair=>pair.publicKey),
       reviewers:testers.map(({publicKey},i)=>({id:'r0'+i,role:i===2?'android':'host',publicKey,artifactSHA256}))};
@@ -73,6 +73,17 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
       ],{encoding:'utf8',windowsHide:true,stdio:'pipe'}));
     }
     if (executable) {
+      for(const {id} of context.reviewers){
+        const output=file(id+'.native');
+        const make=(artifact='artifact',who=id)=>execFileSync(executable,
+          ['prepare-field',context.manifestSHA256,file('context'),originalPin,file('block'),temp.path,who,file(artifact),output],
+          {encoding:'utf8',windowsHide:true,stdio:['ignore','pipe','pipe']});
+        assert.throws(()=>make('block'));
+        assert.throws(()=>make('artifact','../r00'));
+        assert.equal(JSON.parse(make()).authorized,false);
+        assert.deepEqual(readFileSync(output),readFileSync(file(id+'.bin')));
+        assert.throws(()=>make());
+      }
       assert.deepEqual(native(),result);
       assert.throws(()=>native(network));
       assert.throws(()=>native(originalPin,network));
@@ -89,7 +100,7 @@ test('field reports bind separate Suite 04 reviewers, trial certificate, challen
     const reviewers = context.reviewers.map(row=>({...row}));
     reviewers[1].publicKey = reviewers[0].publicKey;
     for (const edit of [
-      {reviewers}, {build:22}, {build:23}, {build:25}, {build:30}, {build:31}, {build:32}, {build:33}, {build:34}, {expiresAt:Date.now()-1}, {challenge:randomBytes(32).toString('hex')},
+      {reviewers}, {build:22}, {build:23}, {build:25}, {build:30}, {build:31}, {build:32}, {build:33}, {build:34}, {build:35}, {expiresAt:Date.now()-1}, {challenge:randomBytes(32).toString('hex')},
       {manifestSHA256:network}, {prevHash:network}, {network:parent.hash},
       {committee:[...context.committee.slice(0,3),generateBundle(3).publicKey]},
     ]) {

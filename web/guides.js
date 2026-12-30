@@ -21,7 +21,7 @@ export const guides = [
     sections:[
       {
         title:'Check the runtime',
-        text:'Use Start-Orethium.cmd for the Build 35 native Windows site, wallet, validators and explorer. The native kit requires PowerShell 7.4 or later. For the separate source compatibility lab use the Node environment below. Always check the genesis for the network you selected.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
+        text:'Use Start-Orethium.cmd for the Build 36 native Windows site, wallet, validators and explorer. The native kit requires PowerShell 7.4 or later. For the separate source compatibility lab use the Node environment below. Always check the genesis for the network you selected.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
         lang:'Shell',
         code:`node --version
 node -e "for (const key of ['ml-dsa-65','slh-dsa-sha2-192f']) console.log(require('node:crypto').generateKeyPairSync(key).publicKey.asymmetricKeyType)"
@@ -30,7 +30,7 @@ node -e "console.log(typeof require('node:sqlite').DatabaseSync)"`,
       },
       {
         title:'Install the verified Rust executable',
-        text:'On Windows x64, extract the Build 35 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
+        text:'On Windows x64, extract the Build 36 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
         code:'npm run install:native -- "C:\\path\\to\\oth.exe"', lang:'PowerShell',
         note:'Keep the binary in rust/target/release. A missing binary or a different digest stops startup. See docs/BUILD-23.md for native node settings.'
       },
@@ -40,11 +40,23 @@ node -e "console.log(typeof require('node:sqlite').DatabaseSync)"`,
         code:'.\\Start-Preview.cmd', lang:'PowerShell',
         rows:[
           ['Local address','Role'],
-          ['http://127.0.0.1:20035/','Devnet website and wallet'],
-          ['http://127.0.0.1:26419/api/status','Verified read-only replica'],
-          ['http://127.0.0.1:26418/rpc','Signed submissions only']
+          ['http://127.0.0.1:20036/','Devnet website and wallet'],
+          ['http://127.0.0.1:26619/api/status','Verified read-only replica'],
+          ['http://127.0.0.1:26618/rpc','Signed submissions only']
         ],
-        note:'On other systems use the native local command with an independently pinned enrollment. See docs/BUILD-35.md.'
+        note:'On other systems use the native local command with an independently pinned enrollment. See docs/BUILD-36.md.'
+      },
+      {
+        title:'Linux servers and validator recovery',
+        text:'On Linux x64, verify the archive digest before extracting it. Run the Rust executable as a dedicated user. See the included operator guide for separate validator, reader, gateway and explorer services. Keep private keys on the machine that owns each seat.',
+        rows:[
+          ['Operator task','Verified procedure'],
+          ['Return one local seat','Pause submissions. Start only the missing seat with oth cluster rejoin, then confirm all tips agree before resuming.'],
+          ['Set a storage budget','Stop the seat, save its journal pin independently and run oth storage auto-plan. Check the retained block count before staging.'],
+          ['Recover history','Use oth storage auto-stage on a fresh destination. Preserve the original and an independent copy of all archived records.'],
+          ['Offline review','Use oth prepare-review or oth prepare-field to export a message. Check its contents and digest before signing it offline.']
+        ],
+        note:'A verified archive is required for recovery. Keep the original journal until you have tested a complete restore.'
       },
       {
         title:'Run the separate compatibility lab',
@@ -820,7 +832,7 @@ node rust/node-interop.mjs rust/target/release/oth.exe`,
       },
       {
         title:'Require agreement before signing',
-        text:'For the standalone Windows kit, run Start-Rust.ps1 with your original data directory. The default site uses port 20035. Save a journal pin separately before restoring a validator. Compare the certified tip and state root after recovery. The Build 35 launcher starts native validators, a website, a reader and a signed gateway. The optional PilotGenesis, PilotRpcStart and PilotSitePort settings display an independently verified seven-seat summary on the four-seat site. For a continuous stream of signed transfers, use oth cluster queue with a pinned local committee. It collects up to 48 payments. Add the optional --adaptive flag to reduce collection time for light traffic. Keep the deadline short and compare local receipt times before changing it. Reconcile identifiers before retrying any uncertain submission. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
+        text:'For the standalone Windows kit, run Start-Rust.ps1 with your original data directory. The default site uses port 20036. Save a journal pin separately before restoring a validator. Compare the certified tip and state root after recovery. The Build 36 launcher starts native validators, a website, a reader and a signed gateway. The optional PilotGenesis, PilotRpcStart and PilotSitePort settings display an independently verified seven-seat summary on the four-seat site. For a continuous stream of signed transfers, use oth cluster queue with a pinned local committee. It collects up to 48 payments. Add the optional --adaptive flag to reduce collection time for light traffic. Keep the deadline short and compare local receipt times before changing it. Reconcile identifiers before retrying any uncertain submission. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
         lang:'PowerShell',code:`$bin = Resolve-Path rust/target/release/oth.exe
 $env:OTH_RUST_SHA256 = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
 $env:OTH_DATA = Join-Path $PWD 'data-local-native18'
@@ -840,7 +852,7 @@ npm run start:web`,
         title:'Move verified history to cold storage',
         text:'Stop the seat and record its latest journal pin independently. Stage the full verified prefix on a private mounted volume and write a new active file. Keep the original backup offline. The operator guide explains how to activate the pair and test recovery.',
         lang:'PowerShell',code:'Read-OperatorSecret | oth storage stage SEAT_DIRECTORY COMMITMENT JOURNAL_PIN ABSOLUTE_NEW_HOT_FILE.oth ABSOLUTE_EMPTY_COLD_DIRECTORY',
-        note:'Read-OperatorSecret represents your local passphrase provider. Staging never replaces the original. The cold volume must remain readable for historical replay. Follow docs/JOURNAL-35.md before changing any seat.'
+        note:'Read-OperatorSecret represents your local passphrase provider. Staging never replaces the original. The cold volume must remain readable for historical replay. Follow docs/JOURNAL-36.md before changing any seat.'
       },
       {
         title:'Read the verified ledger',

@@ -44,7 +44,7 @@ const navigation=pages.map(([path,title,name])=>'<a class="'+(path===route?'on':
 element('header').innerHTML='<div class="wrap top"><a class="brand" href="/"><span class="logo-art"><img src="/assets/oth.png" width="32" height="32" alt=""></span><span>Ore<span>thium</span></span></a><nav class="native-links">'+navigation+'</nav><div class="right">'+motionButton()+'<a class="btn primary compact" href="/wallet">Wallet</a></div></div>';
 if(route==='/'){
   element('opening').innerHTML=`<section class="hero">${atmosphere(true)}<div class="heroText">
-  <div class="overline"><span class="badge"><i></i><span id="pin">Checking</span></span><i></i> Local Devnet · Build 35</div>
+  <div class="overline"><span class="badge"><i></i><span id="pin">Checking</span></span><i></i> Local Devnet · Build 36</div>
   <h1>Orethium<br><span>Layer one.</span></h1>
   <p>Mine OTH, create tokens and send payments<br class="large"> with post-quantum signatures.</p>
   <div class="actions"><a class="btn primary" href="/wallet">${icon('wallet',17)}Open wallet</a><a class="btn" href="/explorer">${icon('scan',17)}Explorer</a><a class="btn" href="/faucet">${icon('droplet',17)}Faucet</a></div>
@@ -90,7 +90,7 @@ if(route==='/operations'){
   goBack(element('operations'));
 }
 const titlesByProduct={
-  rust:'Rust Devnet · Windows x64',windows:'Windows wallet',winminer:'Windows miner',android:'Android wallet · debug',droidminer:'Android miner · debug',
+  rust:'Rust Devnet · Windows x64',linux:'Rust services · Linux x64',windows:'Windows wallet',winminer:'Windows miner',android:'Android wallet · debug',droidminer:'Android miner · debug',
   portfolio:'Portfolio · Android debug',extension:'Browser extension',offline:'Offline wallet',miner:'Offline device miner',
   ios:'iOS wallet · source',iosminer:'iOS miner · source',source:'Full network source',sdk:'Integration SDK',docs:'Offline guides',hashes:'Checksums',manifest:'Hybrid manifest'
 };
@@ -100,7 +100,7 @@ async function loadCatalog(){
     const response=await fetch('/api/downloads',{redirect:'error',credentials:'omit',cache:'no-store',signal:AbortSignal.timeout(10000)});
     if(!response.ok)throw Error();
     const info=await response.json();
-    if(info.items.length!==16||new Set(info.items.map(item=>item.id)).size!==16||!/^[a-f0-9]{64}$/.test(info.pin))throw Error();
+    if(info.items.length!==Object.keys(titlesByProduct).length||new Set(info.items.map(item=>item.id)).size!==Object.keys(titlesByProduct).length||!/^[a-f0-9]{64}$/.test(info.pin))throw Error();
     const cards=document.createDocumentFragment();
     for(const file of info.items){
       if(!Object.hasOwn(titlesByProduct,file.id)||!/^[a-f0-9]{64}$/.test(file.sha256)||!Number.isSafeInteger(file.size)||file.size<=0)throw Error();
@@ -110,7 +110,7 @@ async function loadCatalog(){
       card.append(node('b',titlesByProduct[file.id]),node('small',file.name+' · '+(file.size/1048576).toFixed(2)+' MiB'),info,button);cards.append(card);
     }
     shelf.replaceChildren(cards);
-    put('catalog-status','16 files · Both signatures verified · Publisher SHA-256 '+info.pin);
+    put('catalog-status',info.items.length+' files · Both signatures verified · Publisher SHA-256 '+info.pin);
   }catch{put('catalog-status','No verified catalog available. Start the site with a trusted release folder and the exact manifest digest.')}
 }
 if(route==='/downloads')void loadCatalog();

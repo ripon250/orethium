@@ -2043,15 +2043,13 @@ mod tests {
     }
 
     #[test]
-    fn v9_measures_complete_live_records_on_the_same_signed_batches() -> Result<()> {
+    fn v10_measures_complete_live_records_on_the_same_signed_batches() -> Result<()> {
         for size in [32u64, 48] {
             let f = Fixture::new()?;
             let mut log = f.open()?;
             let mut blocks = Vec::new();
-            let mut v7_total = log.validated_length();
-            let mut previous = log.log.checksum;
-            let mut previous_v8 = previous;
-            let mut v8_total = v7_total;
+            let mut totals = [log.validated_length(); 3];
+            let mut previous = [log.log.checksum; 3];
             for height in 1..=3 {
                 let rows = (1..=size)
                     .map(|n| {
@@ -2072,12 +2070,16 @@ mod tests {
                     proposer: head.leader_order[0],
                     eligible: LIVE.to_vec(),
                 };
-                let baseline = EncodedRecord::new(&record, previous)?;
-                let v8 = match log.log.source() {
-                    Some(dict) => frames::delta_v8(serde_json::to_vec(&record)?, &dict)?,
-                    None => baseline.bytes.clone(),
-                };
-                let digest_v8 = EncodedRecord::hash(previous_v8, &v8);
+                let source = log.log.source();
+                let raw = serde_json::to_vec(&record)?;
+                let versions = [
+                    frames::legacy(raw.clone(), None)?,
+                    match source.as_deref() {
+                        Some(dict) => frames::delta_v8(raw.clone(), dict)?,
+                        None => frames::legacy(raw.clone(), None)?,
+                    },
+                    frames::legacy(raw, source.as_deref())?,
+                ];
                 let vote = log.vote(
                     &f.voters[0],
                     head.leader_order[0],
@@ -2088,46 +2090,36 @@ mod tests {
                 )?;
                 let reservation = log.log.cursor();
                 let block = f.certify(&proposal, vote)?;
-                let mut seal = Record::finalization(&block, log.pending.as_ref(), reservation)?.1;
-                let Record::FinalizeReservedV1 {
-                    reservation: sum, ..
-                } = &mut seal
-                else {
-                    panic!("missing compact seal");
-                };
-                let mut legacy = Record::finalization(&block, log.pending.as_ref(), reservation)?.1;
-                let Record::FinalizeReservedV1 {
-                    reservation: sum_v8,
-                    ..
-                } = &mut legacy
-                else {
-                    unreachable!()
-                };
-                *sum_v8 = digest_v8;
-                let v8_seal = EncodedRecord::new(&legacy, digest_v8)?;
-                previous_v8 = v8_seal.sum;
-                let v8_bytes = (v8.len() + v8_seal.bytes.len() + 72) as u64;
-                v8_total += v8_bytes;
-                assert!(reservation.offset - start.offset <= v8.len() as u64 + 36);
-                *sum = baseline.sum;
-                let v7_seal = EncodedRecord::new(&seal, baseline.sum)?;
-                previous = v7_seal.sum;
-                let old_bytes = (baseline.bytes.len() + v7_seal.bytes.len() + 72) as u64;
-                v7_total += old_bytes;
-                log.commit(block.clone())?;
-                let new_bytes = log.validated_length() - start.offset;
-                blocks.push(block);
-                if height == 1 {
-                    assert_eq!(new_bytes, old_bytes);
-                } else {
-                    assert!(new_bytes < old_bytes);
+                let mut lengths = [0u64; 3];
+                for (i, bytes) in versions.iter().enumerate() {
+                    let digest = EncodedRecord::hash(previous[i], bytes);
+                    let mut seal =
+                        Record::finalization(&block, log.pending.as_ref(), reservation)?.1;
+                    let Record::FinalizeReservedV1 {
+                        reservation: sum, ..
+                    } = &mut seal
+                    else {
+                        unreachable!()
+                    };
+                    *sum = digest;
+                    let encoded = frames::legacy(serde_json::to_vec(&seal)?, None)?;
+                    previous[i] = EncodedRecord::hash(digest, &encoded);
+                    lengths[i] = (bytes.len() + encoded.len() + 72) as u64;
+                    totals[i] += lengths[i];
                 }
+                assert!(reservation.offset - start.offset <= versions[2].len() as u64 + 36);
+                log.commit(block.clone())?;
+                let current = log.validated_length() - start.offset;
+                blocks.push(block);
+                assert!(current < lengths[2]);
                 eprintln!(
                     "Live record: {}",
                     json!({
-                        "payments":size,"height":height,"votes":3,"v7Bytes":old_bytes,
-                        "v8Bytes":v8_bytes,"v7Cumulative":v7_total,"v8Cumulative":v8_total,
-                        "v9Bytes":new_bytes,"v9Cumulative":log.validated_length()
+                        "payments":size,"height":height,"votes":3,
+                        "v7Bytes":lengths[0],"v7Cumulative":totals[0],
+                        "v8Bytes":lengths[1],"v8Cumulative":totals[1],
+                        "v9Bytes":lengths[2],"v9Cumulative":totals[2],
+                        "v10Bytes":current,"v10Cumulative":log.validated_length()
                     })
                 );
             }
@@ -2218,6 +2210,94 @@ mod tests {
         assert!(log.progress().is_err());
         drop(log);
         assert!(f.open().is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn automatic_retention_handles_exact_cutoffs_and_verifies_reconstruction() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let root = dir.with_extension("automatic");
+        fs::create_dir(&root)?;
+        let hot = dir.join("staged.oth");
+        let mut log = f.open()?;
+        let stale = log.pin()?;
+        let mut blocks = Vec::new();
+        for _ in 0..5 {
+            blocks.push(next_certified(&mut log, &f)?);
+        }
+        let pin = log.pin()?;
+        let size = log.validated_length();
+        let end = log.blocks[2].end;
+        let marker =
+            (header(1, &f.cfg.commitment()?).len() + b"\xffOTH/COLD/35\0".len() + 80) as u64;
+        let budget = size - end + marker;
+        drop(log);
+        let original = fs::read(f.path())?;
+        let run = |trusted: &str, target: u64, min: u64, stage: bool| {
+            cold::automatic(
+                f.open()?,
+                &f.dir,
+                &f.cfg,
+                trusted,
+                target,
+                min,
+                stage.then_some((hot.as_path(), root.as_path())),
+            )
+        };
+        assert!(run(&stale, budget, 2, true).is_err());
+        assert!(run(&pin, 0, 1, true).is_err());
+        assert!(run(&pin, budget, 0, true).is_err());
+        assert_eq!(run(&pin, size, 2, true)?["status"], "within-budget");
+        assert_eq!(run(&pin, budget, 6, true)?["status"], "too-few-blocks");
+        assert_eq!(
+            run(&pin, budget - 1, 2, true)?["status"],
+            "insufficient-budget"
+        );
+        assert_eq!(run(&pin, budget - 1, 1, false)?["keepBlocks"], 1);
+        let planned = run(&pin, budget, 1, false)?;
+        assert_eq!(planned["keepBlocks"], 2);
+        assert_eq!(planned["archiveHeight"], 3);
+        assert_eq!(planned["status"], "ready");
+        assert!(!hot.exists());
+        assert!(fs::read_dir(&root)?.next().is_none());
+        let report = run(&pin, budget, 1, true)?;
+        assert_eq!(report["status"], "staged");
+        assert_eq!(report["restoreVerified"], true);
+        assert_eq!(report["installed"], false);
+        assert_eq!(report["hotBytes"], budget.to_string());
+        assert_eq!(report["archivePin"], planned["archivePin"]);
+        assert_eq!(fs::metadata(&hot)?.len(), budget);
+        assert!(run(&pin, budget, 1, true).is_err());
+        let reopen = || Journal::replay(&f.dir, 1, &f.cfg, Some(&pin), &hot, Some(&root));
+        assert_eq!(
+            cold::automatic(reopen()?, &f.dir, &f.cfg, &pin, budget, 2, None)?["status"],
+            "within-budget"
+        );
+        assert_eq!(
+            cold::automatic(reopen()?, &f.dir, &f.cfg, &pin, budget, 3, None)?["status"],
+            "window-too-short"
+        );
+        let mut staged = reopen()?;
+        for i in [5, 2, 4] {
+            assert_eq!(staged.block(i)?, blocks[i as usize - 1]);
+        }
+        let out = dir.join("restored.oth");
+        let restored = cold::prepare(staged, &f.dir, &f.cfg, &pin, &out, None)?;
+        assert_eq!(restored["restoreVerified"], true);
+        assert_eq!(fs::read(&out)?, original);
+        assert_eq!(fs::read(f.path())?, original);
+        eprintln!(
+            "Automatic: {}",
+            json!({"logicalBytes":size,"hotBytes":budget,"archiveBytes":end,"blocks":5,"keep":2,"restoreVerified":true})
+        );
+        for path in [hot, out] {
+            fs::remove_file(path)?;
+        }
+        for entry in fs::read_dir(&root)? {
+            fs::remove_file(entry?.path())?;
+        }
+        fs::remove_dir(root)?;
         Ok(())
     }
 

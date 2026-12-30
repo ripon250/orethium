@@ -190,12 +190,13 @@ pub(super) fn exercise(args: &[String]) -> Result<()> {
         return Err("Expected a fresh genesis".into());
     }
     emit(
-        json!({"stage":"ready","format":"OTH-EXERCISE-35","genesis":cfg.pin,"commitment":pin,
+        json!({"stage":"ready","format":"OTH-EXERCISE-36","genesis":cfg.pin,"commitment":pin,
         "suite":4,"seats":plan.seats,"blocks":plan.blocks,"size":plan.size,"windowSeconds":plan.window.as_secs(),
         "publicLaunch":false,"singleHost":true,"independenceVerified":false}),
     )?;
     let mut last = initial;
-    let mut absent = None;
+    let mut absent: Option<usize> = None;
+    let mut rejoined_votes = 0u64;
     let mut recoveries = 0;
     let mut probes = 0u64;
     let begun = Instant::now();
@@ -216,12 +217,28 @@ pub(super) fn exercise(args: &[String]) -> Result<()> {
             }
         }
         let missing = plan.missing(i);
+        let mut rejoined = None;
         if missing != absent {
             if let Some(id) = missing {
                 drop(fleet[id].take().ok_or("Seat already stopped")?);
             } else {
-                drop(fleet);
-                fleet = lab.boot(&secret)?;
+                let seat = absent.ok_or("No offline seat")?;
+                let survivors: Vec<_> =
+                    fleet.iter().map(|s| s.as_ref().map(|c| c.0.id())).collect();
+                fleet[seat] = Some(super::rejoin(
+                    dir,
+                    pin,
+                    &cfg,
+                    &secret,
+                    (seat + 1) as u8,
+                    last.height,
+                )?);
+                for (idx, child) in fleet.iter().enumerate() {
+                    if idx != seat && child.as_ref().map(|c| c.0.id()) != survivors[idx] {
+                        return Err("Surviving process changed".into());
+                    }
+                }
+                rejoined = Some(seat + 1);
                 lab.check(&mut replicas, None, &last, &receiver, i * plan.size)?;
                 recoveries += 1;
             }
@@ -255,11 +272,21 @@ pub(super) fn exercise(args: &[String]) -> Result<()> {
         }
         lab.check(&mut replicas, absent, &receipt, &receiver, count)?;
         lab.available(&mut fleet, absent)?;
+        let signed = receipt
+            .votes
+            .checked_sub(last.votes)
+            .ok_or("Invalid vote counter")?;
+        if signed != (plan.seats - usize::from(absent.is_some())) as u64 {
+            return Err("Exercise requires a distinct verified vote from every active seat".into());
+        }
+        if rejoined.is_some() {
+            rejoined_votes += 1;
+        }
         last = receipt;
         checked_at = Instant::now();
         emit(
             json!({"stage":"confirmed","height":last.height,"tip":last.tip,"payments":count,
-            "offlineSeat":absent.map(|k|k+1),"checked":plan.seats-usize::from(absent.is_some()),"recoveries":recoveries}),
+            "rejoined":rejoined,"newVotes":signed,"offlineSeat":absent.map(|k|k+1),"checked":plan.seats-usize::from(absent.is_some()),"recoveries":recoveries}),
         )?;
     }
     drop(fleet);
@@ -269,12 +296,12 @@ pub(super) fn exercise(args: &[String]) -> Result<()> {
     lab.check(&mut lab.replicas()?, None, &last, &receiver, count)?;
     lab.available(&mut rebooted, None)?;
     drop(rebooted);
-    if recoveries != 2 || begun.elapsed() < plan.window {
+    if recoveries != 2 || rejoined_votes != 2 || begun.elapsed() < plan.window {
         return Err("Incomplete operator exercise".into());
     }
     emit(
-        json!({"stage":"complete","format":"OTH-EXERCISE-35","head":last,"suite":4,
-        "replayedSeats":plan.seats,"payments":count,"recoveries":recoveries,"waitChecks":probes,
+        json!({"stage":"complete","format":"OTH-EXERCISE-36","head":last,"suite":4,
+        "liveRejoins":rejoined_votes,"replayedSeats":plan.seats,"payments":count,"recoveries":recoveries,"waitChecks":probes,
         "elapsedMs":begun.elapsed().as_millis(),"publicLaunch":false,"singleHost":true,"independenceVerified":false}),
     )
 }

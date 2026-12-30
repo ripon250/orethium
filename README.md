@@ -15,18 +15,17 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 35 candidate · Test assets only**
+**Experimental Devnet · 0.11.0, Build 36 · Test assets only**
 
-Build 35 starts native Rust services from the Windows launchers or the portable `oth local` command. Use `oth capacity` on a stopped seat to estimate journal storage from verified history. It can show an independently pinned local seven-validator pilot from the four-validator homepage. The reader and signed gateway use the full committee. The new journal encoder retains every signature. Use `oth storage retain` to stage a verified archival prefix and a recent suffix while the validator is stopped. Both parts remain necessary for recovery. Before upgrading, keep a complete backup readable by the old binary. For a fresh Rust-only outage drill, see [operator exercises](docs/OPERATORS-35.md). For individual signed payments use `oth cluster queue` with optional `--adaptive` and check uncertain receipts with `oth cluster reconcile`. Operators can submit pre-signed batches through `oth cluster stream` and record verified observations with `oth cluster observe`. Co-managed archives can reuse identical signed objects using `oth storage share`. Make independent restorable backups before relying on any shared device. Use `oth cluster monitor` to check per-seat replay, `oth trial verify` for externally pinned trial records and `oth storage stage` to move a verified prefix to a separate volume. Read the [recovery guide](docs/JOURNAL-35.md) before changing storage. The cold volume must stay available. Back up the previous directory before any upgrade. The compatibility lab, TypeScript clients and operating-system bindings remain separate.
+[Build 36 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.36) · [Setup](docs/BUILD-36.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-36.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
 
+## Run the native Devnet
 
-[Build 35 installation and operations](docs/BUILD-35.md) · [Signed API guide](API.md) · [Incremental public snapshots](docs/ARCHIVE-25.md)
+Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20036/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
 
-The native Rust server hosts the full Devnet website and replays pinned history. The browser verifies validator changes from genesis. Windows users can start an isolated network at http://127.0.0.1:20035/ with PowerShell 7.4 and the verified Windows kit. The wallet exposes forms for all 47 supported signed action types. Check the exact intent, verify the simulation and reconcile the original receipt after any interruption. The native explorer exposes 13 collections with cursors that expire on a tip change. The Windows ZIP runs without Node.js. The broader compatibility website, SDK tests and build tools still use Node.js.
+Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 36 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Older clients cannot read V10 records.
 
-Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 payments and votes. A prepared state can be reused only for an identical complete proposal including the wallet signatures. A second vote is never authorized by that cache. A new validator can submit a network-bound application, but activating a seat still requires the governed handoff. A development pool can opt into payout-wallet-signed worker registrations. No public listener or mainnet authority is enabled.
-
-The Rust release mirror checks both catalog signatures and every file against a pinned manifest. Build 35 moves the startup of the site, committee, reader and signed gateway into a common Rust supervisor. During recovery each node may fetch one subsequent block while verifying the current certificate. It still commits in order. The build retains lossless [packed snapshots and journal checkpoints](docs/JOURNAL-35.md), a [founder outage and long-duration trial](docs/OPERATORS-35.md), and native source and readiness checks. The Rust verification path reuses expanded public keys only on exact matches and checks both signatures on every payment. Independently signed wallets can opt in to sharing one block. The [operator trial](LOCAL-NETWORK.md#measure-storage-and-failover) measures per-node growth and tests two outages. The node also supports verified incremental archive exports. Keep their full base. Never prune an active journal. Keep complete backups before opening older records. Earlier readers cannot decode new V3 live frames. Keep your original data and test upgrades on separate enrollments. See the [storage guide](docs/BUILD-24.md).
+Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-36.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
 
 ## Previous release and compatibility network
 
@@ -49,12 +48,12 @@ The project explores a specific question. **What would it take to require two di
 > [!IMPORTANT]
 > This release is for local testing and technical review. No public Mainnet or public Testnet is launched here. OTH in these examples is test currency. Use disposable keys and keep real recovery material away from these applications. The software has not received an independent security audit.
 
-## Start a four-validator network
+## Source development and the separate compatibility network
 
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone --branch rust-devnet-35 https://github.com/ripon250/orethium.git
+git clone --branch v0.11.0-dev.36 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```
@@ -67,7 +66,7 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 35 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 36 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe

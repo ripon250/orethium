@@ -88,7 +88,12 @@ fn start(dir: &Path, pin: &str, id: u8, secret: &[u8]) -> Result<Seat> {
     Ok(seat)
 }
 
-fn readiness(mut seats: Vec<Seat>, cfg: &Enrollment) -> Result<Vec<Seat>> {
+fn announcements(
+    seats: &mut [Seat],
+    cfg: &Enrollment,
+    first: u8,
+    deadline: std::time::Instant,
+) -> Result<Vec<u64>> {
     let (send, recv) = mpsc::channel();
     for (idx, seat) in seats.iter_mut().enumerate() {
         let stdout = seat.0.stdout.take().ok_or("Missing readiness channel")?;
@@ -104,13 +109,12 @@ fn readiness(mut seats: Vec<Seat>, cfg: &Enrollment) -> Result<Vec<Seat>> {
             })?;
     }
     drop(send);
-    let deadline = std::time::Instant::now() + Duration::from_secs(90);
     let mut heights = vec![0; seats.len()];
     for _ in 0..seats.len() {
         let (idx, message) = recv
             .recv_timeout(deadline.saturating_duration_since(std::time::Instant::now()))
             .map_err(|_| "Validator startup failed. Check the vault, ports, locks and journal.")?;
-        let id = (idx + 1) as u8;
+        let id = first + idx as u8;
         let hello = message?;
         heights[idx] = hello["height"]
             .as_u64()
@@ -124,12 +128,64 @@ fn readiness(mut seats: Vec<Seat>, cfg: &Enrollment) -> Result<Vec<Seat>> {
             return Err("Unexpected validator readiness".into());
         }
     }
+    Ok(heights)
+}
+
+fn readiness(mut seats: Vec<Seat>, cfg: &Enrollment) -> Result<Vec<Seat>> {
+    let deadline = std::time::Instant::now() + Duration::from_secs(90);
+    let heights = announcements(&mut seats, cfg, 1, deadline)?;
     // Concurrent startup can bring a lagging seat up before its peers have
     // opened transports. Reconcile once every peer has announced readiness.
     if heights.windows(2).any(|w| w[0] != w[1]) {
         super::monitor::reconcile(cfg, &heights, deadline)?;
     }
     Ok(seats)
+}
+
+// Only start the missing seat. A readiness line is never a trust anchor:
+// reconcile through authenticated peers, then independently replay every head.
+fn rejoin(
+    dir: &Path,
+    pin: &str,
+    cfg: &Enrollment,
+    secret: &[u8],
+    id: u8,
+    target: u64,
+) -> Result<Seat> {
+    let n = cfg.transport_keys.len();
+    let index = usize::from(id)
+        .checked_sub(1)
+        .filter(|&i| i < n)
+        .ok_or("Unknown validator")?;
+    let deadline = std::time::Instant::now() + Duration::from_secs(180);
+    let mut replacement = start(dir, pin, id, secret)?;
+    let position = announcements(std::slice::from_mut(&mut replacement), cfg, id, deadline)?[0];
+    let mut heights = vec![target; n];
+    heights[index] = position;
+    crate::monitor::reconcile(cfg, &heights, deadline)?;
+    if replacement.0.try_wait()?.is_some() {
+        return Err("Validator exited during rejoin".into());
+    }
+    Ok(replacement)
+}
+
+fn recover_one(dir: &Path, pin: &str, slot: &str) -> Result<()> {
+    let cfg = local(dir, pin)?;
+    let id = quantity(slot, cfg.transport_keys.len() as u64)? as u8;
+    // A separate operator command. Never cache a decryption password in the supervisor.
+    let (_, replica) = crate::monitor::source(&cfg)?;
+    let target = replica.progress()?.height;
+    let mut seat = rejoin(dir, pin, &cfg, &vault::read_password()?, id, target)?;
+    let (_, replica) = crate::monitor::source(&cfg)?;
+    println!(
+        "{}",
+        json!({"ready":true,"genesis":cfg.pin,"seat":id,"head":replica.progress()?,"suite":4,"publicLaunch":false})
+    );
+    io::stdout().flush()?;
+    if !seat.0.wait()?.success() {
+        return Err("Recovered seat exited unexpectedly".into());
+    }
+    Ok(())
 }
 
 fn local(dir: &Path, pin: &str) -> Result<Enrollment> {
@@ -339,6 +395,7 @@ pub fn capacity(args: &[String]) -> Result<()> {
 
 pub fn command(args: &[String]) -> Result<()> {
     match args {
+        [op, path, pin, seat] if op == "rejoin" => recover_one(Path::new(path), pin, seat),
         [op, rest @ ..] if op == "exercise" => operations::exercise(rest),
         [op, path, pin, wait, flag] if op == "queue" && flag == "--adaptive" => {
             let wait = Duration::from_millis(quantity(wait, 1000)?);

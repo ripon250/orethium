@@ -1,0 +1,25 @@
+#!/bin/sh
+# Each service receives a separate operator-managed configuration file.
+set -eu
+umask 077
+fail() { printf '%s\n' "$1" >&2; exit 2; }
+test "$#" -eq 1 || fail "Expected one service name"
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+exe="$here/oth"
+test -x "$exe" || fail "Install the verified Linux binary next to run-role"
+valid_pin() { case "$1" in *[!0-9a-f]*|'') return 1;; esac; test "${#1}" -eq 64; }
+case "$1" in
+  validator)
+    valid_pin "${COMMITMENT:-}" || fail "Missing enrollment commitment"
+    case "${SEAT_DIR:-}" in /*) ;; *) fail "Absolute seat directory required";; esac
+    # systemd provides a per-service credentials mount. No secret on the command line.
+    exec "$exe" node serve "$SEAT_DIR" "$COMMITMENT" < "${CREDENTIALS_DIRECTORY:?}/validator"
+    ;;
+  site|reader|explorer|gateway)
+    valid_pin "${GENESIS:-}" || fail "Missing trusted genesis"
+    case "${SOURCES:-}" in ''|*[!0-9,]*) fail "Loopback RPC ports required";; esac
+    case "${PORT:-}" in ''|*[!0-9]*) fail "Listen port required";; esac
+    exec "$exe" "$1" "$GENESIS" "$SOURCES" "$PORT"
+    ;;
+  *) fail "Expected validator, site, reader, explorer or gateway";;
+esac

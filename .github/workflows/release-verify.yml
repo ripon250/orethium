@@ -1,0 +1,23 @@
+name: Public release verification
+on:
+  workflow_dispatch:
+    inputs:
+      catalog:
+        description: Independently recorded Build 36 catalog SHA-256
+        required: true
+        type: string
+permissions:
+  contents: read
+jobs:
+  verify-published:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - run: cargo build --release --manifest-path rust/Cargo.toml --locked --bin oth
+      - name: Check all downloads and run the signed Linux payload on disposable networks
+        env:
+          EXPECTED: ${{ inputs.catalog }}
+        run: python3 tools/release-verify.py rust/target/release/oth --catalog "$EXPECTED"

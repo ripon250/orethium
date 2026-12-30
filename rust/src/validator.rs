@@ -604,11 +604,20 @@ impl Replica {
         {
             self.check_position(&p.proposal)?;
             let votes = Vec::<super::Vote>::deserialize(&value["votes"])?;
-            super::verify_ballots(&p.proposal.hash, &votes, &self.keys)?;
+            // Recheck the exact prepared state on the calling thread while
+            // workers verify the certificate. Keep both results private and
+            // preserve ballot errors ahead of successor errors. Only the
+            // journal callback below can make this block durable.
+            let mut order = None;
+            super::verify_ballots_during(&p.proposal.hash, &votes, &self.keys, || {
+                order = Some(Self::prepared_order(&p.next, &p.proposal));
+                Ok(())
+            })?;
             let Prepared { mut proposal, next } =
                 self.prepared.take().ok_or("Missing prepared state")?;
             proposal.votes = votes;
-            return self.finish_commit(proposal, next, CheckedBody::ExactPrepared, persist);
+            let order = order.ok_or("Missing prepared order")??;
+            return self.finish_commit(proposal, next, order, persist);
         }
         self.commit_inner(serde_json::from_value(value.clone())?, persist)
     }
@@ -632,19 +641,27 @@ impl Replica {
             CheckedBody::ExactPrepared => (prepared.ok_or("Missing prepared state")?.next, block),
             CheckedBody::Fresh => self.execute(block)?,
         };
-        self.finish_commit(block, next, checked, persist)
+        let order = match checked {
+            CheckedBody::ExactPrepared => Self::prepared_order(&next, &block)?,
+            CheckedBody::Fresh => leader_order(&next)?,
+        };
+        self.finish_commit(block, next, order, persist)
+    }
+
+    fn prepared_order(next: &Value, block: &Block) -> Result<Vec<u8>> {
+        if state_root(next)? != block.state_root {
+            return Err("Prepared state commitment mismatch".into());
+        }
+        leader_order(next)
     }
 
     fn finish_commit(
         &mut self,
         block: Block,
         next: Value,
-        checked: CheckedBody,
+        order: Vec<u8>,
         persist: impl FnOnce() -> Result<()>,
     ) -> Result<Progress> {
-        if matches!(checked, CheckedBody::ExactPrepared) && state_root(&next)? != block.state_root {
-            return Err("Prepared state commitment mismatch".into());
-        }
         let head = Progress {
             height: block.height,
             tip: block.hash,
@@ -659,7 +676,7 @@ impl Replica {
                 .transactions
                 .checked_add(block.txs.len() as u64)
                 .ok_or("Transaction count overflow")?,
-            leader_order: leader_order(&next)?,
+            leader_order: order,
             ..self.head.clone()
         };
         let successor = block
@@ -961,6 +978,27 @@ mod tests {
             }
         }
         assert!(r.prepared.as_ref().unwrap().matches_wire(&block, true));
+        // Even after preparing and voting, a changed successor must stop
+        // publication. The certificate error still wins when both fail.
+        r.prepared.as_mut().unwrap().next["issued"] = json!(0);
+        let mut duplicate = block.clone();
+        duplicate["votes"][1]["id"] = json!(1);
+        let invalid = r
+            .commit_durable(&duplicate, || panic!("invalid certificate persisted"))
+            .unwrap_err();
+        assert_eq!(
+            invalid.to_string(),
+            "Unexpected validator ID or duplicate vote"
+        );
+        assert!(r.prepared.is_some());
+        let mismatch = r
+            .commit_durable(&block, || panic!("tampered state persisted"))
+            .unwrap_err();
+        assert_eq!(mismatch.to_string(), "Prepared state commitment mismatch");
+        assert!(r.prepared.is_none());
+        assert_eq!(r.progress()?.height, 0);
+        assert_eq!(r.state(), &state);
+        r.prepare_ref(1, &eligible, &[], &proposal, 1)?;
         assert!(
             r.commit_durable(&block, || Err("Simulated failed fsync".into()))
                 .is_err()

@@ -270,6 +270,137 @@ fn manifest(dir: &Path, pin: &str) -> Result<Manifest> {
     Ok(m)
 }
 
+// Do not publish anything at the requested name until a second full replay
+// authenticates the on-disk bytes. The output directory belongs to the operator.
+fn publish_verified(
+    cfg: &Enrollment,
+    out: &Path,
+    write: impl FnOnce(&mut File) -> Result<(String, Option<Progress>, Value)>,
+) -> Result<Value> {
+    use rand::{TryRng, rngs::SysRng};
+    if out.try_exists()? || out.file_name().is_none() {
+        return Err("A new archive filename is required".into());
+    }
+    let mut suffix = [0u8; 16];
+    SysRng.try_fill_bytes(&mut suffix)?;
+    let staging = out.with_file_name(format!(".oth-{}.partial", HEXLOWER.encode(&suffix)));
+    let mut file = new_file(&staging)?;
+    let result = (|| -> Result<Value> {
+        let (pin, original, mut result) = write(&mut file)?;
+        file.sync_all()?;
+        drop(file);
+        let mut stored = BufReader::new(locked(&staging)?);
+        let head = verify(&mut stored, cfg, &pin, None, |_| {})?;
+        if let Some(expected) = original
+            && serde_json::to_value(expected)? != serde_json::to_value(&head)?
+        {
+            return Err("Replayed state differs from original snapshot".into());
+        }
+        result["digest"] = json!(pin);
+        result["head"] = json!(head);
+        result["bytes"] = json!(stored.get_ref().metadata()?.len());
+        result["publicLaunch"] = json!(false);
+        fs::hard_link(&staging, out)?;
+        Ok(result)
+    })();
+    fs::remove_file(staging)?;
+    result
+}
+
+fn migrate(cfg: &Enrollment, input: &Path, pin: &str, output: &Path) -> Result<Value> {
+    let mut src = BufReader::new(locked(input)?);
+    let head = verify(&mut src, cfg, pin, None, |_| {})?;
+    let original_bytes = src.get_ref().metadata()?.len();
+    src.rewind()?;
+    let mut raw = vec![0; HEADER_LEN];
+    src.read_exact(&mut raw)?;
+    let prior = SnapshotFormat::parse(&raw)?;
+    let mut before = Sha3_256::new().chain_update(&raw);
+    let compact = SnapshotFormat::Compact;
+    let first = header(&head, compact);
+    let mut after = Sha3_256::new().chain_update(&first);
+    publish_verified(cfg, output, |out| {
+        out.write_all(&first)?;
+        for _ in 0..head.height {
+            let data = frame(&mut src)?;
+            before.update((data.len() as u32).to_be_bytes());
+            before.update(&data);
+            let bytes = match prior {
+                SnapshotFormat::Json => std::borrow::Cow::Borrowed(data.as_slice()),
+                _ => frames::unpack(&data, MAX_BLOCK)?,
+            };
+            let signed: Value = serde_json::from_slice(&bytes)?;
+            let packed = encode_block(&signed, compact)?;
+            let len = (packed.len() as u32).to_be_bytes();
+            out.write_all(&len)?;
+            out.write_all(&packed)?;
+            after.update(len);
+            after.update(&packed);
+        }
+        if src.read(&mut [0])? != 0 || HEXLOWER.encode(&before.finalize()) != pin {
+            return Err("Source changed during migration".into());
+        }
+        Ok((
+            HEXLOWER.encode(&after.finalize()),
+            Some(head),
+            json!({"format":31,"sourceDigest":pin,"sourceBytes":original_bytes}),
+        ))
+    })
+}
+
+// Operators mount public snapshot parts read-only. Every accepted part has
+// a fixed name and the exact digest from an independently pinned manifest.
+fn recover(
+    cfg: &Enrollment,
+    roots: &[&Path],
+    pin: &str,
+    manifest_pin: &str,
+    output: &Path,
+) -> Result<Value> {
+    if !(2..=8).contains(&roots.len()) || !valid_hash(manifest_pin) {
+        return Err("Expected a manifest pin and two to eight archive directories".into());
+    }
+    let trusted = roots
+        .iter()
+        .filter_map(|dir| manifest(dir, pin).ok())
+        .find(|m| serde_json::to_vec(m).is_ok_and(|raw| sha(&raw) == manifest_pin))
+        .ok_or("No matching independently pinned manifest")?;
+    let mut served = vec![0usize; roots.len()];
+    publish_verified(cfg, output, |out| {
+        for (i, expected) in trusted.parts.iter().enumerate() {
+            let size = (trusted.bytes - i as u64 * CHUNK as u64).min(CHUNK as u64);
+            let mut block = Vec::new();
+            let mut found = false;
+            for (j, dir) in roots.iter().enumerate() {
+                if !dir.symlink_metadata().is_ok_and(|d| d.is_dir()) {
+                    continue;
+                }
+                let Ok(f) = locked(&dir.join(part_name(i))) else {
+                    continue;
+                };
+                block.clear();
+                if f.take(size + 1).read_to_end(&mut block).is_ok()
+                    && block.len() as u64 == size
+                    && sha(&block) == *expected
+                {
+                    out.write_all(&block)?;
+                    served[j] += 1;
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                return Err(format!("No verified archive copy for part {i}").into());
+            }
+        }
+        Ok((
+            pin.into(),
+            None,
+            json!({"parts":trusted.parts.len(),"partsBySource":served,"manifestSha3":manifest_pin}),
+        ))
+    })
+}
+
 fn transfer(cfg: &Enrollment, pin: &str, source: Source<'_>, output: &Path) -> Result<Value> {
     if output.try_exists()? {
         return Err("Archive output must be new".into());
@@ -281,7 +412,8 @@ fn transfer(cfg: &Enrollment, pin: &str, source: Source<'_>, output: &Path) -> R
         length: 0,
     };
     let head = verify(&mut input, cfg, pin, None, |_| {})?;
-    let result = json!({"head":head,"digest":pin,"parts":input.seen.len(),"bytes":input.length});
+    let mut result =
+        json!({"head":head,"digest":pin,"parts":input.seen.len(),"bytes":input.length});
     let mut output_file = match &mut input.source {
         Source::Single(file) => {
             file.rewind()?;
@@ -312,7 +444,9 @@ fn transfer(cfg: &Enrollment, pin: &str, source: Source<'_>, output: &Path) -> R
             bytes: input.length,
             parts: input.seen,
         };
-        save(&output.join("manifest.json"), &serde_json::to_vec(&m)?)?;
+        let raw = serde_json::to_vec(&m)?;
+        save(&output.join("manifest.json"), &raw)?;
+        result["manifestSha3"] = json!(sha(&raw));
     }
     Ok(result)
 }
@@ -458,6 +592,13 @@ pub fn command(args: &[String]) -> Result<()> {
     let cfg = Enrollment::load(Path::new(roster), commitment)?;
     let input = Path::new(source);
     let report = match (op.as_str(), extra) {
+        ("migrate", [out]) => migrate(&cfg, input, pin, Path::new(out))?,
+        ("recover", [manifest_pin, out, others @ ..]) if (1..=7).contains(&others.len()) => {
+            let dirs = std::iter::once(input)
+                .chain(others.iter().map(Path::new))
+                .collect::<Vec<_>>();
+            recover(&cfg, &dirs, pin, manifest_pin, Path::new(out))?
+        }
         ("verify", []) => {
             let mut stream = BufReader::new(locked(input)?);
             let head = verify(&mut stream, &cfg, pin, None, |_| {})?;
@@ -623,6 +764,45 @@ mod tests {
         }
     }
 
+    #[test]
+    fn convert_then_recover_public_parts_without_trusting_the_operator() -> Result<()> {
+        for fmt in [
+            SnapshotFormat::Json,
+            SnapshotFormat::Packed,
+            SnapshotFormat::Compact,
+        ] {
+            let a = Archives::create_with_format(fmt)?;
+            let source = a.dir.join("new");
+            let out = a.dir.join("migrated");
+            let recovered = a.dir.join("recovered");
+            assert!(migrate(&a.cfg, &source, &a.base, &out).is_err());
+            assert!(!out.exists());
+            let result = migrate(&a.cfg, &source, &a.newer, &out)?;
+            let pin = result["digest"].as_str().unwrap();
+            assert!(migrate(&a.cfg, &source, &a.newer, &out).is_err());
+            assert_eq!(sha(&fs::read(&source)?), a.newer);
+            assert!(fs::read(&out)?.starts_with(COMPACT_MAGIC));
+            if fmt == SnapshotFormat::Compact {
+                assert_eq!(pin, a.newer);
+            }
+            let primary = a.dir.join("primary");
+            let backup = a.dir.join("backup");
+            let parts = transfer(&a.cfg, pin, Source::Single(locked(&out)?), &primary)?;
+            let root = parts["manifestSha3"].as_str().unwrap();
+            fs::create_dir(&backup)?;
+            fs::copy(primary.join(part_name(0)), backup.join(part_name(0)))?;
+            fs::write(primary.join(part_name(0)), b"corrupt")?;
+            let dirs: [&Path; 2] = [&primary, &backup];
+            assert!(recover(&a.cfg, &dirs, pin, &"0".repeat(64), &recovered).is_err());
+            assert!(recover(&a.cfg, &[&primary, &a.dir], pin, root, &recovered).is_err());
+            assert!(!recovered.exists());
+            let ok = recover(&a.cfg, &dirs, pin, root, &recovered)?;
+            assert_eq!(ok["partsBySource"], json!([0, 1]));
+            assert_eq!(fs::read(&out)?, fs::read(&recovered)?);
+            assert!(recover(&a.cfg, &dirs, pin, root, &recovered).is_err());
+        }
+        Ok(())
+    }
     #[test]
     fn packed_snapshot_delta_restores_exact_binary_certificate_frames() -> Result<()> {
         let a = Archives::create_with_format(SnapshotFormat::Packed)?;

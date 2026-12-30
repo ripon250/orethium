@@ -1,0 +1,68 @@
+name: Cross-host snapshot replay
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  produce:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    outputs:
+      artifact: public-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
+      source_commit: ${{ steps.checkout.outputs.commit }}
+      commitment: ${{ steps.exercise.outputs.commitment }}
+      digest: ${{ steps.exercise.outputs.digest }}
+      genesis: ${{ steps.exercise.outputs.genesis }}
+      tip: ${{ steps.exercise.outputs.tip }}
+      state_root: ${{ steps.exercise.outputs.state_root }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        with:
+          persist-credentials: false
+      - run: cargo build --quiet --locked --release --manifest-path rust/Cargo.toml --bin oth
+      - name: Exercise isolated validators and verify the public export
+        id: exercise
+        env:
+          CHECKOUT_SHA: ${{ steps.checkout.outputs.commit }}
+        run: python3 tools/cross-host.py produce rust/target/release/oth "$RUNNER_TEMP/oth-public" --github-output
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: public-snapshot-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/oth-public/committee.json
+            ${{ runner.temp }}/oth-public/snapshot.bin
+          if-no-files-found: error
+          retention-days: 1
+  replay:
+    needs: produce
+    runs-on: windows-2025
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        with:
+          persist-credentials: false
+      - run: cargo build --quiet --locked --release --manifest-path rust/Cargo.toml --bin oth
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ needs.produce.outputs.artifact }}
+          path: ${{ runner.temp }}/oth-public
+      - name: Replay from independently supplied job outputs
+        shell: pwsh
+        env:
+          CHECKOUT_SHA: ${{ steps.checkout.outputs.commit }}
+          SOURCE_COMMIT: ${{ needs.produce.outputs.source_commit }}
+          COMMITMENT: ${{ needs.produce.outputs.commitment }}
+          DIGEST: ${{ needs.produce.outputs.digest }}
+          GENESIS: ${{ needs.produce.outputs.genesis }}
+          TIP: ${{ needs.produce.outputs.tip }}
+          STATE_ROOT: ${{ needs.produce.outputs.state_root }}
+        run: >-
+          python tools/cross-host.py verify rust/target/release/oth.exe "$env:RUNNER_TEMP/oth-public"
+          --github-source "$env:SOURCE_COMMIT"
+          --commitment "$env:COMMITMENT" --digest "$env:DIGEST"
+          --genesis "$env:GENESIS" --tip "$env:TIP" --state-root "$env:STATE_ROOT"

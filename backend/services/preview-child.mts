@@ -8,7 +8,7 @@ const stop=async()=>{
   stopping=true;
   clearInterval(heartbeat);
   try { await active?.close() }
-  finally { if(process.connected)process.disconnect() }
+  finally { if(process.connected)process.disconnect?.() }
 };
 process.once('disconnect',stop);
 for(const name of ['SIGTERM','SIGINT'])process.once(name,stop);

@@ -3,7 +3,8 @@
 import {readdirSync} from 'node:fs';
 import {join,relative,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import ts from 'typescript';
+// Keep the compiler API used for exact JS output checks separate from the native CLI.
+import ts from 'typescript-api';
 import {checkTypeScript} from './typescript.mjs';
 import {checkBackend} from './backend.mts';
 import {checkTooling} from './tooling.mts';
@@ -30,7 +31,7 @@ visit();
 const input=paths.sort().map(path=>resolve(root,path));
 const options:ts.CompilerOptions={
   allowJs:true,checkJs:true,noEmit:true,allowImportingTsExtensions:true,skipLibCheck:false,target:ts.ScriptTarget.ESNext,
-  module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext,types:['node'],
+  module:ts.ModuleKind.NodeNext,moduleResolution:ts.ModuleResolutionKind.NodeNext,types:['node','@webgpu/types'],
 };
 const program=ts.createProgram(input,options);
 interface DiagnosticRecord {path:string; line:number; column:number; code:string; message:string}

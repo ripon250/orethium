@@ -13,8 +13,8 @@ path = "src/main.rs"
 base64-simd = { version = "=0.8.0", optional = true }
 zeroize = "1.9"
 httparse = {version = "1.10", optional = true}
-argon2 = { version = "0.5.3", features = ["zeroize"], optional = true }
-aes-gcm = { version = "0.10.3", features = ["zeroize"], optional = true }
+argon2 = { version = "=0.6.0", features = ["zeroize"], optional = true }
+aes-gcm = { version = "=0.11.1", features = ["zeroize"], optional = true }
 rustls = { version = "=0.23.49", default-features = false, features = ["std", "custom-provider"], optional = true }
 rustls-pure = { version = "=0.15.6", optional = true }
 ed25519-dalek = { version = "=3.0.0", features = ["alloc", "pkcs8", "zeroize"], optional = true }

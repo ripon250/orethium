@@ -679,7 +679,12 @@ export async function openStandalone({
 }
 if (process.send) {
   let control = Promise.resolve();
-  process.on('message', ({ seq, op, data }) => {
+  process.on('message', message => {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+    if (!('seq' in message) || !('op' in message)) return;
+    const {seq,op} = message;
+    const data = 'data' in message ? message.data : undefined;
+    if (typeof seq !== 'number' || !Number.isSafeInteger(seq) || typeof op !== 'string') return;
     control = control.then(async () => {
       try {
         const result = await handleSupervisor(op, data);

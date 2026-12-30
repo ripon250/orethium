@@ -9,4 +9,4 @@
 5. Verify publisher signatures and recovery on physical devices. Obtain independent protocol, wallet, custody and economic reviews with remediation retests.
 6. Review the public genesis, upgrade authority, governance and incident response. No local readiness result grants launch authority.
 
-[Build guide](docs/BUILD-36.md) · [Operator procedures](docs/OPERATORS-36.md) · [Storage recovery](docs/JOURNAL-36.md) · [Release decision](release/MAINNET.md)
+[Build guide](docs/BUILD-37.md) · [Operator procedures](docs/OPERATORS-37.md) · [Storage recovery](docs/JOURNAL-37.md) · [Release decision](release/MAINNET.md)

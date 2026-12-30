@@ -15,17 +15,21 @@
 
 ![A view of the Orethium Devnet skyline](web/assets/horizon.png)
 
-**Experimental Devnet · 0.11.0, Build 36 · Test assets only**
+**Experimental Devnet · 0.11.0, Build 37 · Test assets only**
 
-[Build 36 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.36) · [Setup](docs/BUILD-36.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-36.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+[Build 37 downloads](https://github.com/ripon250/orethium/releases/tag/v0.11.0-dev.37) · [Setup](docs/BUILD-37.md) · [Linux](deployment/linux/README.md) · [Operator guide](docs/OPERATORS-37.md) · [API](API.md) · [Performance](PERFORMANCE.md) · [Changes](CHANGELOG.md) · [Roadmap](ROADMAP.md)
+
+## Upgrade an operator
+
+[Compatibility and replay](docs/COMPATIBILITY-37.md) explains how to verify an older public snapshot, convert its encoding with the Rust CLI and recover missing parts from independent copies. Upgrade every reader before creating new shared private archive generations. Neither a release checksum nor a valid replay proves independent operator custody.
 
 ## Run the native Devnet
 
-Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20036/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
+Use the pinned Windows x64 or Linux x86-64 kit. On Windows extract the full archive and start Start-Preview.cmd for a disposable local faucet. On Linux follow the service guide. Record the printed genesis separately before opening http://127.0.0.1:20037/. No Node.js host is needed for the Rust validator, website server, reader or signed payment gateway.
 
-Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 36 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Older clients cannot read V10 records.
+Both ML-DSA-65 and SLH-DSA-SHA2-192f must verify for Suite 04 transactions and votes. A four-seat committee needs three votes. A seven-seat committee needs five. Build 37 restores a single seat during a local recovery rehearsal and verifies that every active seat votes again. Keep independent history backups. Older clients cannot read V10 records.
 
-Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-36.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
+Read the [security model](docs/QUANTUM-SECURITY.md) and [recovery procedures](docs/JOURNAL-37.md). The software is experimental. Windows binaries are unsigned, Android packages are development builds and iOS is provided as source. Independent audits and physical multi-host trials remain outstanding.
 
 ## Previous release and compatibility network
 
@@ -53,7 +57,7 @@ The project explores a specific question. **What would it take to require two di
 Use Node.js 24.21.0 with its bundled crypto support. Git and npm are needed for the development workflow. For the complete test suite, install PowerShell 7.4 or newer and JDK 17 or later. Use a fresh working directory.
 
 ```sh
-git clone --branch v0.11.0-dev.36 https://github.com/ripon250/orethium.git
+git clone --branch v0.11.0-dev.37 https://github.com/ripon250/orethium.git
 cd orethium
 node --version
 ```
@@ -66,7 +70,7 @@ export OTH_KEY_PASSWORD
 echo
 ```
 
-Install the Rust executable first. On Windows x64 verify the signed Build 36 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
+Install the Rust executable first. On Windows x64 verify the signed Build 37 downloads and extract the Rust tools ZIP. From the source checkout run the following command with the path to the extracted file.
 
 ```powershell
 npm run install:native -- C:\OrethiumTools\oth.exe

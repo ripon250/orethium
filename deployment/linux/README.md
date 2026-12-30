@@ -1,4 +1,4 @@
-# Linux x86-64 · Build 36
+# Linux x86-64 · Build 37
 
 Use only isolated test infrastructure. Verify the signed catalog from a separate trusted copy of the Rust client. Compare the SHA-256 digest of the compressed archive with the checked catalog entry before extracting it. Extract into a new directory. The static Linux binary needs no system Node installation. The web assets are embedded in the executable. The service examples assume systemd with encrypted credentials.
 
@@ -8,31 +8,31 @@ Run as an unprivileged account. Supply one strong disposable passphrase line thr
 
 ```sh
 umask 077
-SECRET_PROVIDER | ./oth cluster exercise ./private-lab 4 26600 8 4 0
+SECRET_PROVIDER | ./oth cluster exercise ./private-lab 4 26800 8 4 0
 ```
 
 For a persistent isolated network, pipe the same private passphrase to each command. Save the genesis and commitment on another trusted device. Use a fresh directory only for initialization. Use the actual commitment on restart.
 
 ```sh
-SECRET_PROVIDER | ./oth node init ./private-net 4 26600
-SECRET_PROVIDER | ./oth local ./private-net COMMITMENT 20036 26619 26618 --no-faucet --foreground
+SECRET_PROVIDER | ./oth node init ./private-net 4 26800
+SECRET_PROVIDER | ./oth local ./private-net COMMITMENT 20037 26819 26818 --no-faucet --foreground
 ```
 
 ## Separate services
 
 Deploy only selected roles. Place the extracted files under /opt/orethium, owned by root with no service write access. Install oth@.service (named oth.service.in in the source tree) under /etc/systemd/system. Create a dedicated system account and group named oth-ROLE for each role. Keep configuration under /etc/orethium owned by root. The executable binds local APIs to loopback. Avoid public exposure of development RPC, wallet or faucet services.
 
-For a reader, use /etc/orethium/reader.env with your independent genesis hash and locally reachable pinned RPC ports. Use a separate file and a distinct port for each additional instance. Suggested ports are 26619 for reader, 26618 for gateway, 20036 for site and 20636 for explorer. Only enable services you actually need. A reader or explorer requires no signing secret.
+For a reader, use /etc/orethium/reader.env with your independent genesis hash and locally reachable pinned RPC ports. Use a separate file and a distinct port for each additional instance. Suggested ports are 26819 for reader, 26818 for gateway, 20037 for site and 20636 for explorer. Only enable services you actually need. A reader or explorer requires no signing secret.
 
 ```text
 GENESIS=REPLACE_WITH_64_LOWERCASE_HEX_DIGITS
-SOURCES=26610,26611,26612,26613
-PORT=26619
+SOURCES=26810,26811,26812,26813
+PORT=26819
 ```
 
 On a separate host use authenticated private tunnels for each local source. Map a different port to each independently administered validator. Check genesis, tips and quorum before enabling writes. The gateway accepts signed transfers. It must never receive wallet secret material.
 
-An independent validator operator must complete the private-network enrollment procedure in docs/OPERATORS-36.md. Never copy the whole local committee or the treasury to the operator. For one installed validator, set SEAT_DIR=/var/lib/oth-validator/seat and COMMITMENT in /etc/orethium/validator.env. Limit directory permissions to the validator user. Create an encrypted systemd credential named validator from the seat passphrase via a protected local provider. Add this drop-in at /etc/systemd/system/oth@validator.service.d/credentials.conf.
+An independent validator operator must complete the private-network enrollment procedure in docs/OPERATORS-37.md. Never copy the whole local committee or the treasury to the operator. For one installed validator, set SEAT_DIR=/var/lib/oth-validator/seat and COMMITMENT in /etc/orethium/validator.env. Limit directory permissions to the validator user. Create an encrypted systemd credential named validator from the seat passphrase via a protected local provider. Add this drop-in at /etc/systemd/system/oth@validator.service.d/credentials.conf.
 
 ```ini
 [Service]

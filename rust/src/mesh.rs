@@ -32,7 +32,11 @@ use std::{
     collections::BTreeSet,
     io::{self, BufReader, IoSlice, Read, Write},
     net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream},
-    sync::{Arc, Mutex},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    thread,
     time::{Duration, Instant},
 };
 
@@ -485,7 +489,7 @@ fn pack_for(host: Ipv4Addr, wire: &Wire) -> bool {
 /// through DNS. Socket addresses and seat numbers are untrusted routing hints.
 pub struct Mesh {
     seat: u8,
-    keys: Vec<Vec<u8>>,
+    keys: verify::OperatorKeys,
     pins: Vec<Vec<u8>>,
     signer: Arc<HybridSigningKey>,
     roster: [u8; 32],
@@ -493,6 +497,17 @@ pub struct Mesh {
     clients: Vec<Arc<ClientConfig>>,
     owner: Arc<()>,
     idle: Mutex<Vec<Option<(Instant, Channel)>>>,
+    proving: AtomicUsize,
+}
+
+// At most one speculative proof per remote seat in aggregate, even when
+// concurrent RPCs request additional head observations. No queued signers.
+struct ProofPermit<'a>(&'a AtomicUsize);
+
+impl Drop for ProofPermit<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::Relaxed);
+    }
 }
 
 fn provider() -> Result<Arc<CryptoProvider>> {
@@ -514,7 +529,7 @@ impl Mesh {
         tls_seed: &[u8; 32],
         tls_keys: &[String],
     ) -> Result<Self> {
-        verify::validate_committee(keys)?;
+        let operators = verify::OperatorKeys::new(keys)?;
         if !valid_hash(pin)
             || seat == 0
             || usize::from(seat) > keys.len()
@@ -590,7 +605,7 @@ impl Mesh {
         }
         Ok(Self {
             seat,
-            keys,
+            keys: operators,
             pins,
             signer,
             roster,
@@ -598,6 +613,7 @@ impl Mesh {
             clients,
             owner: Arc::new(()),
             idle: Mutex::new((0..tls_keys.len()).map(|_| None).collect()),
+            proving: AtomicUsize::new(0),
         })
     }
 
@@ -699,12 +715,8 @@ impl Mesh {
         let binding =
             tls.export_keying_material([0; 32], b"EXPORTER-Channel-Binding", Some(&[]))?;
         let mut wire = Wire::Outgoing(StreamOwned::new(tls, sock));
-        let mut sig = vec![0; AUTH_BYTES];
         let stream = wire.stream();
-        stream.read_exact(&mut sig)?;
-        self.verify(peer, self.seat, peer, &binding, &sig)?;
-        stream.write_all(&self.prove(self.seat, peer, &binding)?)?;
-        stream.flush()?;
+        self.authenticate_listener(stream, peer, &binding)?;
         let mut accepted = [0; 1];
         stream.read_exact(&mut accepted)?;
         if accepted != [1] {
@@ -718,6 +730,56 @@ impl Mesh {
             opened: Instant::now(),
             sent: 0,
         })
+    }
+
+    fn proof_permit(&self) -> Option<ProofPermit<'_>> {
+        self.proving
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| {
+                (n < self.keys.len() - 1).then_some(n + 1)
+            })
+            .ok()
+            .map(|_| ProofPermit(&self.proving))
+    }
+
+    // The exact TLS identity, transport pin and expected seat have already
+    // been verified. Compute our response to the local TLS exporter while
+    // the other side signs. The worker cannot write to the channel. Even a
+    // finished response remains private until both remote signatures pass.
+    fn authenticate_listener(
+        &self,
+        stream: &mut dyn Duplex,
+        peer: u8,
+        binding: &[u8; 32],
+    ) -> Result<()> {
+        let prove = || {
+            self.prove(self.seat, peer, binding)
+                .map(zeroize::Zeroizing::new)
+        };
+        let response = thread::scope(|scope| -> Result<_> {
+            let worker = self.proof_permit().and_then(|permit| {
+                thread::Builder::new()
+                    .stack_size(4 << 20)
+                    .spawn_scoped(scope, move || {
+                        let _permit = permit;
+                        prove()
+                    })
+                    .ok()
+            });
+            let mut sig = vec![0; AUTH_BYTES];
+            let checked = stream
+                .read_exact(&mut sig)
+                .map_err(Into::into)
+                .and_then(|()| self.verify(peer, self.seat, peer, binding, &sig));
+            let ready = worker
+                .map(|job| job.join())
+                .transpose()
+                .map_err(|_| "Peer authentication interrupted")?;
+            checked?;
+            ready.unwrap_or_else(prove)
+        })?;
+        stream.write_all(&response)?;
+        stream.flush()?;
+        Ok(())
     }
 
     pub fn accept(&self, stream: TcpStream) -> Result<Channel> {
@@ -768,11 +830,15 @@ impl Mesh {
         binding: &[u8; 32],
         signature: &[u8],
     ) -> Result<()> {
-        verify::verify_envelope(
-            &self.keys[usize::from(peer - 1)],
+        self.keys.verify(
+            peer,
             &self.message(peer, caller, listener, binding),
             signature,
         )
+    }
+
+    pub(crate) fn operators(&self) -> &verify::OperatorKeys {
+        &self.keys
     }
 }
 
@@ -923,6 +989,51 @@ mod tests {
         a.send(&json!({"votes":"x".repeat(4*1024*1024)})).unwrap();
         assert_eq!(a.receive().unwrap(), json!({"ack":1}));
         worker.join().unwrap();
+    }
+
+    #[test]
+    fn parallel_and_serial_proofs_require_the_exact_listener_before_writing() -> Result<()> {
+        let f = Fixture::new();
+        let (caller, server) = (f.seat(1)?, f.seat(2)?);
+        let binding = random();
+        let proof = server.prove(1, 2, &binding)?;
+        for saturated in [false, true] {
+            let held: Vec<_> = if saturated {
+                (1..caller.keys.len())
+                    .map(|_| caller.proof_permit().unwrap())
+                    .collect()
+            } else {
+                vec![]
+            };
+            assert_eq!(caller.proof_permit().is_none(), saturated);
+            let attempt = |input: Vec<u8>, accept: bool| -> Result<()> {
+                let mut wire = io::Cursor::new(input.clone());
+                let outcome = caller.authenticate_listener(&mut wire, 2, &binding);
+                assert_eq!(caller.proving.load(Ordering::Relaxed), held.len());
+                if accept {
+                    outcome?;
+                    let (original, response) = wire.get_ref().split_at(AUTH_BYTES);
+                    assert_eq!(original, input);
+                    server.verify(1, 1, 2, &binding, response)?;
+                    assert!(server.verify(1, 1, 2, &random(), response).is_err());
+                } else {
+                    assert!(outcome.is_err());
+                    assert_eq!(wire.into_inner(), input, "caller disclosed a proof");
+                }
+                Ok(())
+            };
+            attempt(proof.clone(), true)?;
+            for i in [0, 1, AUTH_BYTES - 1] {
+                let mut bad = proof.clone();
+                bad[i] ^= 1;
+                attempt(bad, false)?;
+            }
+            attempt(proof[..AUTH_BYTES - 1].to_vec(), false)?;
+            attempt(server.prove(1, 2, &random())?, false)?;
+            attempt(caller.prove(1, 2, &binding)?, false)?;
+        }
+        assert_eq!(caller.proving.load(Ordering::Relaxed), 0);
+        Ok(())
     }
 
     #[test]

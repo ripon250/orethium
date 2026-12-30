@@ -1,4 +1,3 @@
-/// <reference types="@webgpu/types" />
 // One explicit, bounded dispatch for a local test challenge. Merely importing
 // this module or opening an adapter does no work on a challenge. There is no
 // network access, wallet access, timer, retry loop or background worker here.

@@ -4,7 +4,8 @@ import { existsSync, lstatSync, readFileSync, readdirSync, writeFileSync } from 
 import { stripTypeScriptTypes } from 'node:module';
 import { join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import ts from 'typescript';
+// Keep the compiler API used for exact JS output checks separate from the native CLI.
+import ts from 'typescript-api';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const source = join(root, 'typescript');
@@ -13,7 +14,7 @@ const external = new Set(['web/crypto.js','web/agility-crypto.js','web/safe-cryp
   'web/pow-worker.js','sdk/light10.test.mjs']);
 const pathFor = (name:string) => join(root, name);
 export function project(directory:string,file='tsconfig.json') {
-  const config = ts.getParsedCommandLineOfConfigFile(join(directory,file), {}, {
+  const config = ts.getParsedCommandLineOfConfigFile(join(directory,file), {types:['node','@webgpu/types']}, {
     ...ts.sys, onUnRecoverableConfigFileDiagnostic(diagnostic) {
       throw Error(ts.flattenDiagnosticMessageText(diagnostic.messageText,'\n'));
     },

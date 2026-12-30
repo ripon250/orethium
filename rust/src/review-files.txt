@@ -4,6 +4,7 @@
 .github/PULL_REQUEST_TEMPLATE.md
 .github/dependabot.yml
 .github/workflows/codeql.yml
+.github/workflows/cross-host.yml
 .github/workflows/local.yml
 .github/workflows/release-verify.yml
 CHANGELOG.md
@@ -140,6 +141,8 @@ docs/BUILD-33.md
 docs/BUILD-34.md
 docs/BUILD-35.md
 docs/BUILD-36.md
+docs/BUILD-37.md
+docs/COMPATIBILITY-37.md
 docs/COMPONENTS.md
 docs/JOURNAL-28.md
 docs/JOURNAL-29.md
@@ -150,6 +153,7 @@ docs/JOURNAL-33.md
 docs/JOURNAL-34.md
 docs/JOURNAL-35.md
 docs/JOURNAL-36.md
+docs/JOURNAL-37.md
 docs/NATIVE-18.md
 docs/NATIVE-19.md
 docs/NATIVE-20.md
@@ -170,6 +174,7 @@ docs/OPERATORS-33.md
 docs/OPERATORS-34.md
 docs/OPERATORS-35.md
 docs/OPERATORS-36.md
+docs/OPERATORS-37.md
 docs/POOL-23.md
 docs/PORTAL-23.md
 docs/REVIEW-21.md
@@ -670,6 +675,7 @@ tools/commerce-ui.mjs
 tools/committee-pilot.mjs
 tools/continuity-ui.mjs
 tools/continuity.mjs
+tools/cross-host.py
 tools/demo.mjs
 tools/desk-ui.mjs
 tools/devnet.mts
@@ -733,6 +739,7 @@ tools/typescript.mjs
 tools/typescript.mts
 tools/upgrade-check.mjs
 tools/verify-downloads.mjs
+tools/verify-operator.py
 tools/verify.mjs
 tools/wallet-ui.mjs
 transport/demo.mjs

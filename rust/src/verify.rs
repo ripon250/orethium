@@ -545,16 +545,54 @@ fn verify_slh_key(key: &SlhKey, message: &[u8], sig: &[u8]) -> Result<()> {
 }
 
 pub(crate) fn validate_committee(keys: &[String]) -> Result<()> {
+    native_committee(keys).map(drop)
+}
+
+fn native_committee(keys: &[String]) -> Result<Vec<ValidatorKey>> {
     let committee = validator_keys(keys)?;
     if !committee.iter().all(|key| key.suite() == 4) {
         return Err("Native validation requires a Suite 04 committee".into());
     }
-    Ok(())
+    Ok(committee)
 }
 
-// A state's starting and ending committee are usually identical. Keep
-// only one expanded public roster per thread, indexed by the exact ordered
-// strings. Never retain signature results, authorization or ledger state.
+// Bind parallel mesh work to the exact, validated enrollment from startup.
+// Share only expanded public keys. Every handshake and vote still checks
+// both signatures against its own fresh message and authenticated seat.
+#[cfg(feature = "node")]
+pub(crate) struct OperatorKeys(Vec<ValidatorKey>);
+
+#[cfg(feature = "node")]
+impl OperatorKeys {
+    pub(crate) fn new(keys: &[String]) -> Result<Self> {
+        Ok(Self(native_committee(keys)?))
+    }
+
+    pub(crate) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(crate) fn verify(&self, seat: u8, message: &[u8], signature: &[u8]) -> Result<()> {
+        let key = seat
+            .checked_sub(1)
+            .and_then(|id| self.0.get(usize::from(id)))
+            .ok_or("Unknown voting seat")?;
+        let slh = key
+            .slh
+            .as_deref()
+            .filter(|k| k.tag() == 4)
+            .ok_or("Missing Suite 04 operator key")?;
+        if signature.first() != Some(&4) {
+            return Err("Missing Suite 04 signature".into());
+        }
+        verify_hybrid(&key.ml, slh, message, &signature[1..])
+    }
+}
+
+// Live checks frequently traverse genesis and multiple operator handoffs.
+// Keep one current roster per thread and at most four shared expansions.
+// Compare the full ordered wire strings, never a fingerprint or a seat ID.
+// Only public keys are retained. Every signature and ledger check still runs.
 #[cfg(feature = "node")]
 fn validator_keys(keys: &[String]) -> Result<Vec<ValidatorKey>> {
     struct Expansion {
@@ -562,18 +600,34 @@ fn validator_keys(keys: &[String]) -> Result<Vec<ValidatorKey>> {
         keys: Vec<ValidatorKey>,
     }
     thread_local! {
-        static ROSTER: std::cell::RefCell<Option<Expansion>> = const { std::cell::RefCell::new(None) };
+        static ROSTER: std::cell::RefCell<Option<Arc<Expansion>>> = const { std::cell::RefCell::new(None) };
     }
+    static SHARED: std::sync::Mutex<[Option<Arc<Expansion>>; 4]> =
+        std::sync::Mutex::new([const { None }; 4]);
     ROSTER.with_borrow_mut(|slot| {
         if let Some(prior) = slot.as_ref().filter(|entry| entry.encoded == keys) {
             return Ok(prior.keys.clone());
         }
-        let expanded = expand_committee(keys)?;
-        *slot = Some(Expansion {
+        if let Ok(entries) = SHARED.lock()
+            && let Some(prior) = entries.iter().flatten().find(|e| e.encoded == keys)
+        {
+            *slot = Some(prior.clone());
+            return Ok(prior.keys.clone());
+        }
+        // Never hold the lock during expansion. Contention can duplicate
+        // work, but a cache failure cannot authorize an invalid roster.
+        let expanded = Arc::new(Expansion {
+            keys: expand_committee(keys)?,
             encoded: keys.to_vec(),
-            keys: expanded.clone(),
         });
-        Ok(expanded)
+        if let Ok(mut entries) = SHARED.lock()
+            && !entries.iter().flatten().any(|e| e.encoded == keys)
+        {
+            entries.rotate_right(1);
+            entries[0] = Some(expanded.clone());
+        }
+        *slot = Some(expanded.clone());
+        Ok(expanded.keys.clone())
     })
 }
 
@@ -2257,6 +2311,45 @@ mod tests {
 
     #[cfg(feature = "node")]
     #[test]
+    fn mesh_roster_verification_matches_raw_hybrid_for_every_seat() -> Result<()> {
+        let keys = (0..7)
+            .map(|_| crate::HybridSigningKey::generate())
+            .collect::<Result<Vec<_>>>()?;
+        let wire = keys
+            .iter()
+            .map(|k| BASE64.encode(&k.public_key()))
+            .collect::<Vec<_>>();
+        for size in [4, 7] {
+            let roster = OperatorKeys::new(&wire[..size])?;
+            assert_eq!(roster.len(), size);
+            for (i, key) in keys[..size].iter().enumerate() {
+                let id = i as u8 + 1;
+                let public = key.public_key();
+                let message = vote_message(id, &"a".repeat(64));
+                let sig = key.sign_envelope(&message)?;
+                let check = |payload: &[u8], input: &[u8], expected: bool| {
+                    assert_eq!(verify_envelope(&public, payload, input).is_ok(), expected);
+                    assert_eq!(roster.verify(id, payload, input).is_ok(), expected);
+                };
+                check(&message, &sig, true);
+                check(b"wrong vote", &sig, false);
+                for position in [0, 1, ML_SIG + 1, sig.len() - 1] {
+                    let mut changed = sig.clone();
+                    changed[position] ^= 1;
+                    check(&message, &changed, false);
+                }
+                check(&message, &sig[1..], false);
+                check(&message, &sig[..sig.len() - 1], false);
+                for other in [0, (i + 1) as u8 % size as u8 + 1, size as u8 + 1] {
+                    assert!(roster.verify(other, &message, &sig).is_err());
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[cfg(feature = "node")]
+    #[test]
     fn cached_roster_requires_the_full_ordered_key_bundle() -> Result<()> {
         let mut wire = (0..4)
             .map(|_| Ok(BASE64.encode(&crate::HybridSigningKey::generate()?.public_key())))
@@ -2267,6 +2360,35 @@ mod tests {
         wire.swap(0, 1);
         let swapped = validator_keys(&wire)?;
         assert_eq!(swapped[0].ml.encode(), original[1].ml.encode());
+        // Other workers may be validating different histories at the same
+        // time. A key bundle hit must preserve both components at every index.
+        std::thread::scope(|scope| -> Result<()> {
+            let jobs = (0..4)
+                .map(|offset| {
+                    let mut order = wire.clone();
+                    scope.spawn(move || -> Result<()> {
+                        order.rotate_left(offset);
+                        for _ in 0..6 {
+                            let expanded = validator_keys(&order)?;
+                            for (key, text) in expanded.iter().zip(&order) {
+                                let raw = decode64(text)?;
+                                assert_eq!(&key.ml.encode()[..], &raw[1..1 + ML_KEY]);
+                                let Some(SecondKey::Fast(slh)) = key.slh.as_deref() else {
+                                    return Err("Missing hash-based key".into());
+                                };
+                                assert_eq!(&slh.to_bytes()[..], &raw[1 + ML_KEY..]);
+                            }
+                            order.rotate_left(1);
+                        }
+                        Ok(())
+                    })
+                })
+                .collect::<Vec<_>>();
+            for job in jobs {
+                job.join().unwrap()?;
+            }
+            Ok(())
+        })?;
         let mut changed = decode64(&wire[0])?;
         changed[1 + ML_KEY..].copy_from_slice(&decode64(&wire[1])?[1 + ML_KEY..]);
         wire[0] = BASE64.encode(&changed);

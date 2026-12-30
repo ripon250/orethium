@@ -9,8 +9,9 @@ use crate::{
     quorum_for,
     validator::Progress,
     vault::{self, Enrollment},
-    verify::{encoded_len, verify_envelope, vote_message},
+    verify::{OperatorKeys, encoded_len, vote_message},
 };
+#[cfg(test)]
 use data_encoding::BASE64;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -119,7 +120,7 @@ fn reply(channel: &mut Channel) -> Result<Value> {
 
 // Each worker validates both vote components against its own authenticated
 // channel identity. No transport flags enter a block or a signing message.
-fn checked_vote(vote: Value, id: u8, hash: &str, keys: &[String]) -> Result<Value> {
+fn checked_vote(vote: Value, id: u8, hash: &str, keys: &OperatorKeys) -> Result<Value> {
     if vote["id"] != id || id == 0 {
         return Err("Wrong voting seat".into());
     }
@@ -131,19 +132,14 @@ fn checked_vote(vote: Value, id: u8, hash: &str, keys: &[String]) -> Result<Valu
     if bytes.first() != Some(&4) {
         return Err("Invalid vote encoding".into());
     }
-    let public = keys.get(usize::from(id) - 1).ok_or("Unknown voter")?;
-    verify_envelope(
-        &BASE64.decode(public.as_bytes())?,
-        &vote_message(id, hash),
-        &bytes,
-    )?;
+    keys.verify(id, &vote_message(id, hash), &bytes)?;
     Ok(vote)
 }
 fn request_votes(
     peers: &mut [Session],
     frame: &PeerFrame,
     hash: &str,
-    keys: &[String],
+    keys: &OperatorKeys,
 ) -> Vec<(u8, Value)> {
     exchange_using(peers, |channel| {
         channel.send_frame(frame)?;
@@ -846,7 +842,7 @@ impl Seat {
         let mut votes = Vec::new();
         let mut compact = std::collections::BTreeSet::new();
         let locks = self.locks(&body)?;
-        let keys = self.cfg.keys()?;
+        let keys = self.mesh.operators();
         let pack = peers.iter().any(|p| p.channel.packed_target());
         let remote = if pending.as_ref().is_none_or(|p| p == &body)
             && permit.as_ref() == body.get("handoff")
@@ -890,11 +886,10 @@ impl Seat {
                 // the lock immediately after signing, before waiting on any peer.
                 let destinations = &mut peers;
                 let expected = &hash;
-                let enrolled = &keys;
                 let collecting = thread::Builder::new()
                     .stack_size(8 << 20)
                     .spawn_scoped(scope, move || {
-                        request_votes(destinations, &proposal, expected, enrolled)
+                        request_votes(destinations, &proposal, expected, keys)
                     })?;
                 let local = reservation.sign();
                 drop(guard);
@@ -914,7 +909,7 @@ impl Seat {
                 now()?,
             )?;
             let proposal = proposal_frame(&body, &eligible, pack)?;
-            request_votes(&mut peers, &proposal, &hash, &keys)
+            request_votes(&mut peers, &proposal, &hash, keys)
         };
         for (id, mut vote) in remote {
             if vote["compactCommit"] == true {
@@ -1361,7 +1356,11 @@ mod compact_tests {
     #[test]
     fn vote_worker_binds_the_authenticated_seat_hash_and_both_components() -> Result<()> {
         let key = HybridSigningKey::generate()?;
-        let keys = vec![BASE64.encode(&key.public_key())];
+        let mut roster = vec![BASE64.encode(&key.public_key())];
+        for _ in 1..4 {
+            roster.push(BASE64.encode(&HybridSigningKey::generate()?.public_key()));
+        }
+        let keys = OperatorKeys::new(&roster)?;
         let hash = "b".repeat(64);
         let raw = key.sign_envelope(&vote_message(1, &hash))?;
         let vote = json!({"id":1,"signature":BASE64.encode(&raw),"compactCommit":true});

@@ -3,7 +3,7 @@
 //! out of the WebView. A review never decrypts. A signature is never broadcast.
 use aes_gcm::{
     Aes256Gcm, KeyInit, Nonce,
-    aead::{AeadInPlace, Tag},
+    aead::{AeadInOut, Tag},
 };
 use data_encoding::{BASE64, HEXLOWER};
 use orethium_local::{
@@ -94,11 +94,11 @@ pub fn execute(password: &[u8], input: &[u8]) -> Option<Vec<u8>> {
     let mut seed = Zeroizing::new([0u8; SEED_BYTES]);
     seed.copy_from_slice(&sealed[..SEED_BYTES]);
     cipher
-        .decrypt_in_place_detached(
-            Nonce::from_slice(&iv),
+        .decrypt_inout_detached(
+            &Nonce::from(iv),
             AAD,
-            &mut seed[..],
-            Tag::<Aes256Gcm>::from_slice(&sealed[SEED_BYTES..]),
+            (&mut seed[..]).into(),
+            &Tag::<Aes256Gcm>::try_from(&sealed[SEED_BYTES..]).ok()?,
         )
         .ok()?;
     let tx = order
@@ -112,19 +112,18 @@ pub fn execute(password: &[u8], input: &[u8]) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use aes_gcm::aead::{AeadCore, AeadInPlace, OsRng, rand_core::RngCore};
     use orethium_local::verify_transaction;
 
     fn random_bytes<const N: usize>() -> Zeroizing<[u8; N]> {
         let mut bytes = Zeroizing::new([0; N]);
-        OsRng.try_fill_bytes(&mut bytes[..]).unwrap();
+        getrandom::fill(&mut bytes[..]).unwrap();
         bytes
     }
 
     fn fixture() -> (serde_json::Value, Zeroizing<String>) {
         let password = Zeroizing::new(BASE64.encode(&random_bytes::<24>()[..]));
         let salt = random_bytes::<16>();
-        let iv = Aes256Gcm::generate_nonce(&mut OsRng);
+        let iv = Nonce::from(*random_bytes::<12>());
         let seed = random_bytes::<SEED_BYTES>();
         let from = key_from_seed(&seed[..]).unwrap().address().unwrap();
         let to = key_from_seed(&random_bytes::<SEED_BYTES>()[..])

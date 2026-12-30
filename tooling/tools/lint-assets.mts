@@ -6,7 +6,7 @@ import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const root = realpathSync(fileURLToPath(new URL('../node_modules', import.meta.url)));
-const hash = (bytes:import('node:crypto').BinaryLike) => createHash('sha256').update(bytes).digest('hex');
+const hash = (bytes:string | Uint8Array) => createHash('sha256').update(bytes).digest('hex');
 
 // Playwright Core 1.66.1. Only untagged string/template literals in this
 // revision contain these bytes. Escapes preserve the YAML and terminal tokens.

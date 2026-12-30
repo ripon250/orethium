@@ -16,7 +16,7 @@ import {matchPublication} from '../web/publication.js';
 const dir=mkdtempDisposableSync(join(tmpdir(),'oth-media-ui-'));
 const random=()=>randomBytes(28).toString('hex');
 const widths=[1440,390,320,768,1024];
-const sha=(buffer: import('node:crypto').BinaryLike)=>createHash('sha256').update(buffer).digest('hex');
+const sha=(buffer: string | Uint8Array)=>createHash('sha256').update(buffer).digest('hex');
 const errors: string[]=[],posts=[],publicationReads:string[]=[],publications:object[]=[],proofs:object[]=[];
 const out=process.env.OTH_QA_OUT;
 let app:Awaited<ReturnType<typeof start>>|undefined,page: import('playwright-core').Page|undefined,browser,node:Orethium,layouts=0,account: string,recipient;

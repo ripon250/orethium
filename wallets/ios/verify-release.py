@@ -59,7 +59,7 @@ def check_policy(kind: str, team: str, pin: str, info: dict, rights: dict, profi
     bundle, program = APPS[kind]
     identity = team + "." + bundle
     expected = {
-        "CFBundleIdentifier": bundle, "CFBundleVersion": "30",
+        "CFBundleIdentifier": bundle, "CFBundleVersion": "31",
         "CFBundleShortVersionString": "0.11.0", "CFBundleExecutable": program,
         "CFBundlePackageType": "APPL", "CFBundleSupportedPlatforms": ["iPhoneOS"],
     }
@@ -150,7 +150,7 @@ def verify(kind: str, path: Path, source: Path, team: str, pin: str,
     require(digest(payload(profile)) == profile_digest and
             digest(payload(app / program, 128 << 20)) == program_digest,
             "Profile or application changed during verification")
-    return {"bundle": bundle, "version": "0.11.0", "build": 30,
+    return {"bundle": bundle, "version": "0.11.0", "build": 31,
             "team": team, "certificateSha256": pin, "signedBundleVerified": True,
             "offlineAssetsMatched": True, "physicalDeviceTested": False,
             "profileSha256": profile_digest, "executableSha256": program_digest,
@@ -173,7 +173,7 @@ def self_test() -> None:
                   "get-task-allow": False, "keychain-access-groups": [team + "." + bundle]}
         info = {"CFBundleIdentifier": bundle, "CFBundleExecutable": program,
                 "CFBundleShortVersionString": "0.11.0", "CFBundlePackageType": "APPL",
-                "CFBundleVersion": "30", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
+                "CFBundleVersion": "31", "CFBundleSupportedPlatforms": ["iPhoneOS"]}
         if kind == "miner":
             info["NSAppTransportSecurity"] = MINER_ATS
         enrolled = ["ABCD1234-0000012345ABCDEF", "4" * 40]

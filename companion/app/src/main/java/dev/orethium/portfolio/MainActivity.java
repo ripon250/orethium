@@ -300,7 +300,7 @@ public final class MainActivity extends Activity {
     }
     // Select a specific local bridge. Do not try other ports after any error.
     private enum Reader {
-        CURRENT(25319,"BUILD 30"),PREVIOUS(25219,"BUILD 29"),OLDER(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
+        CURRENT(25419,"BUILD 31"),PREVIOUS(25319,"BUILD 30"),OLDER(25219,"BUILD 29"),V28(25119,"BUILD 28"),LEGACY(19749,"COMPATIBILITY");
         private static final String HOST="127.0.0.1";
         private final int localPort;
         private final String label;
@@ -400,6 +400,15 @@ public final class MainActivity extends Activity {
                      (seats==7 && quorum==5 && "testnet".equals(status.get("profile")))),
                     "EXPECTED HYBRID SUITE 04 AND A SUPPORTED COMMITTEE");
         }
+        // Each token page repeats the account fields. Compare their validated
+        // integer values so a switched or stale reader cannot mix snapshots.
+        private static void sameNative(JSONObject first,JSONObject next)throws Exception{
+            for(String field:new String[]{"liquid","staked","vesting","supply","balance","balanceWithVesting"}){
+                check(number(first,field)==number(next,field),WRONG);
+            }
+            check(first.has("orderEscrow")==next.has("orderEscrow") &&
+                    (!first.has("orderEscrow") || number(first,"orderEscrow")==number(next,"orderEscrow")),WRONG);
+        }
         private static void asset(JSONObject a,String network,boolean nativeCoin,Snapshot snap)throws Exception{
             String sym=a.getString("symbol");
             check(sym.matches("[A-Z][A-Z0-9]{1,11}")&&("OTH".equals(sym)==nativeCoin)
@@ -437,20 +446,26 @@ public final class MainActivity extends Activity {
                     (snap.height!=minimumHeight||snap.tip.equals(expectedTip)),"CHAIN TIP CHANGED UNEXPECTEDLY");
             snap.network=network;
             int offset=0;long count=-1;
+            JSONObject initialNative=null;
             do{
                 JSONObject page=get("/api/portfolio/"+address+"?limit=100&offset="+offset);
                 check(network.equals(page.get("network"))&&address.equals(page.get("address")),WRONG);
                 check(snap.tip.equals(page.get("tip"))&&snap.height==number(page,"height"),"NEW BLOCK DURING UPDATE");
                 JSONObject tokens=page.getJSONObject("tokens");
-                if(offset==0){
-                    asset(page.getJSONObject("native"),network,true,snap);
+                JSONObject coin=page.getJSONObject("native");
+                if(initialNative==null){
+                    initialNative=coin;
                     snap.nonce=number(page,"nonce");
                     snap.controller=page.getString("controller");
                     check(hasWalletShape(snap.controller),WRONG);
                     snap.nfts=number(page,"nfts");
                     count=number(tokens,"total");
                     check(count<=1000,"OVER 1,000 TOKENS   /   USE EXPLORER");
+                }else{
+                    sameNative(initialNative,coin);
+                    check(snap.nfts==number(page,"nfts"),WRONG);
                 }
+                asset(coin,network,true,snap);
                 check(snap.nonce==number(page,"nonce")&&snap.controller.equals(page.get("controller")),WRONG);
                 JSONArray items=tokens.getJSONArray("items");
                 check(number(tokens,"total")==count&&number(tokens,"offset")==offset&&

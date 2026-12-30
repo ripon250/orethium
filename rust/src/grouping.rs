@@ -106,6 +106,46 @@ pub(super) fn start(shared: Shared) -> crate::Result<Queue> {
     Ok(queue)
 }
 
+// Each lane works from the same immutable authenticated tip. Preserve arrival
+// order for conflicting accounts and never publish a partial set of checks.
+fn preflight<T: Sync>(
+    requests: &[T],
+    check: impl Fn(&T) -> bool + Sync,
+) -> crate::Result<Vec<bool>> {
+    if requests.len() > LIMIT {
+        return Err("Oversized preflight group".into());
+    }
+    let lanes = thread::available_parallelism()
+        .map_or(1, usize::from)
+        .min(4)
+        .min(requests.len());
+    if lanes < 2 {
+        return Ok(requests.iter().map(check).collect());
+    }
+    thread::scope(|scope| {
+        let mut workers = Vec::with_capacity(lanes - 1);
+        let mut pieces = requests.chunks(requests.len().div_ceil(lanes));
+        let first = pieces.next().ok_or("Empty preflight")?;
+        let verify = &check;
+        for piece in pieces {
+            workers.push(
+                thread::Builder::new()
+                    .name("oth-group-check".into())
+                    .stack_size(8 << 20)
+                    .spawn_scoped(scope, move || piece.iter().map(verify).collect::<Vec<_>>())?,
+            );
+        }
+        let mut result: Vec<_> = first.iter().map(verify).collect();
+        for job in workers {
+            result.extend(job.join().map_err(|_| "Interrupted preflight")?);
+        }
+        if result.len() != requests.len() {
+            return Err("Incomplete preflight".into());
+        }
+        Ok(result)
+    })
+}
+
 // Invalid signatures and stale nonces cannot reserve another wallet's address.
 // Check each request in isolation before using its addresses for exclusion.
 // submit_verified repeats full execution for the exact combined block.
@@ -121,20 +161,25 @@ fn dispatch(reader: &mut Reader, group: Vec<Intent>) {
         }
         return;
     };
+    let state = source.replica.state();
+    let Ok(valid) = preflight(&group, |intent| {
+        intent.tip == head.tip
+            && crate::node::check_submission(state, head.height, std::slice::from_ref(&intent.tx))
+                .is_ok()
+    }) else {
+        for intent in group {
+            intent.reject(-32001, "Preflight unavailable");
+        }
+        return;
+    };
     let mut accounts = BTreeSet::new();
     let mut accepted = Vec::new();
-    for i in group {
+    for (i, checked) in group.into_iter().zip(valid) {
         if i.tip != head.tip {
             i.reject(-32003, "Stale preflight tip");
             continue;
         }
-        if crate::node::check_submission(
-            source.replica.state(),
-            head.height,
-            std::slice::from_ref(&i.tx),
-        )
-        .is_err()
-        {
+        if !checked {
             i.reject(-32006, "Local checks rejected transfer before submission");
             continue;
         }
@@ -176,6 +221,17 @@ fn dispatch(reader: &mut Reader, group: Vec<Intent>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preflight_preserves_order_and_rejection_positions() {
+        for n in 0..=LIMIT {
+            let ids: Vec<_> = (0..n).collect();
+            assert_eq!(
+                preflight(&ids, |v| v % 3 != 0).unwrap(),
+                ids.iter().map(|v| v % 3 != 0).collect::<Vec<_>>()
+            );
+        }
+        assert!(preflight(&[0; LIMIT + 1], |_| true).is_err());
+    }
     #[test]
     fn rejects_invalid_method_parameters_without_queueing() {
         let (queue, reader) = sync_channel(1);

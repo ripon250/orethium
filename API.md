@@ -1,15 +1,15 @@
 # Orethium local API changes in 0.11
 
-## Build 30 native APIs
+## Build 31 native APIs
 
-GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-30.md#build-30-native-services).
+GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-31.md#build-30-native-services).
 
 
 The native CLI works offline for source and evidence review. Run `oth source ROOT` to compute the local review digest. Pass an independent 64-character lowercase SHA-256 digest as the last argument to require a match. Only the compiled inventory is read. Verify the source ZIP digest separately.
 
-The [readiness procedure](docs/BUILD-30.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-30.md).
+The [readiness procedure](docs/BUILD-31.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-31.md).
 
-The [native guide](docs/BUILD-30.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-31.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|

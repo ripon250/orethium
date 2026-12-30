@@ -3,10 +3,12 @@
 mod handoff;
 use orethium_local::wallet::{EXPORT_BYTES, MAX_REPLY, MAX_REQUEST, SEED_BYTES, request};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use zeroize::{Zeroize, Zeroizing};
+use zeroize::Zeroize;
+#[cfg(feature = "android")]
+use zeroize::Zeroizing;
 
-fn sizes_ok(secret: usize, bytes: usize) -> bool {
-    matches!(secret, 0 | SEED_BYTES | EXPORT_BYTES) && (1..=MAX_REQUEST).contains(&bytes)
+fn valid_key_len(secret: usize) -> bool {
+    matches!(secret, 0 | SEED_BYTES | EXPORT_BYTES)
 }
 
 /// C ABI v1. Success returns the exact number of public UTF-8 bytes written.
@@ -76,7 +78,7 @@ enum Mode {
 impl Mode {
     fn valid(self, secret: usize, input: usize) -> bool {
         match self {
-            Self::Wallet => sizes_ok(secret, input),
+            Self::Wallet => valid_key_len(secret) && (1..=MAX_REQUEST).contains(&input),
             Self::Handoff => handoff::valid_size(secret, input),
         }
     }
@@ -85,6 +87,16 @@ impl Mode {
             Self::Wallet => request(secret, input).ok(),
             Self::Handoff => handoff::execute(secret, input),
         }
+    }
+}
+
+/// Borrow the caller's single-use secret without making another heap copy.
+/// The owner remains responsible for clearing any copies held by its runtime.
+struct Disposable<'a>(&'a mut [u8]);
+
+impl Drop for Disposable<'_> {
+    fn drop(&mut self) {
+        self.0.zeroize();
     }
 }
 
@@ -97,25 +109,34 @@ unsafe fn call(
     output: *mut u8,
     output_len: usize,
 ) -> usize {
-    if (secret_len > 0 && secret.is_null())
-        || input.is_null()
-        || output.is_null()
-        || !mode.valid(secret_len, input_len)
-        || output_len != MAX_REPLY
-    {
+    // Never dereference a null pointer or an unsupported length. For valid
+    // secret buffers, erase on every exit, including a rejected request or
+    // missing output. Check the request size separately before reading it.
+    let supported = match mode {
+        Mode::Wallet => valid_key_len(secret_len),
+        Mode::Handoff => secret_len <= handoff::MAX_PASSWORD,
+    };
+    if !supported || (secret_len > 0 && secret.is_null()) {
         return 0;
     }
     catch_unwind(AssertUnwindSafe(|| {
-        let mut unlocked = Zeroizing::new(Vec::new());
-        if secret_len != 0 {
-            // SAFETY: the FFI contract requires disjoint writable storage.
-            let bytes = unsafe { std::slice::from_raw_parts_mut(secret, secret_len) };
-            unlocked.extend_from_slice(bytes);
-            bytes.zeroize();
+        let unlocked = Disposable(if secret_len == 0 {
+            &mut []
+        } else {
+            // SAFETY: a nonempty secret is a valid, writable, disjoint
+            // buffer according to the C ABI, including on argument errors.
+            unsafe { std::slice::from_raw_parts_mut(secret, secret_len) }
+        });
+        if input.is_null()
+            || output.is_null()
+            || !mode.valid(secret_len, input_len)
+            || output_len != MAX_REPLY
+        {
+            return 0;
         }
         // SAFETY: input is a nonempty, bounded, caller-owned buffer.
         let bytes = unsafe { std::slice::from_raw_parts(input, input_len) };
-        let Some(reply) = mode.run(&unlocked, bytes) else {
+        let Some(reply) = mode.run(unlocked.0, bytes) else {
             return 0;
         };
         if reply.len() > output_len {
@@ -179,8 +200,8 @@ mod tests {
         let mut secret = [0; SEED_BYTES];
         let mut out = [0; MAX_REPLY];
         let input = br#"{"op":"address"}"#;
-        // SAFETY: normal buffers satisfy their bounds. Null input/output and
-        // unsupported sizes are rejected before any pointer is dereferenced.
+        // SAFETY: valid secret buffers are writable even on rejected requests.
+        // Invalid input and output buffers are never accessed.
         unsafe {
             assert_eq!(
                 oth_wallet_v1(
@@ -227,6 +248,67 @@ mod tests {
                 0
             );
         }
+    }
+
+    #[test]
+    fn early_rejections_consume_valid_single_use_secrets() {
+        for (mode, size) in [
+            (Mode::Wallet, SEED_BYTES),
+            (Mode::Wallet, EXPORT_BYTES),
+            (Mode::Handoff, 1),
+            (Mode::Handoff, handoff::MAX_PASSWORD),
+        ] {
+            for failure in 0..4 {
+                let mut secret = vec![7; size];
+                let mut out = vec![55; MAX_REPLY];
+                let input = [0; 65];
+                let data = if failure == 0 {
+                    std::ptr::null()
+                } else {
+                    input.as_ptr()
+                };
+                let len = if failure == 1 { 0 } else { input.len() };
+                let dest = if failure == 2 {
+                    std::ptr::null_mut()
+                } else {
+                    out.as_mut_ptr()
+                };
+                let capacity = if failure == 3 {
+                    MAX_REPLY - 1
+                } else {
+                    MAX_REPLY
+                };
+                // SAFETY: the supplied secret is valid for the entire call.
+                // Null data and output pointers are rejected before use.
+                let count =
+                    unsafe { call(mode, secret.as_mut_ptr(), size, data, len, dest, capacity) };
+                assert_eq!(count, 0);
+                assert!(secret.iter().all(|&x| x == 0));
+                assert!(out.iter().all(|&x| x == 55));
+            }
+        }
+    }
+
+    #[test]
+    fn valid_request_consumes_the_supplied_secret() {
+        use aes_gcm::aead::{OsRng, rand_core::RngCore};
+        let mut secret = [0; SEED_BYTES];
+        OsRng.try_fill_bytes(&mut secret).unwrap();
+        let input = br#"{"op":"address"}"#;
+        let mut out = vec![0; MAX_REPLY];
+        // SAFETY: all three buffers are distinct and have their stated sizes.
+        let count = unsafe {
+            oth_wallet_v1(
+                secret.as_mut_ptr(),
+                secret.len(),
+                input.as_ptr(),
+                input.len(),
+                out.as_mut_ptr(),
+                out.len(),
+            )
+        };
+        assert!(count > 0);
+        assert!(secret.iter().all(|&x| x == 0));
     }
 
     #[test]

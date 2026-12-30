@@ -150,14 +150,25 @@ fn canonical_body(block: &Block) -> Result<Vec<u8>> {
     if block.handoff.is_some() || block.height > MAX_SAFE || block.timestamp > MAX_SAFE {
         return super::canonical(&block.body());
     }
+    // Reserve from the strings we actually hold, never a declared length.
+    // Leave room for the ordinary block header and transaction metadata.
+    // Larger or escaped payloads grow normally under the existing limits.
+    let mut capacity = 256usize;
     for tx in &block.txs {
         if !super::canonical_order(tx)? {
             return super::canonical(&block.body());
         }
+        if let Some(signature) = tx["signature"].as_str() {
+            let key_len = tx["publicKey"].as_str().map_or(0, str::len);
+            capacity = capacity
+                .saturating_add(signature.len())
+                .saturating_add(key_len)
+                .saturating_add(512);
+        }
     }
     // Keep the canonical order explicit. All dynamic fields still pass
     // through the normal encoder, including the two string commitments.
-    let mut bytes = Vec::new();
+    let mut bytes = Vec::with_capacity(capacity.min(FRAME_LIMIT));
     bytes.extend_from_slice(br#"{"height":"#);
     serde_json::to_writer(&mut bytes, &block.height)?;
     bytes.extend_from_slice(br#","prevHash":"#);
@@ -706,10 +717,15 @@ mod tests {
         };
         for tx in [
             json!({"z":"π\n\"","nested":{"y":1,"a":[-3,4]}}),
-            json!({"signature":"A".repeat(51_968),"memo":"\r\n"}),
+            json!({"signature":"A".repeat(51_968),"publicKey":"X".repeat(2668),"memo":"\r\n"}),
         ] {
             block.txs.push(tx);
             let bytes = canonical_body(&block)?;
+            let original = json!({
+                "height": block.height, "prevHash": block.prev_hash,
+                "timestamp": block.timestamp, "stateRoot": block.state_root, "txs": block.txs
+            });
+            assert_eq!(original, block.body());
             assert_eq!(bytes, super::super::canonical(&block.body())?);
             assert_eq!(
                 super::super::digest_canonical("BLOCK", &bytes),

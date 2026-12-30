@@ -22,7 +22,7 @@ export const guides:M.Guide[] = [
     sections:[
       {
         title:'Check the runtime',
-        text:'Use Start-Orethium.cmd for the Build 30 native Windows site, wallet, validators and explorer. The native kit requires PowerShell 7.4 or later. For the separate source compatibility lab use the Node environment below. Always check the genesis for the network you selected.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
+        text:'Use Start-Orethium.cmd for the Build 31 native Windows site, wallet, validators and explorer. The native kit requires PowerShell 7.4 or later. For the separate source compatibility lab use the Node environment below. Always check the genesis for the network you selected.\nUse Node.js 24.21 or later with ML-DSA-65, SLH-DSA-SHA2-192f, SQLite and the X25519MLKEM768 TLS group.',
         lang:'Shell',
         code:`node --version
 node -e "for (const key of ['ml-dsa-65','slh-dsa-sha2-192f']) console.log(require('node:crypto').generateKeyPairSync(key).publicKey.asymmetricKeyType)"
@@ -31,12 +31,24 @@ node -e "console.log(typeof require('node:sqlite').DatabaseSync)"`,
       },
       {
         title:'Install the verified Rust executable',
-        text:'On Windows x64, extract the Build 30 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
+        text:'On Windows x64, extract the Build 31 Rust download. Pass the path to oth.exe to the installer below. It checks the release digest before copying the binary. For a trusted local build on any supported platform, build the release target and set OTH_RUST_SHA256 from an independently verified digest.',
         code:'npm run install:native -- "C:\\path\\to\\oth.exe"', lang:'PowerShell',
         note:'Keep the binary in rust/target/release. A missing binary or a different digest stops startup. See docs/BUILD-23.md for native node settings.'
       },
       {
-        title:'Start the web development network',
+        title:'Start the native Rust network',
+        text:'On Windows, Start-Preview.cmd uses the verified local executable and enables the Devnet faucet. The Rust supervisor starts the four validators, website, reader and gateway. Record the genesis before making a payment. The separate testnet uses seven validators.',
+        code:'.\\Start-Preview.cmd', lang:'PowerShell',
+        rows:[
+          ['Local address','Role'],
+          ['http://127.0.0.1:20031/','Devnet website and wallet'],
+          ['http://127.0.0.1:25419/api/status','Verified read-only replica'],
+          ['http://127.0.0.1:25418/rpc','Signed submissions only']
+        ],
+        note:'On other systems use the native local command with an independently pinned enrollment. See docs/BUILD-31.md.'
+      },
+      {
+        title:'Run the separate compatibility lab',
         text:'Windows protects node keys with DPAPI under your current user profile.\nOn other systems, set OTH_KEY_PASSWORD before the first launch. Use a unique passphrase of at least 16 characters. This enables the scrypt vault, which also works on Windows. Keep this passphrase separate from wallet passwords and use it on every restart.\nRun the command below once to start the HTTP server and four local validators. Leave that terminal open.',
         code:'node server.mjs', lang:'Shell',
         rows:[
@@ -809,7 +821,7 @@ node rust/node-interop.mjs rust/target/release/oth.exe`,
       },
       {
         title:'Require agreement before signing',
-        text:'For the standalone Windows kit, run Start-Rust.ps1 with your original data directory. The default site uses port 20030. Save a journal pin separately before restoring a validator. Compare the certified tip and state root after recovery. The Build 30 launcher starts native validators, a website, a reader and a signed gateway. The optional PilotGenesis, PilotRpcStart and PilotSitePort settings display an independently verified seven-seat summary on the four-seat site. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
+        text:'For the standalone Windows kit, run Start-Rust.ps1 with your original data directory. The default site uses port 20031. Save a journal pin separately before restoring a validator. Compare the certified tip and state root after recovery. The Build 31 launcher starts native validators, a website, a reader and a signed gateway. The optional PilotGenesis, PilotRpcStart and PilotSitePort settings display an independently verified seven-seat summary on the four-seat site. Use a fresh, unpruned Devnet and a verified binary. The Rust worker checks the proposer, both signatures, balances and the proposed state root. An unsupported operation blocks the vote.',
         lang:'PowerShell',code:`$bin = Resolve-Path rust/target/release/oth.exe
 $env:OTH_RUST_SHA256 = (Get-FileHash $bin -Algorithm SHA256).Hash.ToLowerInvariant()
 $env:OTH_DATA = Join-Path $PWD 'data-local-native18'

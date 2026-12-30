@@ -129,7 +129,7 @@ fn request_votes(
 
 // Fields are in canonical JSON order. Borrow large payloads directly and
 // serialize each multicast frame once for all authenticated streams.
-fn proposal_frame(candidate: &Value, eligible: &[u8]) -> Result<PeerFrame> {
+fn proposal_frame(candidate: &Value, eligible: &[u8], pack: bool) -> Result<PeerFrame> {
     PeerFrame::with_payload(|bytes| {
         bytes.extend_from_slice(br#"{"candidate":"#);
         crate::verify::write_wire(bytes, candidate)?;
@@ -137,7 +137,8 @@ fn proposal_frame(candidate: &Value, eligible: &[u8]) -> Result<PeerFrame> {
         serde_json::to_writer(&mut *bytes, eligible)?;
         bytes.extend_from_slice(br#","op":"vote"}"#);
         Ok(())
-    })
+    })?
+    .multicast(pack)
 }
 
 fn forward_frame(txs: &[Value]) -> Result<PeerFrame> {
@@ -166,18 +167,16 @@ fn participated(info: &Info, id: u8, receipt: &Value) -> bool {
             .is_some_and(|v| v.iter().any(|vote| vote["id"] == id))
 }
 
-fn seal_frame(block: &Value) -> Result<PeerFrame> {
-    #[derive(Serialize)]
-    struct Request<'a> {
-        hash: &'a Value,
-        op: &'static str,
-        votes: &'a Value,
-    }
-    PeerFrame::encode(&Request {
-        hash: &block["hash"],
-        op: "seal",
-        votes: &block["votes"],
-    })
+fn seal_frame(block: &Value, pack: bool) -> Result<PeerFrame> {
+    PeerFrame::with_payload(|bytes| {
+        bytes.extend_from_slice(br#"{"hash":"#);
+        crate::verify::write_wire(bytes, &block["hash"])?;
+        bytes.extend_from_slice(br#","op":"seal","votes":"#);
+        crate::verify::write_wire(bytes, &block["votes"])?;
+        bytes.push(b'}');
+        Ok(())
+    })?
+    .multicast(pack)
 }
 
 // Bound fan-out by the enrolled committee size. Each worker owns a separate
@@ -719,6 +718,7 @@ impl Seat {
         let mut compact = std::collections::BTreeSet::new();
         let locks = self.locks(&body)?;
         let keys = self.cfg.keys()?;
+        let pack = peers.iter().any(|p| p.channel.packed_target());
         let remote = if pending.as_ref().is_none_or(|p| p == &body)
             && permit.as_ref() == body.get("handoff")
         {
@@ -736,7 +736,7 @@ impl Seat {
                         .then(|| {
                             thread::Builder::new()
                                 .stack_size(4 << 20)
-                                .spawn_scoped(scope, || proposal_frame(&body, &eligible))
+                                .spawn_scoped(scope, || proposal_frame(&body, &eligible, pack))
                                 .ok()
                         })
                         .flatten();
@@ -752,7 +752,7 @@ impl Seat {
                         Some(worker) => worker
                             .join()
                             .map_err(|_| "Proposal encoding interrupted")??,
-                        None => proposal_frame(&body, &eligible)?,
+                        None => proposal_frame(&body, &eligible, pack)?,
                     };
                     Ok((reservation, frame))
                 })?;
@@ -784,7 +784,7 @@ impl Seat {
                 body.clone(),
                 now()?,
             )?;
-            let proposal = proposal_frame(&body, &eligible)?;
+            let proposal = proposal_frame(&body, &eligible, pack)?;
             request_votes(&mut peers, &proposal, &hash, &keys)
         };
         for (id, mut vote) in remote {
@@ -797,7 +797,7 @@ impl Seat {
             return Err("Certificate incomplete. Retry the exact signed batch".into());
         }
         body["votes"] = Value::Array(votes);
-        let seal = seal_frame(&body)?;
+        let seal = seal_frame(&body, pack)?;
         self.chain()?.commit(body.clone())?;
         let acknowledgements = exchange_using(&mut peers, |channel| {
             let frame = compact.contains(&channel.peer()).then_some(&seal);
@@ -1003,12 +1003,24 @@ pub fn command(args: &[String]) -> Result<()> {
             let cfg = Enrollment::load(Path::new(roster), pin)?;
             vault::enroll(Path::new(path), &cfg, &vault::read_password()?)?
         }
-        [op, path, pin, output] if matches!(op.as_str(), "snapshot" | "snapshot-packed") => {
+        [op, path, pin, output]
+            if matches!(
+                op.as_str(),
+                "snapshot" | "snapshot-packed" | "snapshot-compact"
+            ) =>
+        {
+            use crate::archive::SnapshotFormat;
+            let format = match op.as_str() {
+                "snapshot" => SnapshotFormat::Json,
+                "snapshot-packed" => SnapshotFormat::Packed,
+                "snapshot-compact" => SnapshotFormat::Compact,
+                _ => return Err("Unsupported snapshot format".into()),
+            };
             let dir = Path::new(path);
             let cfg = Enrollment::load(dir, pin)?;
             let key = vault::open(dir, &cfg, &vault::read_password()?)?;
             let mut log = Journal::open(dir, key.id, &cfg)?;
-            checkpoint::export(&mut log, Path::new(output), op == "snapshot-packed")?
+            checkpoint::export(&mut log, Path::new(output), format)?
         }
         [op, path, pin] if op == "checkin" => {
             let dir = Path::new(path);
@@ -1242,10 +1254,10 @@ mod compact_tests {
         let ack = json!({"tip":block["hash"],"height":6});
         let full = PeerFrame::encode(&json!({"op":"commit","block":block}))?;
         let mut payload = json!({"op":"seal","hash":block["hash"],"votes":block["votes"]});
-        let seal = seal_frame(&block)?;
+        let seal = seal_frame(&block, false)?;
         assert_eq!(seal, PeerFrame::encode(&payload)?);
         assert_eq!(
-            proposal_frame(&block, &[1, 2, 3, 4])?,
+            proposal_frame(&block, &[1, 2, 3, 4], false)?,
             PeerFrame::encode(&json!({"op":"vote","candidate":block,"eligible":[1,2,3,4]}))?
         );
         assert!(serde_json::to_vec(&payload)?.len() < serde_json::to_vec(&block)?.len());

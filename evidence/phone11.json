@@ -1,8 +1,8 @@
 {
-  "capturedAt": "2026-12-30T18:24:01.788Z",
+  "capturedAt": "2026-12-30T19:22:02.184Z",
   "scope": "Offline headless Chrome, 360 x 740 browser viewport, generated test request and QR image",
   "format": "OTH-WORK-1",
-  "sha256": "9d825412382ac4707f235606ad4f6a6e25539d6034aaf83c789d42affcf20773",
+  "sha256": "743d23269b67819f0a1efddc8fc44bd8bdf0a5bfb539538aa82124ef4c183272",
   "imports": {
     "text": true,
     "jsonFile": true,

@@ -7,7 +7,7 @@ import {FAST,HybridVerifier,parseEnvelope} from '../ledger/envelope.mjs';
 import {manifest} from '../release-tools/checks.mjs';
 import {BUILD_PIN} from '../services/build-pin.mjs';
 
-const hash=(bytes:import('node:crypto').BinaryLike)=>createHash('sha256').update(bytes).digest('hex');
+const hash=(bytes:string | Uint8Array)=>createHash('sha256').update(bytes).digest('hex');
 const digest=(value: string)=>typeof value==='string'&&/^[0-9a-f]{64}$/.test(value);
 export function reviewBytes(subject: string,report: string){
   check(digest(subject)&&digest(report),'Expected two SHA-256 digests');

@@ -9,8 +9,7 @@
       ".."
     ],
     "types": [
-      "node",
-      "@webgpu/types"
+      "node"
     ],
     "allowJs": true,
     "checkJs": false,

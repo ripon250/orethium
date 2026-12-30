@@ -2427,6 +2427,139 @@ mod tests {
     }
 
     #[test]
+    fn mixed_voters_and_catchup_share_complete_signed_history() -> Result<()> {
+        let f = Fixture::new()?;
+        let dir = f.dir.canonicalize()?;
+        let classic = dir.join("classic");
+        let shared = dir.join("shared");
+        fs::create_dir(&classic)?;
+        fs::create_dir(&shared)?;
+        let mut seats = Vec::new();
+        for id in 1..=4u8 {
+            let path = dir.join(format!("source{id}"));
+            fs::create_dir(&path)?;
+            initialize(&path, id, &f.cfg.commitment()?)?;
+            seats.push((path.clone(), Journal::open(&path, id, &f.cfg)?));
+        }
+        let mut blocks = Vec::new();
+        for height in 1..=3 {
+            let rows = (1..=32)
+                .map(|n| {
+                    f.treasury.sign_transfer(
+                        f.cfg.genesis["network"].as_str().unwrap(),
+                        (height - 1) * 32 + n,
+                        &f.voters[0].address()?,
+                        42,
+                        "Shared history with catch-up",
+                    )
+                })
+                .collect::<Result<Vec<_>>>()?;
+            let head = seats[0].1.progress()?;
+            let mut block = seats[0].1.propose(&head, &rows, None, height)?;
+            let mut votes = Vec::new();
+            for (i, (_, seat)) in seats.iter_mut().take(3).enumerate() {
+                votes.push(seat.vote(
+                    &f.voters[i],
+                    head.leader_order[0],
+                    LIVE,
+                    &[],
+                    &block,
+                    height,
+                )?);
+            }
+            block["votes"] = Value::Array(votes);
+            // The fourth validator receives a complete certificate and never
+            // signs the proposal. All seats commit the identical signed block.
+            for (_, seat) in &mut seats {
+                seat.commit(block.clone())?;
+            }
+            blocks.push(block);
+        }
+        let (mut logical, mut added, mut markers, mut split) = (0u64, 0u64, 0u64, 0u64);
+        // Export the catching-up seat first. Object discovery must work in
+        // either direction without any seat depending on another's index.
+        for (i, (path, mut seat)) in seats.into_iter().enumerate().rev() {
+            let id = (i + 1) as u8;
+            let pin = seat.pin()?;
+            let hot = dir.join(format!("marker{id}.oth"));
+            let restored = dir.join(format!("restored{id}.oth"));
+            let original = path.join("votes.oth");
+            logical += fs::metadata(&original)?.len();
+            cold::classic_archive(&mut seat, &path, &f.cfg, &classic)?;
+            let report = cold::prepare_shared(seat, &path, &f.cfg, &pin, &hot, &shared)?;
+            let open =
+                |root: &Path| Journal::replay(&path, id, &f.cfg, Some(&pin), &hot, Some(root));
+            let check = |root: &Path| -> Result<Journal> {
+                let mut journal = open(root)?;
+                for h in [3, 1, 2] {
+                    assert_eq!(&journal.block(h)?, &blocks[h as usize - 1]);
+                }
+                assert_eq!(journal.pin()?, pin);
+                Ok(journal)
+            };
+            drop(check(&classic)?);
+            let current = check(&shared)?;
+            cold::prepare(current, &path, &f.cfg, &pin, &restored, None)?;
+            assert_eq!(fs::read(&restored)?, fs::read(&original)?);
+            added += report["addedBytes"].as_str().unwrap().parse::<u64>()?;
+            markers += fs::metadata(&hot)?.len();
+            split += report["splitRows"].as_u64().unwrap();
+            if id == 4 {
+                let index = shared.join(format!("{pin}.idx"));
+                let good = fs::read(&index)?;
+                let start = good.len() - 334;
+                let row = &good[start..];
+                assert_eq!(&row[76..78], &u16::MAX.to_be_bytes());
+                assert_ne!(&row[82..114], &[0; 32]);
+                for at in [44, 78, 82, 114, 115, 116, 117, 333] {
+                    let mut bad = good.clone();
+                    bad[start + at] ^= 0x80;
+                    fs::write(&index, bad)?;
+                    assert!(open(&shared).is_err());
+                }
+                fs::write(&index, good.as_slice())?;
+                let object = shared.join(format!("{}.obj", HEXLOWER.encode(&row[82..114])));
+                let mut votes = fs::read(&object)?;
+                votes[1] ^= 1;
+                fs::write(&object, &votes)?;
+                assert!(open(&shared).is_err());
+                fs::remove_file(&object)?;
+                assert!(open(&shared).is_err());
+                votes[1] ^= 1;
+                fs::write(&object, &votes)?;
+                assert_eq!(open(&shared)?.pin()?, pin);
+            }
+            for file in [original, restored, hot] {
+                fs::remove_file(file)?;
+            }
+            fs::remove_dir(path)?;
+        }
+        let measure = |root: &Path| -> Result<u64> {
+            let mut sum = markers;
+            for entry in fs::read_dir(root)? {
+                let file = entry?;
+                sum += file.metadata()?.len();
+                fs::remove_file(file.path())?;
+            }
+            fs::remove_dir(root)?;
+            Ok(sum)
+        };
+        let before = measure(&classic)?;
+        let after = measure(&shared)?;
+        eprintln!(
+            "Mixed history: {}",
+            json!({
+                "blocks":3,"paymentsPerBlock":32,"seats":4,"voters":3,"catchupSeats":1,
+                "originalBytes":logical,"classicBytes":before,"sharedBytes":after,
+                "markerBytes":markers,"splitRows":split,"restoredSeats":4,
+            })
+        );
+        assert_eq!(added, after);
+        assert!(split >= 18 && after * 100 < before * 65);
+        Ok(())
+    }
+
+    #[test]
     fn shared_history_four_seats_32_payments_exact_signed_restoration() -> Result<()> {
         let f = Fixture::new()?;
         let dir = f.dir.canonicalize()?;

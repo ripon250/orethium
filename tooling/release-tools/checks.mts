@@ -28,7 +28,7 @@ export const blockers = Object.freeze([
   'Public genesis, funding and upgrade authority remain unapproved.',
   'This local toolkit cannot authorize a public deployment.'
 ]);
-const digest = (data:import('node:crypto').BinaryLike) => createHash('sha256').update(data).digest('hex');
+const digest = (data:string | Uint8Array) => createHash('sha256').update(data).digest('hex');
 const pin = (value:unknown) => digest(canonical(value));
 const exact = (item:object, fields:string) => check(item && Object.getPrototypeOf(item) === Object.prototype &&
   canonical(Object.keys(item).sort()) === canonical(fields.split(' ').sort()), 'Unexpected or missing fields');
@@ -66,6 +66,13 @@ const files = [
   'network/linux.sha256',
   'CHANGELOG.md',
   'ROADMAP.md',
+  '.github/workflows/cross-host.yml',
+  'tools/cross-host.py',
+  'tools/verify-operator.py',
+  'docs/BUILD-37.md',
+  'docs/OPERATORS-37.md',
+  'docs/JOURNAL-37.md',
+  'docs/COMPATIBILITY-37.md',
   '.github/workflows/release-verify.yml',
   'docs/BUILD-36.md',
   'docs/OPERATORS-36.md',

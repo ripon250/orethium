@@ -56,6 +56,6 @@ if (process.send) {
     process.exitCode=1;
   } finally {
     process.off('disconnect',lostParent);
-    if (process.connected) process.disconnect();
+    if (process.connected) process.disconnect?.();
   }
 }

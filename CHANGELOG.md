@@ -1,5 +1,13 @@
 # Orethium changelog
 
+## 0.11.0-dev.37 · Local Devnet
+
+- Verify and convert older public history with the Rust runtime. Recover public chunks from multiple read-only archives with independent pins.
+- Reuse verified committee key material and overlap work on authenticated peer links. Both signature components remain mandatory.
+- Deduplicate the repeated body of shared private history across voting and catching-up seats. Upgrade all readers before writing a new generation.
+- Test the wallet and node protection library updates, native TypeScript compiler, Android signing handoff and Linux to Windows public replay.
+- Keep public launch disabled. No token economics, mining schedule, genesis allocation or committee quorum changes.
+
 ## 0.11.0-dev.36 · Local Devnet
 
 - Return a single stopped validator to its live local peers. Confirm a new vote from each active seat and a final cold replay.

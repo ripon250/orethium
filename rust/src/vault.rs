@@ -281,7 +281,7 @@ fn seal(data: &[u8], pass: &[u8], seat: u8, commitment: &str) -> Result<Vec<u8>>
     let aad = format!("OTH/VAULT/1/{commitment}/{seat}");
     let encrypted = cipher(pass, salt.as_ref())?
         .encrypt(
-            Nonce::from_slice(iv.as_ref()),
+            &Nonce::from(*iv),
             Payload {
                 msg: data,
                 aad: aad.as_bytes(),
@@ -312,7 +312,7 @@ pub(crate) fn open(dir: &Path, cfg: &Enrollment, pass: &[u8]) -> Result<Identity
     let key = Zeroizing::new(
         cipher(pass, &b[1..17])?
             .decrypt(
-                Nonce::from_slice(&b[17..29]),
+                &Nonce::try_from(&b[17..29])?,
                 Payload {
                     msg: &b[29..],
                     aad: aad.as_bytes(),
@@ -733,7 +733,7 @@ pub(crate) fn enroll(dir: &Path, cfg: &Enrollment, pass: &[u8]) -> Result<Value>
     let data = Zeroizing::new(
         cipher(pass, &b[1..17])?
             .decrypt(
-                Nonce::from_slice(&b[17..29]),
+                &Nonce::try_from(&b[17..29])?,
                 Payload {
                     msg: &b[29..],
                     aad: aad.as_bytes(),

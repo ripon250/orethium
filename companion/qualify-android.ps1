@@ -27,7 +27,7 @@ if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK digest
 if($LASTEXITCODE -ne 0){throw 'Invalid APK alignment'}
 $metadata=& "$BuildTools/aapt.exe" dump badging $apkPath
 if($LASTEXITCODE -ne 0 -or
-   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='36' versionName='0\.11\.0' ")) -or
+   !($metadata -cmatch ("^package: name='"+[regex]::Escape($package)+"' versionCode='37' versionName='0\.11\.0' ")) -or
    !($metadata -ceq "sdkVersion:'28'") -or !($metadata -ceq "targetSdkVersion:'36'") -or
    ($metadata -match '^application-(debuggable|testOnly)')){throw 'Unexpected APK identity, SDK or flags'}
 $permission=if($Name -eq 'localwallet'){'USE_BIOMETRIC'}else{'INTERNET'}
@@ -154,7 +154,7 @@ Confirm-Transport
 if((Read-BootId) -cne $bootId){throw 'Device restarted or changed during qualification'}
 if((Get-FileHash -LiteralPath $apkPath).Hash -ne $InputSha256){throw 'APK changed during qualification'}
 [pscustomobject]@{
-    Build=36; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
+    Build=37; Package=$package; Mode=$Mode; Api=[int]$api; Abi=$abi
     InstalledApkSha256=$InputSha256; CertificateSha256=$CertificateSha256
     DevelopmentCertificate=$development; HardwareCheck=$hardware
     BootContinuityChecked=$true; TransportContinuityChecked=$true; InstalledApkRechecked=$true; ManifestPolicyChecked=$true

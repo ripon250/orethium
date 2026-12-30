@@ -368,9 +368,8 @@ mod tests {
 
     #[test]
     fn valid_request_consumes_the_supplied_secret() {
-        use aes_gcm::aead::{OsRng, rand_core::RngCore};
         let mut secret = [0; SEED_BYTES];
-        OsRng.try_fill_bytes(&mut secret).unwrap();
+        getrandom::fill(&mut secret).unwrap();
         let input = br#"{"op":"address"}"#;
         let mut out = vec![0; MAX_REPLY];
         // SAFETY: all three buffers are distinct and have their stated sizes.

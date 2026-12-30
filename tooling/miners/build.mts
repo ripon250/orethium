@@ -6,7 +6,7 @@ import {fileURLToPath} from 'node:url';
 
 const file = (path: string|URL) => new URL(path,import.meta.url);
 const text = (path: string) => readFileSync(file(path),'utf8').replaceAll('\r\n','\n').trim();
-const pin = (x: import('node:crypto').BinaryLike) => createHash('sha256').update(x).digest('base64');
+const pin = (x: string | Uint8Array) => createHash('sha256').update(x).digest('base64');
 const binary = (path: string) => readFileSync(file(path)).toString('base64');
 const {outputFiles} = await build({plugins:[qrBundle],entryPoints:[fileURLToPath(file('phone.js'))],bundle:true,
   platform:'browser',format:'iife',target:'es2020',minify:true,write:false,legalComments:'inline'});

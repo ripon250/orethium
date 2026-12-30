@@ -1,4 +1,4 @@
-"""Build 36 release integrity and isolated Linux recovery tests. Python 3.11+."""
+"""Build 37 release integrity and isolated Linux recovery tests. Python 3.11+."""
 import argparse
 import hashlib
 import json
@@ -14,7 +14,7 @@ import urllib.request
 ROOT = Path(__file__).resolve().parents[1]
 CAT = 'Orethium-0.11.0-Builds.json'
 LINUX = 'Orethium-Rust-0.11.0-Linux-x64.tar.gz'
-BASE = 'https://github.com/ripon250/orethium/releases/download/v0.11.0-dev.36/'
+BASE = 'https://github.com/ripon250/orethium/releases/download/v0.11.0-dev.37/'
 
 
 def require(condition, reason):

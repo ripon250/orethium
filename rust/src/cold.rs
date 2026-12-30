@@ -317,6 +317,21 @@ pub(super) fn prepare(
     )
 }
 
+// Build the former 33-format indexes over the same signed fixture. Its
+// active marker is identical and can be verified against either root.
+#[cfg(test)]
+pub(super) fn classic_archive(
+    journal: &mut Journal,
+    dir: &Path,
+    cfg: &Enrollment,
+    root: &Path,
+) -> Result<()> {
+    let seat = journal.seat;
+    let first = header(seat, &cfg.identity_pin(dir, seat)?);
+    shared_history::build(&mut journal.log, &first, root, false)?;
+    Ok(())
+}
+
 pub(super) fn prepare_shared(
     journal: Journal,
     dir: &Path,
@@ -500,6 +515,7 @@ pub(super) fn automatic(
             "reusedObjectBytes",
             "objectsWritten",
             "objectsReused",
+            "splitRows",
             "addedBytes",
         ] {
             result[field] = staged[field].clone();
@@ -593,7 +609,7 @@ fn produce(
             {
                 return Err("Keep active files outside the shared archive".into());
             }
-            stats = Some(shared_history::build(&mut journal.log, &first, root)?);
+            stats = Some(shared_history::build(&mut journal.log, &first, root, true)?);
             Some(root)
         }
         Layout::Restore if journal.log.cold.is_some() => {

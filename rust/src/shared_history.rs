@@ -47,6 +47,172 @@ fn cut(bytes: &[u8]) -> usize {
         .unwrap_or(0)
 }
 
+// Build 37 keeps the original row width. 0xffff is outside the legal
+// 0..=256 literal length range, so an older reader rejects a split row.
+// Object 1 holds a proposal body or a vote array. Object 2, when present,
+// holds a vote array. The introduction, separator and ending remain literal.
+// There are no object chains or unbounded lists of references.
+const SPLIT: u16 = u16::MAX;
+const LITERALS: usize = 117;
+const MIN_OBJECT: usize = 4096;
+
+#[derive(Debug, PartialEq, Eq)]
+struct Parts {
+    first: std::ops::Range<usize>,
+    second: std::ops::Range<usize>,
+}
+
+impl Parts {
+    fn valid(&self, n: usize) -> bool {
+        self.first.start < self.first.end
+            && self.first.end <= self.second.start
+            && self.second.start <= self.second.end
+            && self.second.end <= n
+            && self.first.len() >= MIN_OBJECT
+            && (self.second.is_empty() || self.second.len() >= MIN_OBJECT)
+            && n - self.first.len() - self.second.len() <= WIDTH - LITERALS
+    }
+
+    // These markers are only split hints for V7..V10. Even a coincidental
+    // byte match inside a blob cannot change the output or authorize reuse.
+    // A whole proposal and the same proposal inside an imported certificate
+    // have different wrappers but can share their complete inner bytes.
+    fn locate(bytes: &[u8]) -> Option<Self> {
+        let n = bytes.len();
+        if n < MIN_OBJECT || !bytes.starts_with(b"\xffOTH") || !matches!(bytes[4], 7..=10) {
+            return None;
+        }
+        // The first vote begins with its id. Requiring that next field as
+        // well avoids treating incidental bytes in a signature as a boundary.
+        let votes = |m: &[u8]| matches!(m, [0xfa, 20 | 52 | 84 | 116, b'[', 0xfa, 35]);
+        let head = &bytes[..24];
+        let single = |first| Self {
+            first,
+            second: n..n,
+        };
+        let parts = if let Some(at) = head
+            .windows(2)
+            .position(|m| matches!(m, [0xfa, 22 | 54 | 86 | 118]))
+        {
+            // "proposal": <body ending in txs> },"proposer":
+            let end = n - 64
+                + bytes[n - 64..]
+                    .windows(4)
+                    .rposition(|m| matches!(m, [b']', b'}', 0xfa, 23 | 55 | 87 | 119]))?
+                + 1;
+            single(at + 2..end)
+        } else if let Some(at) = head
+            .windows(2)
+            .position(|m| matches!(m, [0xfa, 25 | 57 | 89 | 121]))
+        {
+            // "block": <same body> ,"votes":[...]}}
+            if !bytes.ends_with(b"]}}") {
+                return None;
+            }
+            let end = bytes
+                .windows(6)
+                .rposition(|m| m[0] == b']' && votes(&m[1..]))?
+                + 1;
+            Self {
+                first: at + 2..end,
+                second: end + 2..n - 2,
+            }
+        } else {
+            // A seal with an exact reservation and a final "votes":[...]}.
+            let at = bytes[..INLINE].windows(5).position(votes)?;
+            if !bytes.ends_with(b"]}") {
+                return None;
+            }
+            single(at + 2..n - 1)
+        };
+        parts.valid(n).then_some(parts)
+    }
+
+    fn store(
+        &self,
+        row: &mut [u8; WIDTH],
+        bytes: &[u8],
+        root: &Path,
+        stats: &mut Stats,
+    ) -> Result<()> {
+        row[76..78].copy_from_slice(&SPLIT.to_be_bytes());
+        row[78..82].copy_from_slice(&(self.first.len() as u32).to_be_bytes());
+        for (range, slot) in [(&self.first, 44), (&self.second, 82)] {
+            if !range.is_empty() {
+                let value = &bytes[range.clone()];
+                let id = digest(value);
+                stats.put(&object_path(root, &id), value)?;
+                row[slot..slot + 32].copy_from_slice(&id);
+            }
+        }
+        let mut pos = LITERALS;
+        for (i, literal) in [
+            &bytes[..self.first.start],
+            &bytes[self.first.end..self.second.start],
+            &bytes[self.second.end..],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            row[114 + i] = u8::try_from(literal.len())?;
+            row[pos..pos + literal.len()].copy_from_slice(literal);
+            pos += literal.len();
+        }
+        Ok(())
+    }
+
+    fn restore(row: &[u8; WIDTH], bytes: &mut [u8], root: &Path) -> Result<(usize, u64)> {
+        let n = bytes.len();
+        let len = u32::from_be_bytes(row[78..82].try_into()?) as usize;
+        let [pre, mid, post] = [row[114], row[115], row[116]].map(usize::from);
+        let literals = pre + mid + post;
+        if literals > WIDTH - LITERALS
+            || len > n.saturating_sub(literals)
+            || literals > n
+            || row[LITERALS + literals..].iter().any(|&b| b != 0)
+        {
+            return Err("Invalid split history lengths".into());
+        }
+        let parts = Self {
+            first: pre..pre + len,
+            second: pre + len + mid..n - post,
+        };
+        if !parts.valid(n) || (parts.second.is_empty() && row[82..114] != [0; 32]) {
+            return Err("Invalid split history objects".into());
+        }
+        let mut pos = LITERALS;
+        for range in [
+            0..pre,
+            parts.first.end..parts.second.start,
+            parts.second.end..n,
+        ] {
+            let next = pos + range.len();
+            bytes[range].copy_from_slice(&row[pos..next]);
+            pos = next;
+        }
+        read_object(root, &row[44..76], &mut bytes[parts.first.clone()])?;
+        let count = if parts.second.is_empty() {
+            1
+        } else {
+            read_object(root, &row[82..114], &mut bytes[parts.second.clone()])?;
+            2
+        };
+        if Self::locate(bytes).as_ref() != Some(&parts) {
+            return Err("Noncanonical split history row".into());
+        }
+        Ok((n - literals, count))
+    }
+}
+
+fn read_object(root: &Path, id: &[u8], value: &mut [u8]) -> Result<()> {
+    let mut object = checked_object(&object_path(root, id), value.len())?;
+    object.read_exact(value)?;
+    if digest(value) != id {
+        return Err("Corrupt shared history object".into());
+    }
+    Ok(())
+}
+
 fn header(first: &[u8], end: u64, pin: &[u8]) -> Vec<u8> {
     [MAGIC, first, &end.to_be_bytes(), pin].concat()
 }
@@ -70,6 +236,7 @@ pub(super) struct Stats {
     reused: u64,
     index: u64,
     new_index: u64,
+    split_rows: u64,
 }
 
 impl Stats {
@@ -104,6 +271,7 @@ impl Stats {
         result["coldIndexBytes"] = json!(self.index.to_string());
         result["newObjectBytes"] = json!(self.new_bytes.to_string());
         result["reusedObjectBytes"] = json!(self.reused_bytes.to_string());
+        result["splitRows"] = json!(self.split_rows);
         result["objectsWritten"] = json!(self.written);
         result["objectsReused"] = json!(self.reused);
         result["newIndexBytes"] = json!(self.new_index.to_string());
@@ -153,26 +321,48 @@ impl<'a> Archive<'a> {
     }
 
     pub(super) fn append(&mut self, offset: u64, bytes: &[u8], sum: &[u8; 32]) -> Result<()> {
+        self.append_profile(offset, bytes, sum, true)
+    }
+
+    fn append_profile(
+        &mut self,
+        offset: u64,
+        bytes: &[u8],
+        sum: &[u8; 32],
+        split: bool,
+    ) -> Result<()> {
         if let Some(reader) = &mut self.existing {
             let (stored, prior) = reader.frame(&mut self.index, offset, self.end)?;
             if stored != bytes || &prior != sum {
                 return Err("Retained archive does not match source".into());
             }
-            self.stats.reused += 1;
+            self.stats.reused = reader.object_count;
+            self.stats.split_rows = reader.split_rows;
             self.stats.reused_bytes = reader.object_bytes();
             return Ok(());
         }
         let start = cut(bytes);
         let tail = &bytes[start..];
         let id = digest(tail);
-        self.stats.put(&object_path(self.root, &id), tail)?;
+        let classic = object_path(self.root, &id);
         let mut row = [0u8; WIDTH];
         row[..8].copy_from_slice(&offset.to_be_bytes());
         row[8..12].copy_from_slice(&(bytes.len() as u32).to_be_bytes());
         row[12..44].copy_from_slice(sum);
-        row[44..76].copy_from_slice(&id);
-        row[76..78].copy_from_slice(&(start as u16).to_be_bytes());
-        row[78..78 + start].copy_from_slice(&bytes[..start]);
+        // Prefer a matching historical whole object when upgrading an existing
+        // store. The byte-for-byte comparison in put still applies.
+        if split
+            && let Some(parts) = Parts::locate(bytes)
+            && !classic.try_exists()?
+        {
+            parts.store(&mut row, bytes, self.root, &mut self.stats)?;
+            self.stats.split_rows += 1;
+        } else {
+            self.stats.put(&classic, tail)?;
+            row[44..76].copy_from_slice(&id);
+            row[76..78].copy_from_slice(&(start as u16).to_be_bytes());
+            row[78..78 + start].copy_from_slice(&bytes[..start]);
+        }
         self.index.write_all(&row)?;
         Ok(())
     }
@@ -187,10 +377,10 @@ impl<'a> Archive<'a> {
     }
 }
 
-pub(super) fn build(log: &mut Log, first: &[u8], root: &Path) -> Result<Stats> {
+pub(super) fn build(log: &mut Log, first: &[u8], root: &Path, split: bool) -> Result<Stats> {
     let mut archive = Archive::open(root, first, log.offset, &log.checksum, false)?;
     walk(log, first, |offset, bytes, sum| {
-        archive.append(offset, bytes, sum)
+        archive.append_profile(offset, bytes, sum, split)
     })?;
     archive.finish()
 }
@@ -204,6 +394,8 @@ pub(super) struct Reader {
     // Only the initial sequential replay contributes to the byte count.
     visited: u64,
     object_bytes: u64,
+    object_count: u64,
+    split_rows: u64,
 }
 
 impl Reader {
@@ -236,6 +428,8 @@ impl Reader {
             row: 0,
             visited: 0,
             object_bytes: 0,
+            object_count: 0,
+            split_rows: 0,
         })
     }
 
@@ -277,29 +471,35 @@ impl Reader {
         file.read_exact(&mut row)?;
         let expected = u64::from_be_bytes(row[..8].try_into()?);
         let n = u32::from_be_bytes(row[8..12].try_into()?) as usize;
-        let inline = usize::from(u16::from_be_bytes(row[76..78].try_into()?));
+        let kind = u16::from_be_bytes(row[76..78].try_into()?);
         let last = offset + n as u64 + 36;
         if offset != expected
             || !(1..=MAX_ENTRY).contains(&n)
-            || inline > INLINE
-            || inline >= n
             || last > end
             || (self.row + 1 == self.count) != (last == end)
-            || row[78 + inline..].iter().any(|b| *b != 0)
         {
             return Err("Invalid shared history row".into());
         }
-        let id = &row[44..76];
-        let mut object = checked_object(&object_path(&self.root, id), n - inline)?;
         let mut payload = vec![0; n];
-        payload[..inline].copy_from_slice(&row[78..78 + inline]);
-        object.read_exact(&mut payload[inline..])?;
-        if digest(&payload[inline..]) != id || cut(&payload) != inline {
-            return Err("Corrupt or noncanonical shared history object".into());
-        }
+        let (bytes, count) = if kind == SPLIT {
+            Parts::restore(&row, &mut payload, &self.root)?
+        } else {
+            let inline = usize::from(kind);
+            if inline > INLINE || inline >= n || row[78 + inline..].iter().any(|b| *b != 0) {
+                return Err("Invalid shared history literals".into());
+            }
+            payload[..inline].copy_from_slice(&row[78..78 + inline]);
+            read_object(&self.root, &row[44..76], &mut payload[inline..])?;
+            if cut(&payload) != inline {
+                return Err("Noncanonical shared history object".into());
+            }
+            (n - inline, 1)
+        };
         if self.row == self.visited {
             self.visited += 1;
-            self.object_bytes += (n - inline) as u64;
+            self.object_bytes += bytes as u64;
+            self.object_count += count;
+            self.split_rows += u64::from(kind == SPLIT);
         }
         self.row += 1;
         Ok((payload, row[12..44].try_into()?))

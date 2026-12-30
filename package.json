@@ -36,7 +36,8 @@
     "test:pool": "node --test --test-concurrency=1 pool/pool.test.mjs pool/tls.test.mjs",
     "build": "node tools/qr-bundle.mjs",
     "test": "node --test --test-concurrency=1",
-    "typecheck": "node tools/typecheck.mjs",
+    "typecheck": "npm run check:native-types && node tools/typecheck.mjs",
+    "check:native-types": "node node_modules/typescript/bin/tsc -p typescript/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p typescript/sdk/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p backend/tsconfig.json --noEmit && node node_modules/typescript/bin/tsc -p tooling/tsconfig.json --noEmit",
     "lint:prepare": "node tools/lint-assets.mjs --apply",
     "lint:verify": "node tools/lint-assets.mjs --check",
     "benchmark": "node tools/performance.mjs",
@@ -81,13 +82,14 @@
     "ws": "8.23.4"
   },
   "devDependencies": {
-    "@types/node": "24.19.5",
+    "@types/node": "26.6.12",
     "@types/ws": "8.18.2",
     "@webgpu/types": "0.1.74",
     "esbuild": "0.28.2",
     "jsqr": "1.4.0",
     "playwright-core": "1.66.1",
     "pngjs": "7.0.0",
-    "typescript": "5.9.3"
+    "typescript": "7.1.2",
+    "typescript-api": "npm:typescript@5.9.3"
   }
 }

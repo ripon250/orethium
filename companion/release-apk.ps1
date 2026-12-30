@@ -9,6 +9,9 @@ param(
     [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$PublisherSha256,
     [Parameter(ParameterSetName='Preflight')][Parameter(Mandatory,ParameterSetName='VerifyRelease')]
     [ValidateNotNullOrEmpty()][string]$PublisherCertificate,
+    [Parameter(ParameterSetName='Preflight')][Parameter(ParameterSetName='VerifyRelease')]
+    [Parameter(ParameterSetName='Sign')]
+    [ValidatePattern('^[a-fA-F0-9]{64}$')][string]$ReviewSha256,
     [Parameter(Mandatory,ParameterSetName='VerifyRelease')][switch]$VerifyRelease,
     [Parameter(Mandatory,ParameterSetName='VerifyDevelopment')][switch]$VerifyDevelopment,
     [Parameter(Mandatory,ParameterSetName='VerifyRelease')][Parameter(Mandatory,ParameterSetName='VerifyDevelopment')]
@@ -38,6 +41,16 @@ if($PublisherSha256 -eq $developmentPin){throw 'Refusing the local development c
 $expectedSigner=if($VerifyDevelopment){$developmentPin}else{$PublisherSha256}
 if($PSCmdlet.ParameterSetName -eq 'Sign' -and (!$env:OTH_PUBLISH_STORE_PASS -or !$env:OTH_PUBLISH_KEY_PASS)){
     throw 'Require OTH_PUBLISH_STORE_PASS and OTH_PUBLISH_KEY_PASS in the signing environment'
+}
+if(($VerifyRelease -or $PSCmdlet.ParameterSetName -eq 'Sign') -and !$ReviewSha256){
+    throw 'Require the independently approved review SHA-256'
+}
+if($Preflight -and $ReviewSha256 -and !$PublisherCertificate){
+    throw 'Review verification requires the public certificate and publisher pin'
+}
+# Refuse inherited JVM flags before they can influence inspection or signing.
+foreach($variable in 'JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS'){
+    if([Environment]::GetEnvironmentVariable($variable)){throw "Unset $variable before running APK tools"}
 }
 function Resolve-LocalFile([string]$Path){
     $item=Get-Item -LiteralPath $Path
@@ -97,7 +110,6 @@ if($verifyOnly){
 if($Preflight -or $verifyOnly){
     $work=[IO.Path]::GetTempPath()
 } else {
-    $keytool=Resolve-LocalFile "$Jdk/bin/keytool.exe"
     $store=Resolve-LocalFile $KeyStore
     $dest=$ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputApk)
     if([IO.Path]::GetExtension($dest) -ine '.apk' -or (Test-Path -LiteralPath $dest)){
@@ -190,7 +202,7 @@ function Confirm-Apk([string]$Path){
     $launcher=if($Name -eq 'phoneminer'){'MinerActivity'}else{'MainActivity'}
     $details=& $aapt dump badging $Path
     if($LASTEXITCODE -ne 0 -or
-        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='36' versionName='0\.11\.0' ") -or
+        !($details -cmatch "^package: name='dev\.orethium\.$Name' versionCode='37' versionName='0\.11\.0' ") -or
         !($details -cmatch "^launchable-activity: name='dev\.orethium\.$Name\.$launcher' ") -or
         !($details -ceq "sdkVersion:'28'") -or !($details -ceq "targetSdkVersion:'36'") -or
         ($details -match '^application-(debuggable|testOnly)')){
@@ -214,6 +226,40 @@ function Confirm-Apk([string]$Path){
         throw 'Unexpected Android permissions'
     }
 }
+# Locks keep each reviewed file open for reading only throughout the invocation.
+# Hash stable labels and exact bytes so moving a trusted installation is harmless.
+function Open-ReviewInputs {
+    $files=[ordered]@{
+        'release-apk.ps1'=$PSCommandPath
+        'aapt.exe'=$aapt
+        'zipalign.exe'=$align
+        'apksigner.jar'=$signer
+        'java.exe'=$java
+        'keytool.exe'=$keytool
+        'jvm.dll'=(Resolve-LocalFile "$Jdk/bin/server/jvm.dll")
+        'modules'=(Resolve-LocalFile "$Jdk/lib/modules")
+    }
+    $lines=[Collections.Generic.List[string]]::new()
+    $lines.Add('OTH-APK-REVIEW-1')
+    $lines.Add("package=dev.orethium.$Name")
+    $lines.Add('build=37')
+    $lines.Add("apk=$($InputSha256.ToLowerInvariant())")
+    $lines.Add("publisher=$($PublisherSha256.ToLowerInvariant())")
+    foreach($item in $files.GetEnumerator()){
+        $stream=[IO.File]::Open($item.Value,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::Read)
+        $locks.Add($stream)
+        $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)).ToLowerInvariant()
+        $lines.Add("$($item.Key)=$hash")
+    }
+    $record=[string]::Join([char]10,$lines.ToArray())+[char]10
+    $digest=[Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($record))
+    return [pscustomobject]@{
+        Hash=[Convert]::ToHexString($digest).ToLowerInvariant()
+        Record=$record
+    }
+}
+$locks=[Collections.Generic.List[IO.FileStream]]::new()
+$approval=$null
 $prefix=Join-Path $work ([guid]::NewGuid().ToString('N'))
 $copy="$prefix-input.apk"
 $certificate="$prefix.cer"
@@ -221,6 +267,11 @@ $signed="$prefix-signed.apk"
 try {
     [IO.File]::Copy($inputFile,$copy)
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'Unsigned APK digest mismatch'}
+    if($PublisherSha256){
+        $keytool=Resolve-LocalFile "$Jdk/bin/keytool.exe"
+        $approval=Open-ReviewInputs
+        if($ReviewSha256 -and $ReviewSha256 -ne $approval.Hash){throw 'Review SHA-256 mismatch'}
+    }
     Confirm-UnsignedContainer $copy
     Confirm-Apk $copy
     $reviewed=Read-ApkPayload $copy
@@ -228,10 +279,13 @@ try {
     if($LASTEXITCODE -eq 0){throw 'Refusing to replace an existing signature'}
     if((Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during preflight'}
     if($Preflight){
-        $review=[ordered]@{Package="dev.orethium.$Name";Build=36;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
+        $review=[ordered]@{Package="dev.orethium.$Name";Build=37;InputSha256=$InputSha256;Entries=$reviewed.Count;Signed=$false}
         if($expiry){
             $review.CertificateSha256=$PublisherSha256.ToLowerInvariant()
             $review.CertificateExpiresUtc=$expiry
+            $review.ReviewSha256=$approval.Hash
+            $review.ReviewRecord=$approval.Record
+            $review.ReviewMatched=[bool]$ReviewSha256
         }
         [pscustomobject]$review
         return
@@ -268,12 +322,14 @@ try {
        (Get-FileHash -LiteralPath $copy).Hash -ne $InputSha256){throw 'APK changed during verification'}
     if(!$verifyOnly){[IO.File]::Move($signed,$dest)}
     [pscustomobject]@{
-        Package="dev.orethium.$Name"; Build=36; Mode=$PSCmdlet.ParameterSetName
+        Package="dev.orethium.$Name"; Build=37; Mode=$PSCmdlet.ParameterSetName
         InputSha256=$InputSha256; Sha256=$hash; CertificateSha256=$expectedSigner
         CertificateExpiresUtc=$expiry; Entries=$output.Count; PayloadVerified=$true
         SignatureV3Verified=$true; PublisherVerified=!$VerifyDevelopment
+        ReviewSha256=$ReviewSha256; ReviewMatched=[bool]$ReviewSha256
     }
 } finally {
+    foreach($stream in $locks){$stream.Dispose()}
     foreach($path in $copy,$certificate,$signed){
         if(Test-Path -LiteralPath $path){Remove-Item -LiteralPath $path -Force}
     }

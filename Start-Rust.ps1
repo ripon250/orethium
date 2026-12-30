@@ -2,17 +2,18 @@
 # Windows test network only. The launcher never accepts a command-line secret.
 [CmdletBinding()]
 param(
-    [ValidateRange(1024,65519)][int]$BasePort=27000,
-    [ValidateRange(1024,65535)][int]$SitePort=20038,
+    [ValidateRange(1024,65519)][int]$BasePort=27200,
+    [ValidateRange(1024,65535)][int]$SitePort=20039,
     [ValidateRange(0,65535)][int]$ReaderPort=0,
     [ValidateRange(0,65535)][int]$GatewayPort=0,
     [ValidateSet(4,7)][int]$Seats=4,
-    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-38'),
+    [string]$DataDirectory=(Join-Path $env:LOCALAPPDATA 'Orethium\private-devnet-39'),
     [string]$Downloads,
     [string]$ManifestSHA256,
     [string]$Fund,
     [ValidateRange(1,9007199254740991)][long]$Sequence=1,
     [switch]$EnableLocalFaucet,
+    [switch]$EnablePilotFaucet,
     [switch]$EnableMarketArchive,
     [ValidateRange(0,65535)][int]$PilotSitePort=0,
     [ValidateRange(0,65535)][int]$PilotRpcStart=0,
@@ -28,6 +29,7 @@ foreach ($extraPort in @($ReaderPort,$GatewayPort)) {
     }
 }
 if ($ReaderPort -and $GatewayPort -eq $ReaderPort) {throw 'The reader and gateway need different ports.'}
+if ($EnablePilotFaucet -and $Seats -ne 7) {throw 'The pilot faucet requires a private seven-seat pilot.'}
 if ($EnableLocalFaucet -and $Seats -ne 4) {throw 'The browser faucet is for the private four-seat Devnet only.'}
 if ($PilotGenesis -or $PilotRpcStart -or $PilotSitePort) {
     if ($Seats -ne 4 -or $PilotGenesis -cnotmatch '^[a-f0-9]{64}$' -or $PilotRpcStart -lt 1024 -or $PilotRpcStart -gt 65529 -or $PilotSitePort -lt 1024) {throw 'Use a pinned seven-seat pilot with a distinct four-seat Devnet.'}
@@ -101,10 +103,10 @@ if ($Fund) {
 }
 $network=$null
 try {
-    $policy=if($EnableLocalFaucet){'--local-faucet'}else{'--no-faucet'}
+    $policy=if($EnablePilotFaucet){'--pilot-faucet'}elseif($EnableLocalFaucet){'--local-faucet'}else{'--no-faucet'}
     $network=Start-OrethiumNativeProcess @('devnet',$homeDir,$roster.commitment,$roster.genesis,"$BasePort","$Seats","$SitePort","$ReaderPort","$GatewayPort",$policy,'--supervised') $true
     $hello=$network.Message
-    if ($hello.genesis -cne $roster.genesis -or $hello.ready -ne $true -or $hello.suite -ne 4 -or $hello.publicLaunch -ne $false -or $hello.seats -ne $Seats -or $hello.port -ne $SitePort -or $hello.reader -ne $ReaderPort -or $hello.gateway -ne $GatewayPort -or $hello.faucet -ne ([bool]$EnableLocalFaucet)) {throw 'Unexpected native network policy.'}
+    if ($hello.genesis -cne $roster.genesis -or $hello.ready -ne $true -or $hello.suite -ne 4 -or $hello.publicLaunch -ne $false -or $hello.seats -ne $Seats -or $hello.port -ne $SitePort -or $hello.reader -ne $ReaderPort -or $hello.gateway -ne $GatewayPort -or $hello.faucet -ne ([bool]($EnableLocalFaucet -or $EnablePilotFaucet))) {throw 'Unexpected native network policy.'}
     if ($ReaderPort) {Write-Output "Read-only replica http://127.0.0.1:$ReaderPort/api/status"}
     if ($GatewayPort) {Write-Output "Signed payment gateway http://127.0.0.1:$GatewayPort/rpc"}
     Write-Output "Orethium local Devnet http://127.0.0.1:$SitePort/"

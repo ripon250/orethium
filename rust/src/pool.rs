@@ -683,7 +683,97 @@ fn credential(path: &str) -> Result<()> {
     Ok(())
 }
 
+// A worker reads a certified claim from a validator of their choice.
+// No private configuration, worker credentials or pool API are trusted.
+fn check_payout(
+    pin: &str,
+    port: &str,
+    at: &str,
+    pool: &str,
+    worker: &str,
+    claim: &str,
+    payout: &str,
+) -> Result<Value> {
+    let height = at.parse::<u64>()?;
+    let source_port = port.parse::<u16>()?;
+    if height == 0
+        || height.to_string() != at
+        || source_port == 0
+        || source_port.to_string() != port
+        || !valid_hash(pin)
+        || !crate::views::transaction_id(claim)
+        || !crate::views::transaction_id(payout)
+        || claim == payout
+        || !valid_address(pool)
+        || !valid_address(worker)
+        || pool == worker
+    {
+        return Err("Invalid payout reference".into());
+    }
+    let source = Client::with_timeout(source_port, Duration::from_secs(4));
+    let mut replica = Replica::connect(&source, pin)?;
+    if height > source.status_pinned(pin)?.height {
+        return Err("Payout height unavailable".into());
+    }
+    for index in 1..height {
+        replica.commit(source.get(&format!("block/{index}"))?)?;
+    }
+    let block: Value = source.get(&format!("block/{height}"))?;
+    let rows = block["txs"].as_array().ok_or("Missing settlement")?;
+    if rows.len() != 2
+        || rows[0]["id"] != claim
+        || rows[1]["id"] != payout
+        || rows[0]["from"] != pool
+        || rows[1]["from"] != pool
+        || rows[0]["action"]["type"] != "mine"
+        || rows[1]["action"]["type"] != "multiTransfer"
+    {
+        return Err("Expected the exact paired pool settlement".into());
+    }
+    let payments: Vec<Payment> = serde_json::from_value(rows[1]["action"]["payments"].clone())?;
+    let mut seen = BTreeSet::new();
+    let mut sum = 0u64;
+    let mut amount = None;
+    for item in &payments {
+        if item.to == pool || item.amount == 0 || !seen.insert(&item.to) {
+            return Err("Unexpected payout recipient".into());
+        }
+        sum = sum.checked_add(item.amount).ok_or("Invalid payout sum")?;
+        if item.to == worker {
+            amount = Some(item.amount);
+        }
+    }
+    let paid = amount.ok_or("No payment to this wallet")?;
+    let before = replica.account(pool)?;
+    if before["balance"] != 0 {
+        return Err("Nonempty pool balance".into());
+    }
+    let expected = before["mined"]
+        .as_u64()
+        .and_then(|n| n.checked_add(sum))
+        .ok_or("Invalid reward total")?;
+    replica.commit(block)?;
+    let head = replica.progress()?;
+    let after = replica.account(pool)?;
+    if head.height != height || after["mined"] != expected || after["balance"] != 0 {
+        return Err("Claim and payouts do not balance".into());
+    }
+    Ok(
+        json!({"genesis":pin,"height":height,"tip":head.tip,"pool":pool,"worker":worker,
+        "claim":claim,"payout":payout,"paidMicroOth":paid,"rewardMicroOth":sum,"recipients":payments.len()}),
+    )
+}
+
 pub fn command(args: &[String]) -> Result<()> {
+    if let [op, pin, port, height, from, worker, claim, payout] = args
+        && op == "verify-payout"
+    {
+        println!(
+            "{}",
+            check_payout(pin, port, height, from, worker, claim, payout)?
+        );
+        return Ok(());
+    }
     if let [op, file] = args
         && op == "credential"
     {

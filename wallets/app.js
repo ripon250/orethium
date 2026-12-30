@@ -488,6 +488,31 @@ function setup(restore,previous=false) {
     else lock()
   })
 }
+function verifyBackup() {
+  page(head('Check encrypted backup','Test a saved copy offline against the unlocked address. This check leaves your wallet unchanged.')+
+    '<form data-sensitive>'+input('json','Encrypted backup')+fileInput()+
+    password('password','Backup password')+'<button type="submit" class="primary">Check backup</button></form>',home)
+  attachFile()
+  form(async alive=>{
+    const here=activeVault()
+    const text=field('json').value
+    const pass=field('password').value
+    field('json').value=field('password').value=''
+    const candidate=validateVault(parseJSON(text))
+    check(candidate.address===here.address&&candidate.format===here.format,'Choose a backup for this address and signing suite.')
+    const wallet=await openVault(candidate,pass)
+    try {
+      assertWallet(here,wallet)
+      if(!alive())return
+      page(head('Backup verified','The password decrypted this copy and its keys reproduce your current address.')+
+        '<div class="panel address" id="verifiedAddress"></div>'+suiteBadge()+
+        '<p>Keep the backup and password separate. Check any other signing or savings keys independently.</p>'+
+        btn('done','Done','','primary'),home)
+      $('verifiedAddress').textContent=here.address
+      $('done').onclick=home
+    } finally { wallet.secretKey.fill(0) }
+  })
+}
 function home() {
   unlocked=true
   page('<div class="hero"><div class="bar">My address'+btn('copy','',copyIcon,'round')+'</div>'+
@@ -495,7 +520,7 @@ function home() {
     '<div class="stack"><div class="row">'+btn('receive','Receive',qrIcon)+btn('send','Sign action',arrowIcon,'primary')+'</div>'+
     '<div class="panel"><div class="eyebrow">Offline signing</div><h2>From wallet to node</h2>'+
     '<p>Prepare a request on the local Handoff page. Review it here, then return the signed JSON to that page for submission.</p></div>'+
-    balances()+btn('backup','Encrypted backup',keyIcon)+(policy().tag?btn('reveal','Export private key',lockIcon):'')+
+    balances()+btn('backup','Encrypted backup',keyIcon)+btn('verifyBackup','Check encrypted backup',keyIcon)+(policy().tag?btn('reveal','Export private key',lockIcon):'')+
     (android?.biometric?(wrapped()?'<div class="suite"><b>Biometric</b> Hardware lock active</div>':btn('protect','Device protection',lockIcon)):'')+
     '<small>Track live activity in Explorer. This device locks after two idle minutes.</small></div>')
   $('address').textContent=activeVault().address
@@ -504,6 +529,7 @@ function home() {
   $('copy').onclick=()=>copy($('copy'),activeVault().address)
   $('receive').onclick=receive
   $('send').onclick=request
+  $('verifyBackup').onclick=verifyBackup
   $('backup').onclick=()=>{if(currentVault())output(true,JSON.stringify(vault))}
   $('balances').onclick=loadBalances
   if($('reveal'))$('reveal').onclick=showPrivate
@@ -585,7 +611,7 @@ function review(req) {
     (native?'<p>Check the full details again in the device prompt. Enter your password there to approve both signatures.</p>':password('confirm','Confirm wallet password'))+
     '<button type="submit" class="primary">'+(native?'Review on device':'Sign action')+'</button>'+btn('cancel','Cancel')+'</form>',request)
   const details=[line('From',order.from),line('Chain ID',order.chainId),line('Network ID',action.network),line('Next nonce',nonce)]
-  let heading=action.type.replace(/([A-Z])/g,' $1')
+  let heading=action.type==='mine'?'Claim mining reward':action.type.replace(/([A-Z])/g,' $1')
   if(action.type==='multiTransfer'){
     const total=action.payments.reduce((sum,row)=>sum+row.amount,0)
     heading=fmt(total)+' OTH · '+action.payments.length+' recipients'

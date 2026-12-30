@@ -141,6 +141,12 @@ impl Sources {
         let Ok(query) = serde_json::from_slice::<Query>(frame) else {
             return failure(None, -32600, "Invalid request");
         };
+        self.read_query(query, true)
+    }
+
+    // The caller may omit a refresh only for subsequent reads of the same
+    // locked, freshly verified view. No write methods are dispatched here.
+    fn read_query(&mut self, query: Query, refresh: bool) -> Value {
         let id = Some(query.id);
         if query.jsonrpc != "2.0" {
             return failure(id, -32600, "JSON-RPC 2.0 required");
@@ -170,7 +176,7 @@ impl Sources {
         ) {
             return failure(id, -32601, "Unknown method");
         }
-        if self.refresh().is_err() {
+        if refresh && self.refresh().is_err() {
             return failure(id, -32001, "No verified source at the current tip");
         }
         let Ok(progress) = self.replica.progress() else {

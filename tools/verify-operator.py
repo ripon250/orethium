@@ -14,6 +14,7 @@ import shutil
 import socket
 import subprocess
 import tempfile
+import time
 
 
 def check(value, reason):
@@ -200,11 +201,101 @@ def exercise(exe, previous, root):
                 transport=fetched, sourceJournalUnchanged=True, publicLaunch=False)
 
 
+def record_rotation(directory, challenge, proof):
+    """Consume a public challenge only after the native verifier succeeded."""
+    check(len(challenge) == 64 and all(c in "0123456789abcdef" for c in challenge),
+          "Expected a lowercase SHA-256 sized challenge")
+    check(proof.get("renewalVerified") is True and proof.get("suite") == 4
+          and all(proof.get(k) is False for k in ("authorized", "installationChanged", "publicLaunch")),
+          "Unexpected rotation proof")
+    check(directory.is_dir() and not directory.is_symlink(), "Use a dedicated local directory")
+    target = directory / (challenge + ".receipt")
+    # Never clear a partial receipt automatically. A crash consumes the
+    # challenge and demands a fresh ceremony rather than authorizing reuse.
+    try:
+        with target.open("xb") as stream:
+            stream.write(json.dumps(dict(proof, challenge=challenge), sort_keys=True).encode() + b"\\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+    except FileExistsError as error:
+        raise RuntimeError("Challenge already recorded. Use a fresh challenge") from error
+    if os.name == "posix":
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+    return dict(proof, recorded=True, challenge=challenge)
+
+
+def check_progress(exe, request, prior, maximum_age):
+    folder, commitment, log = request
+    check(1 <= maximum_age <= 86400, "Supply an age of one second to one day")
+    # Detect a concurrent heartbeat during inspection. Retry once. Never use
+    # an unverified append to make a previously verified stale record look fresh.
+    def stamp():
+        info = Path(log).stat()
+        return info.st_ino, info.st_size, info.st_mtime_ns
+    for _ in range(2):
+        before = stamp()
+        progress, = call(exe, "cluster", "progress", folder, commitment, log, *(prior or []))
+        if before == stamp():
+            break
+    else:
+        raise RuntimeError("Trial changed during inspection. Retry")
+    check(progress["suite"] == 4 and progress["previousVerified"] is bool(prior)
+          and progress["publicLaunch"] is False, "Unexpected progress report")
+    age = (time.time_ns() - before[2]) / 1e9
+    complete = progress["transcriptComplete"]
+    healthy = age >= 0 and (complete or age <= maximum_age)
+    return dict(progress, logAgeSeconds=round(age, 3), maximumAgeSeconds=maximum_age,
+                recentOrComplete=healthy)
+
+
+def check_recording():
+    # Exercise the filesystem boundary separately from the Rust signature tests.
+    with tempfile.TemporaryDirectory() as folder:
+        destination = Path(folder)
+        challenge = secrets.token_hex(32)
+        record = dict(renewalVerified=True, suite=4, authorized=False,
+                      installationChanged=False, publicLaunch=False)
+        record_rotation(destination, challenge, record)
+        item = destination / (challenge + ".receipt")
+        original = item.read_bytes()
+        for token, entry in ((challenge, record), ("../", record),
+                             (secrets.token_hex(32), dict(record, renewalVerified=False))):
+            try:
+                record_rotation(destination, token, entry)
+            except RuntimeError:
+                continue
+            raise RuntimeError("Invalid record was accepted")
+        check(list(destination.iterdir()) == [item] and original == item.read_bytes(),
+              "Prior receipt was changed")
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("candidate", type=Path)
-    parser.add_argument("--previous", type=Path)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--previous", type=Path)
+    mode.add_argument("--progress", nargs=3, metavar=("FOLDER", "COMMITMENT", "LOG"))
+    mode.add_argument("--record-rotation", nargs=11, metavar="ARG")
+    parser.add_argument("--prior", nargs=2, metavar=("ROWS", "SHA256"))
+    parser.add_argument("--maximum-age", type=int)
     opts = parser.parse_args()
+    if not opts.progress and (opts.prior or opts.maximum_age is not None):
+        parser.error("Use --prior and --maximum-age only with --progress")
+    if opts.progress:
+        report = check_progress(opts.candidate.resolve(strict=True), opts.progress, opts.prior,
+                                120 if opts.maximum_age is None else opts.maximum_age)
+        print(json.dumps(report))
+        raise SystemExit(0 if report["recentOrComplete"] else 2)
+    if opts.record_rotation:
+        directory, *inputs = opts.record_rotation
+        proof, = call(opts.candidate.resolve(strict=True), "rotation", "verify", *inputs)
+        print(json.dumps(record_rotation(Path(directory), inputs[5], proof)))
+        raise SystemExit(0)
+    check_recording()
     with tempfile.TemporaryDirectory() as tmp:
         print(json.dumps(exercise(opts.candidate.resolve(strict=True),
                                   (opts.previous or opts.candidate).resolve(strict=True),

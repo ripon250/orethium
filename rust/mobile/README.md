@@ -6,7 +6,7 @@ The C interface consumes a valid writable 104-byte seed, 211-byte export or 1–
 
 ## Encrypted handoff API
 
-Build 23 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
+Build 39 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWallet.Handoff` for C#, and `OthWallet.handoff` for Java and Swift. The older unlocked-key API is unchanged.
 
 1. Load the device’s own password-encrypted Suite 04 backup. Construct a JSON array containing exactly the encrypted backup and one `OTH-REQUEST-1` object. Limit the combined input to 8,192 UTF-8 bytes. Do not accept caller-selected key material in an embedded web view.
 2. Call with an empty password. Split the raw result after 64 bytes. Retain those bytes as a review token and display all remaining UTF-8 text in native controls. Verify the account, network, balance, spending policy, next nonce, memo, recipient and amount separately. An offline signer cannot check any remote state.
@@ -14,6 +14,10 @@ Build 23 supports 31 encrypted wallet actions through `oth_handoff_v1`, `OthWall
 4. Erase mutable password buffers regardless of the result. Managed UI frameworks can retain temporary copies. Never log passwords, decrypted keys or raw vault inputs. Clear the review and pending result when the session ends. Only the host can ensure that a person actually approved the displayed details.
 
 Compile the Java and C# binding checks, placing `BindingCheck.exe` beside the DLL and Java classes in a separate directory. On Windows, `node rust/mobile/tests/handoff.mjs PATH_TO_DLL_DIRECTORY PATH_TO_JAVA_CLASSES` generates fresh browser-encrypted accounts and exercises both native APIs. It covers all 31 action types, including a 64-recipient payment, and checks label prefixes, the full returned action, changed review tokens, password erasure and each independently altered signature.
+
+### Verify a saved copy
+
+Use **Check encrypted backup** on the unlocked offline wallet before replacing a test installation. Select an independent encrypted copy and enter its password. The offline interface checks the signing suite, authenticates the encrypted seed and derives the address locally. The test does not overwrite the installed vault or sign anything. Verify other signers and recovery material separately.
 
 ### Allowed encrypted orders
 
@@ -25,6 +29,7 @@ Every order has exactly `format` set to `OTH-REQUEST-1`, `chainId` set to `oreth
 | `multiTransfer` | Check every `payments` entry with exactly `to` and `amount`. Compare the total, all 1–64 distinct recipients and optional shared `memo`. |
 | `stake`, `unstake` | Check the direction, `amount` and numeric `validator` seat 1–7. Verify the actual roster and current seat owner independently. |
 | `claimRewards` | No extra fields. The node determines the entire available reward. |
+| `mine` | Match `epoch` (0–9,007,199,254,740,991) and `solution` (0–4,294,967,295) to the original work request, account, nonce and network. Both numbers must be integers. The signing account is the sole beneficiary. Validators enforce proof validity, freshness and the available reward. |
 | `sendToken` | Check `symbol`, `to` and `amount` in raw atomic units. Verify the token issuer and decimals separately. |
 | `revokeToken` | Check `symbol`, `spender` and the current positive allowance revision in `expected`. |
 | `unlockToken` | Check `symbol` and the full lock transaction `id`. Verify maturity and amount on the node. |

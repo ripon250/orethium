@@ -1,5 +1,17 @@
 # Orethium changelog
 
+## 0.11.0-dev.39.1 · Portable verification
+
+- Provision a fresh random passphrase for each disposable proof-queue test on every platform. The initial Build 39 candidate relied on Windows key storage in two tests. The release verification links point to this revision. No validator binary or ledger change is required.
+
+## 0.11.0-dev.39 · Local Devnet
+
+- Check mining settlements independently, sign mining claims through the wallet handoff and verify backups before use.
+- Start a separate pilot faucet only with explicit consent. Read pinned pilot data, export short histories and batch read requests at one tip.
+- Move live journal growth onto capped archive segments, retaining the complete replay history. Reduce temporary signature result allocations and tighten the paired performance check.
+- Test encrypted two-bit addition using a separate Rust process, a transparent arithmetic proof and independent client checks. Experimental only.
+- Regenerate evidence for Build 39. Earlier review contexts are rejected. Local tests do not qualify a public launch.
+
 ## 0.11.0-dev.38 · Local Devnet
 
 - Check the source tree, running binary and signed download set together with the Rust CLI. Use new challenges for Build 38 operator evidence.

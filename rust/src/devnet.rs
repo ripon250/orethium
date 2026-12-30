@@ -178,6 +178,7 @@ fn run(args: &[String], portable: bool) -> Result<()> {
     let faucet = match policy.as_str() {
         "--no-faucet" => false,
         "--local-faucet" if seats == 4 => true,
+        "--pilot-faucet" if seats == 7 => true,
         _ => return Err("Invalid faucet policy".into()),
     };
     let supervised = match flag.as_str() {
@@ -234,7 +235,15 @@ fn run(args: &[String], portable: bool) -> Result<()> {
     let number = site.to_string();
     let mut web = vec!["site", genesis.as_str(), &all, &number];
     if faucet {
-        web.extend(["--local-faucet", dir, commitment]);
+        web.extend([
+            if seats == 7 {
+                "--pilot-faucet"
+            } else {
+                "--local-faucet"
+            },
+            dir,
+            commitment,
+        ]);
     }
     let (server, msg) = start(&web, faucet.then_some(secret.as_slice()))?;
     drop(secret);

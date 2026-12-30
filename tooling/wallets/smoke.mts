@@ -129,6 +129,33 @@ try {
   assert.equal(restored.algorithm,4)
   assert.equal(restored.address,from)
   assert(!backup.includes(pass))
+  await click('done')
+  const unchanged=async()=>assert(await p.evaluate(([key,expected])=>localStorage.getItem(key)===expected,[storageKey,backup]))
+  for(const [input,credential] of [
+    [backup,pass+'-incorrect'],
+    [JSON.stringify({...parsed,address:generateEnvelopeWallet(4).address}),pass],
+    [JSON.stringify({...parsed,format:'OTH-LOCAL-2-3'}),pass],
+    [JSON.stringify({...parsed,data:parsed.data.slice(1)}),pass]
+  ]){
+    await click('verifyBackup')
+    await write('json',input)
+    await write('password',credential)
+    await submit()
+    await p.locator('#error').waitFor()
+    assert.equal(await p.locator('#verifiedAddress').count(),0)
+    assert.equal((await p.locator('#password').inputValue()).length,0)
+    assert.equal((await p.locator('#json').inputValue()).length,0)
+    await unchanged()
+    await click('back')
+  }
+  await click('verifyBackup')
+  await write('json',backup)
+  await write('password',pass)
+  await submit()
+  assert.equal(await p.locator('#verifiedAddress').textContent(),from)
+  await unchanged()
+  await click('done')
+  assert.equal(await addr(),from)
   await p.reload()
   await p.clock.install()
   await write('password',pass)
@@ -146,6 +173,36 @@ try {
   manager.setDefaultTimeout(20000)
   await manager.setViewportSize({width:1320,height:850})
   await manager.goto(server.url+'/handoff')
+  // Exercise the offline mining handoff without sending the synthetic proof.
+  const miningBuilder=manager.locator('form[data-op="prepareAction"]')
+  await miningBuilder.locator('[name="from"]').fill(from)
+  await miningBuilder.locator('[name="offlineAction"]').selectOption('mine')
+  await miningBuilder.locator('[name="epoch"]').fill('0')
+  await miningBuilder.locator('[name="solution"]').fill('4294967295')
+  await miningBuilder.locator('button[type=submit],button:not([type])').first().click()
+  const mining=JSON.parse(fixtureValue(await manager.locator('dialog .example code').textContent()))
+  assert.deepEqual(mining,{format:'OTH-REQUEST-1',chainId,nonce:1,from,action:{type:'mine',network,epoch:0,solution:4294967295}})
+  await manager.keyboard.press('Escape')
+  await p.bringToFront()
+  if(await p.locator('#password').isVisible()){
+    await write('password',pass)
+    await submit()
+  }
+  await click('send')
+  await write('json',JSON.stringify(mining))
+  await submit()
+  assert.equal(await p.locator('#transferAmount').textContent(),'Claim mining reward')
+  await p.getByText('4294967295',{exact:true}).waitFor()
+  await write('confirm',pass)
+  await submit()
+  const miningReply=JSON.parse(await p.locator('#export').inputValue())
+  assert.equal(miningReply.format,'OTH-SIGNED-1')
+  assert.equal(miningReply.txs.length,1)
+  assert.deepEqual(miningReply.txs[0].action,mining.action)
+  assert.equal(verifyTx(miningReply.txs[0]),true)
+  assert.equal(verifyTx({...miningReply.txs[0],action:{...mining.action,solution:1}}),false)
+  await click('done')
+  await manager.bringToFront()
   const builder=manager.locator('form[data-op="prepare"]')
   for (const [name,value] of Object.entries({from,to,amount:'1.000001',memo:action.memo})) {
     await builder.locator('[name="'+name+'"]').fill(value)
@@ -382,6 +439,7 @@ try {
       viewportWidths:[320,390,900],mixedCaseAddressValidated:true,receivingQrDecodedAndMatched:true,
       offlineRequestParsedByConnect:true,precisionOverflowRejected:true,
       simulatedAndroidBridge:{enrollment:true,cancellation:true,passwordStillRequired:true,relock:true,hardwareTested:false},
+      backupCheckPreservesWallet:true,miningClaimReviewedAndSignedOffline:true,syntheticMiningClaimSubmitted:false,
       encryptedVaultRestoredAcrossClients:true,incorrectPasswordRejected:true,missingNetworkRejected:true,
       alteredBackupRejected:true,unknownBackupFieldsRejected:true,backupAddressAndSuiteMismatchRejected:true,
       staleRequestClearedAfterFailedFileImport:true,reselectFileAfterError:true,

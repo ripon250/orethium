@@ -207,7 +207,7 @@ pub fn readiness(args: &[String]) -> Result<Value> {
         return Err("Evidence expired during cross-check".into());
     }
     Ok(
-        json!({"build":38,"suite":4,"source":source,"genesis":genesis_pin,"distinctSigners":distinct,
+        json!({"build":39,"suite":4,"source":source,"genesis":genesis_pin,"distinctSigners":distinct,
         "verifiedFiles":review["verifiedFiles"],"field":field,
         "unresolvedRoles":review["unresolvedRoles"],"verifiedReviews":review["verifiedReports"],
         "independenceVerified":false,"platformSigningVerified":false,"trialHistoryReplayed":false,
@@ -318,7 +318,7 @@ pub fn inspect_release(args: &[String]) -> Result<Value> {
     // Reject changes to the pinned inventory while checking large packages.
     manifest(path, FILES, Some(source_pin))?;
     Ok(
-        json!({"build":38,"suite":4,"source":source,"runtimeSha256":binary,
+        json!({"build":39,"suite":4,"source":source,"runtimeSha256":binary,
         "publisherSha256":crate::distribution::KEY,"catalogSha256":catalog_pin,
         "verifiedFiles":count,"platformSigningVerified":false,"independenceVerified":false,
         "publicLaunch":false}),

@@ -1,15 +1,32 @@
 # Orethium local API changes in 0.11
 
-## Build 38 native APIs
+## Build 39 native APIs
 
-GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-38.md#build-30-native-services).
+Use the native OpenAPI document at /api/openapi.json on the local Rust site. Match the chain and genesis independently before signing. All browser POSTs in this section require the current X-OTH-Local session, same origin and application/json. Amounts are in micro-OTH.
+
+| Route | Behavior |
+| --- | --- |
+| GET /api/testnet/status, /providers, /committee | Read the pinned pilot directly or through its read-only link. Prefix each route with /api/testnet. |
+| GET /api/testnet/block/{height}, /credits/{height}, /account/{address}, /transaction/{id} | Read pilot history and balances under the same prefix. No URL or host parameter is accepted. |
+| POST /api/testnet/demo-coins | On a pilot explicitly started with --pilot-faucet, supply to and tip to request 100 test OTH. Wait two seconds before another grant. |
+| POST /api/testnet/submit | Submit tip and txs with 1–48 signed transfer or multiTransfer requests directly on seven seats. Devnet rejects both pilot write routes. |
+| GET /api/snapshot | Return genesis, keys, blocks, state and tip for up to 16 blocks beyond genesis and 8 MiB. For longer chains use the archive tools. Check the genesis independently and replay before relying on any snapshot. |
+| POST /api/rpc | One reader call or 1–16 reads in 16 KiB at one refreshed head. Use unique unsigned 32-bit IDs. A duplicate ID or unsupported method rejects the batch. Per-call errors remain associated with their IDs. |
+
+A batch accepts oth_getHead, oth_getSupply, oth_getAccount, oth_getMining, oth_getToken and oth_getReceiptSummary. For example, send the following body under a valid site session.
+
+    [{"jsonrpc":"2.0","id":1,"method":"oth_getHead"},{"jsonrpc":"2.0","id":2,"method":"oth_getSupply"}]
+
+The [encrypted computation profile](runtime/CONFIDENTIAL.md) runs in the separate local Node job service with a Rust provider. It has no ledger permissions. Legacy Node endpoints and response shapes below apply only to the compatibility environment on port 19748 unless expressly marked native.
+
+GET /api/testnet/summary runs a read-only Rust replay against an independently configured seven-seat pilot. A successful response includes available, status, providers and, for a linked committee, sitePort. Treat an unavailable response as offline and keep signing disabled across origins. The link uses only loopback ports enrolled by the launcher. The submission gateway and reader accept up to seven distinct RPC sources with a matching genesis and Suite 04. See the [pilot setup](docs/BUILD-39.md#build-39-native-services).
 
 
 The native CLI works offline for source and evidence review. Run `oth source ROOT` to compute the local review digest. Pass an independent 64-character lowercase SHA-256 digest as the last argument to require a match. Only the compiled inventory is read. Verify the source ZIP digest separately.
 
-The [readiness procedure](docs/BUILD-38.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-38.md).
+The [readiness procedure](docs/BUILD-39.md#native-source-and-evidence-review) ties a source tree, eight review roles, two host reports, both mobile platforms and a genesis roster together. Neither the CLI nor RPC authorizes a public launch. For validator rollback checks, retain the `journalPin` from `oth node inspect` independently and see [recovery procedures](docs/JOURNAL-39.md).
 
-The [native guide](docs/BUILD-38.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
+The [native guide](docs/BUILD-39.md) covers the loopback application, operator and pool interfaces. Browser requests to POST /rpc require a matching Origin, same-origin fetch metadata, Content-Type application/json and X-OTH-Portal set to 1. SDKs use the separate loopback gateway. Wallet keys always remain with the caller.
 
 | Interface | Behavior |
 |---|---|
@@ -371,7 +388,7 @@ In addition to the methods in the tables, the [RPC handler](services/rpc.mjs) su
 | `oth_economy` | `{}` returns issuance and validator reward state |
 | `oth_simulate`, `oth_submit` | `{txs}` follows the signed REST flow |
 | `oth_verifyContract` | `{id, code?, input?}` checks stored or supplied Base64 module bytes. A matching module with an input runs on a copy. [Bounded runtime](runtime/README.md) |
-| `orethium_blindProofCapabilities` | `{}` reports whether the optional job provider is configured. The bundled node has no confidential execution provider. See [job interfaces and remaining methods](runtime/CONFIDENTIAL.md) |
+| `orethium_blindProofCapabilities` | `{}` reports whether the optional job provider is configured. The optional OTH-TFHE-ADD-1 local Rust provider handles encrypted addition only. It is disabled by default and cannot update balances. See [job interfaces and remaining methods](runtime/CONFIDENTIAL.md) |
 
 A valid RPC envelope can return HTTP 200 with an `error` object. Inspect `error.code` and `error.message`. The server uses −32700 for malformed JSON, −32600 for an invalid request, −32601 for an unknown method and −32602 for invalid parameters or rejected actions. Ordinary REST failures use `{error}` with HTTP 400, 403, 404 or 405. An unknown catalog record can return 400. `GET /api/block/{height}` returns 404 for a missing block while `oth_block` can return null.
 
@@ -419,18 +436,18 @@ The local `oth cluster queue DIRECTORY COMMITMENT WAIT_MS` command receives one 
 
 To check uncertain receipts, pass one JSON array of 1 to 48 unique uppercase IDs on stdin to `oth cluster reconcile DIRECTORY COMMITMENT`. Check the exit code first. The `OTH-RECONCILE-34` response carries the verified head, matching seat numbers, a finalized count and ordered receipts. Check each ID and status. Missing indexed results can refer to older confirmed payments. Check verified history before taking further action. The existing gateway method and its shorter independent queue retain their own limits.
 
-### Build 38 queue scheduling
+### Build 39 queue scheduling
 
-Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 38 operator guide.
+Append `--adaptive` to the Rust queue command to allow a partially filled group to flush after a short arrival gap. Every receipt still uses the original ordered IDs and the certified head. Check each output line independently. Earlier groups can commit before later inputs arrive. This flag is local to the CLI and leaves the RPC gateway's 16-request limit intact. For isolated operator exercises see the Build 39 operator guide.
 
-## Build 38 operator interfaces
+## Build 39 operator interfaces
 
 The local site exposes the Linux x64 package as GET /api/downloads/linux. The signed inventory now includes 16 entries plus the descriptor. The operator-only rejoin, auto-plan, auto-stage, prepare-field, prepare-review and rotation commands are offline or local shell interfaces. They are intentionally unavailable as remote administrative RPC methods. Use the operator guide and journal manual. Wallet and existing payment API formats are unchanged.
 
 ### Offline archive commands
 
-Run `oth archive migrate` for fully verified format conversion and `oth archive recover` for multiple mounted providers. See [arguments, pin handling and verification](docs/COMPATIBILITY-38.md). Neither command is exposed as an RPC method. Failure returns a nonzero process status. The JSON success response contains head, digest, bytes and publicLaunch. Recovery adds manifestSha3 and partsBySource. Migration adds sourceDigest, sourceBytes and format.
+Run `oth archive migrate` for fully verified format conversion and `oth archive recover` for multiple mounted providers. See [arguments, pin handling and verification](docs/COMPATIBILITY-39.md). Neither command is exposed as an RPC method. Failure returns a nonzero process status. The JSON success response contains head, digest, bytes and publicLaunch. Recovery adds manifestSha3 and partsBySource. Migration adds sourceDigest, sourceBytes and format.
 
-## Build 38 offline operator commands
+## Build 39 offline operator commands
 
-Use [inspect-release](docs/BUILD-38.md#verify-a-local-release) for a pinned runtime and signed catalog check, [archive serve and fetch](docs/COMPATIBILITY-38.md#fetch-a-public-snapshot) for bounded public snapshot retrieval and [cluster progress](docs/OPERATORS-38.md#check-a-running-trial) for incremental observations. These commands are local operator interfaces. They do not expose signing secrets or administrative RPCs to the web application.
+Use [inspect-release](docs/BUILD-39.md#verify-a-local-release) for a pinned runtime and signed catalog check, [archive serve and fetch](docs/COMPATIBILITY-39.md#fetch-a-public-snapshot) for bounded public snapshot retrieval and [cluster progress](docs/OPERATORS-39.md#check-a-running-trial) for incremental observations. These commands are local operator interfaces. They do not expose signing secrets or administrative RPCs to the web application.

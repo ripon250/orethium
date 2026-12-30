@@ -38,7 +38,7 @@ export const localDir =
     ? resolve(root, '../../work/orethium-run-v12')
     : join(root, 'data-local-v12');
 /**
- * @param {{blindProvider?: URL, companions?: () => object, hybridValidators?: boolean | number,
+ * @param {{blindProvider?: URL|import('./services/blind-jobs.mjs').AdditionProvider, companions?: () => object, hybridValidators?: boolean | number,
  *   password?: string, dir?: string, port?: number, testnetPort?: number, testnetGenesis?: string}} [options]
  */
 export async function start({
@@ -58,6 +58,7 @@ export async function start({
   const history={hotBlocks:Number(process.env.OTH_HOT_BLOCKS??8),pruneEvery:Number(process.env.OTH_PRUNE_EVERY??0)};
   const validatorSuite=hybridValidators===true?3:(hybridValidators||0);
   providerFile(blindProvider);
+  if(blindProvider && !(blindProvider instanceof URL)) assert(validatorSuite===4,'Private addition requires full hybrid validators');
   dir = resolve(dir);
   mkdirSync(dir, { recursive: true, mode: 0o700 });
   const vault=openVault(dir,password);

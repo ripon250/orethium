@@ -153,7 +153,7 @@ console.log(issued / UNIT, emission.remaining / UNIT)`,
     group: 'Integration',
     title: 'Offline wallet clients',
     intro:
-      'Hybrid 04 wallets review 30 actions offline. Build an unsigned request on Handoff, approve it in the extension or mobile client, then return the signed file to your local node.',
+      'Hybrid 04 wallets review 31 actions offline. Build an unsigned request on Handoff, approve it in the extension or mobile client, then return the signed file to your local node.',
     sections: [
       {
         title: 'Choose a client',
@@ -161,7 +161,7 @@ console.log(issued / UNIT, emission.remaining / UNIT)`,
       },
       {
         title: 'Choose an offline backup',
-        text: 'New offline wallets issue OTH-LOCAL-2-4 backups. They require ML-DSA-65 and SLH-DSA-SHA2-192f. Restore Hybrid 04 for this format. The older restore option opens OTH-LOCAL-2-3 with ML-DSA-65 and SLH-DSA-SHA2-128s, or OTH-LOCAL-1 for a legacy network. A 0x04 committee accepts only hybrid payments. Restoring a backup preserves the original address and signature policy.',
+        text: 'New offline wallets issue OTH-LOCAL-2-4 backups. They require ML-DSA-65 and SLH-DSA-SHA2-192f. Restore Hybrid 04 for this format. The older restore option opens OTH-LOCAL-2-3 with ML-DSA-65 and SLH-DSA-SHA2-128s, or OTH-LOCAL-1 for a legacy network. A 0x04 committee accepts only hybrid payments. Use Check encrypted backup in an unlocked offline wallet to test a saved copy against its address and signing suite. The check leaves the installed wallet unchanged.',
       },
       {
         title: 'Prepare a request',
@@ -170,8 +170,8 @@ console.log(issued / UNIT, emission.remaining / UNIT)`,
         lang: 'JavaScript',
       },
       {
-        title: 'Choose one of 30 actions',
-        text: 'Use the transfer form for one recipient or the batch form for up to 64 distinct recipients. The Hybrid 04 selector covers staking and reward claims, token sends and locks, allowance revocation, NFT transfer, order cancellation, escrow, stream and milestone settlement, payment cancellation, voting, permission and sponsorship revocation, file revocation, recovery and rotation cancellation, and Shield contacts, delayed payments and recovery controls. Older wallets support only direct transfers here.',
+        title: 'Choose one of 31 actions',
+        text: 'Use the transfer form for one recipient or the batch form for up to 64 distinct recipients. For a mining reward, select Claim mining reward and match the proof number, epoch, sender, nonce and network against your own work request. Only the signer receives the reward. The Hybrid 04 selector also covers staking and reward claims, token sends and locks, allowance revocation, NFT transfer, order cancellation, escrow, stream and milestone settlement, payment cancellation, voting, permission and sponsorship revocation, file revocation, recovery and rotation cancellation, and Shield contacts, delayed payments and recovery controls. Older wallets support only direct transfers here.',
       },
       {
         title: 'Use exact amounts and deadlines',

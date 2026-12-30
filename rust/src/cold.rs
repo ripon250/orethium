@@ -1,4 +1,5 @@
-//! An optional read-only prefix for a stopped-seat journal. Splitting changes
+//! Journal placement with optional read-only prefix and automatic tail
+//! segmentation. Preparing a layout requires a stopped seat. Splitting changes
 //! placement only. The logical bytes, authority checks, pins and full replay
 //! remain identical. The operator installs prepared output while offline.
 //! No command truncates, replaces or removes a live or archived file.
@@ -22,7 +23,235 @@ const RETAINED: &[u8; MAGIC.len()] = b"\xffOTH/COLD/35\0";
 const EXTRA: usize = MAGIC.len() + 8 + 32;
 const GUARD: usize = 8 + 32;
 
+// The initial immutable prefix uses the existing checked object store. The
+// writable tail lives on the second volume, in uniformly sized segments.
+// A second exclusive lock on its commit log covers duplicate active markers.
+// Each cursor commits only after all of the corresponding bytes are synced.
+// An incomplete cursor or data beyond the last commit blocks further signing.
+const STREAM: &[u8; MAGIC.len()] = b"\xffOTH/COLD/39\0";
+const CURSOR: u64 = 40;
+
+pub(super) struct Stream {
+    root: std::path::PathBuf,
+    ledger: File,
+    limit: u64,
+    total: u64,
+    // For admission all rows must be consumed sequentially and agree with
+    // the replayed journal. Random reads use the original pinned indexes.
+    verified: u64,
+    rows_end: u64,
+    next_row: u64,
+}
+
+fn validate_limit(n: u64) -> Result<()> {
+    if !(65_536..=1_073_741_824).contains(&n) {
+        return Err("Require segment bytes between 65536 and 1073741824".into());
+    }
+    Ok(())
+}
+
+fn stream_dir(root: &Path, pin: &[u8]) -> std::path::PathBuf {
+    root.join(format!("{}.stream", HEXLOWER.encode(pin)))
+}
+
+fn sync_dir(path: &Path) -> Result<()> {
+    #[cfg(unix)]
+    File::open(path)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = path;
+    Ok(())
+}
+
+impl Stream {
+    fn create(root: &Path, pin: &[u8], identity: &[u8]) -> Result<()> {
+        let path = stream_dir(root, pin);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            fs::DirBuilder::new().mode(0o700).create(&path)?;
+        }
+        #[cfg(not(unix))]
+        fs::create_dir(&path)?;
+        vault::create(&path.join("commits"), identity)?;
+        sync_dir(&path)?;
+        sync_dir(root)
+    }
+    fn open(root: &Path, pin: &[u8], identity: &[u8], limit: u64) -> Result<Self> {
+        validate_limit(limit)?;
+        let root = stream_dir(root, pin);
+        directory(&root)?;
+        let path = root.join("commits");
+        regular(&path)?;
+        let mut ledger = OpenOptions::new().read(true).write(true).open(path)?;
+        ledger.try_lock().map_err(|_| "Segmented journal in use")?;
+        let mut head = vec![0; identity.len()];
+        ledger.read_exact(&mut head)?;
+        let next_row = identity.len() as u64;
+        let rows_end = ledger.metadata()?.len();
+        if head != identity || rows_end < next_row || !(rows_end - next_row).is_multiple_of(CURSOR)
+        {
+            return Err("Invalid segmented journal identity or incomplete cursor".into());
+        }
+        let total = if rows_end == next_row {
+            0
+        } else {
+            ledger.seek(SeekFrom::Start(rows_end - CURSOR))?;
+            let mut size = [0; 8];
+            ledger.read_exact(&mut size)?;
+            let n = u64::from_be_bytes(size);
+            if n < 37 || n > i64::MAX as u64 {
+                return Err("Invalid segmented journal tail".into());
+            }
+            n
+        };
+        let state = Self {
+            root,
+            ledger,
+            limit,
+            total,
+            verified: 0,
+            rows_end,
+            next_row,
+        };
+        // No extra files. Every expected part is opened and verified during
+        // full replay. In particular an abandoned rollover never disappears.
+        let count = fs::read_dir(&state.root)?.try_fold(0u64, |n, item| item.map(|_| n + 1))?;
+        if count != 1 + total.div_ceil(limit) {
+            return Err("Extra or missing journal segment".into());
+        }
+        Ok(state)
+    }
+    fn path(&self, n: u64) -> std::path::PathBuf {
+        self.root.join(format!("{n:016x}.part"))
+    }
+    fn read(&self, mut pos: u64, mut dest: &mut [u8]) -> Result<()> {
+        if pos > self.total || dest.len() as u64 > self.total - pos {
+            return Err("Truncated segment data".into());
+        }
+        while !dest.is_empty() {
+            let (n, at) = (pos / self.limit, pos % self.limit);
+            let expected = (self.total - n * self.limit).min(self.limit);
+            let len = dest.len().min((expected - at) as usize);
+            let path = self.path(n);
+            regular(&path)?;
+            let mut file = File::open(path)?;
+            file.try_lock_shared().map_err(|_| "Segment busy")?;
+            if file.metadata()?.len() != expected {
+                return Err("Changed journal segment length".into());
+            }
+            file.seek(SeekFrom::Start(at))?;
+            file.read_exact(&mut dest[..len])?;
+            dest = &mut dest[len..];
+            pos += len as u64;
+        }
+        Ok(())
+    }
+    pub(super) fn frame(&mut self, pos: u64) -> Result<Option<RawFrame>> {
+        if pos == self.total {
+            return Ok(None);
+        }
+        let mut raw = [0; 4];
+        self.read(pos, &mut raw)?;
+        let n = u32::from_be_bytes(raw) as usize;
+        if !(1..=super::MAX_ENTRY).contains(&n) {
+            return Err("Invalid segmented frame size".into());
+        }
+        let mut bytes = vec![0; n];
+        let mut sum = [0; 32];
+        self.read(pos + 4, &mut bytes)?;
+        self.read(pos + 4 + n as u64, &mut sum)?;
+        let end = pos + 36 + n as u64;
+        if pos == self.verified {
+            self.ledger.seek(SeekFrom::Start(self.next_row))?;
+            let mut row = [0; CURSOR as usize];
+            self.ledger.read_exact(&mut row)?;
+            if row[..8] != end.to_be_bytes() || row[8..] != sum {
+                return Err("Segment cursor mismatch".into());
+            }
+            self.next_row += CURSOR;
+            self.verified = end;
+        }
+        Ok(Some((bytes, sum)))
+    }
+    fn validate(&self, pos: u64) -> Result<()> {
+        if self.rows_end != self.next_row
+            || self.ledger.metadata()?.len() != self.rows_end
+            || self.total != pos
+            || self.verified != pos
+        {
+            return Err("Incomplete segmented replay or altered commit log".into());
+        }
+        Ok(())
+    }
+    pub(super) fn append(&mut self, start: u64, bytes: &[u8], sum: &[u8; 32]) -> Result<()> {
+        self.validate(start)?;
+        let end = start
+            .checked_add(36 + bytes.len() as u64)
+            .ok_or("Journal size overflow")?;
+        if end > i64::MAX as u64 {
+            return Err("Journal too large".into());
+        }
+        directory(&self.root)?;
+        let path = self.root.join("commits");
+        regular(&path)?;
+        let meta = fs::metadata(&path)?;
+        if meta.len() != self.rows_end {
+            return Err("Changed stream commit file".into());
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            let held = self.ledger.metadata()?;
+            if meta.dev() != held.dev() || meta.ino() != held.ino() {
+                return Err("Replaced stream commit file".into());
+            }
+        }
+        // On a segment boundary create_new is mandatory. Otherwise append to
+        // the exact committed size. Never truncate a torn or unexpected tail.
+        let size = (bytes.len() as u32).to_be_bytes();
+        let mut record = size.as_slice().chain(bytes).chain(sum.as_slice());
+        let mut pos = start;
+        let mut created = false;
+        while pos < end {
+            let (n, at) = (pos / self.limit, pos % self.limit);
+            let len = (end - pos).min(self.limit - at);
+            let path = self.path(n);
+            let mut file = if at == 0 {
+                created = true;
+                new_private(&path)?
+            } else {
+                regular(&path)?;
+                OpenOptions::new().write(true).open(path)?
+            };
+            file.try_lock().map_err(|_| "Journal segment unavailable")?;
+            if file.seek(SeekFrom::End(0))? != at {
+                return Err("Changed journal segment".into());
+            }
+            if std::io::copy(&mut record.by_ref().take(len), &mut file)? != len {
+                return Err("Incomplete journal segment write".into());
+            }
+            file.sync_all()?;
+            pos += len;
+        }
+        if created {
+            sync_dir(&self.root)?;
+        }
+        if self.ledger.seek(SeekFrom::End(0))? != self.rows_end {
+            return Err("Segment commit log changed".into());
+        }
+        self.ledger.write_all(&end.to_be_bytes())?;
+        self.ledger.write_all(sum)?;
+        self.ledger.sync_all()?;
+        self.total = end;
+        self.verified = end;
+        self.rows_end += CURSOR;
+        self.next_row = self.rows_end;
+        Ok(())
+    }
+}
+
 pub(super) struct Prefix {
+    pub(super) stream: Option<Stream>,
     file: File,
     shared: Option<shared_history::Reader>,
     pub(super) end: u64,
@@ -85,7 +314,8 @@ impl Prefix {
         let mut marker = [0; EXTRA];
         hot.read_exact(&mut marker)?;
         let retained = marker.starts_with(RETAINED);
-        let shared = retained || marker.starts_with(SHARED);
+        let segmented = marker.starts_with(STREAM);
+        let shared = retained || segmented || marker.starts_with(SHARED);
         if !shared && !marker.starts_with(MAGIC) {
             return Err("Missing cold journal marker".into());
         }
@@ -96,6 +326,19 @@ impl Prefix {
         }
         let pin = digest.try_into()?;
         let mut hot_start = (expected.len() + EXTRA) as u64;
+        let stream = if segmented {
+            let mut raw = [0; 8];
+            hot.read_exact(&mut raw)?;
+            hot_start += 8;
+            let limit = u64::from_be_bytes(raw);
+            if hot.metadata()?.len() != hot_start {
+                return Err("Invalid active stream marker".into());
+            }
+            let identity = [expected, &marker, &raw].concat();
+            Some(Stream::open(root, digest, &identity, limit)?)
+        } else {
+            None
+        };
         let floor = if retained {
             let mut guard = [0; GUARD];
             hot.read_exact(&mut guard)?;
@@ -137,6 +380,7 @@ impl Prefix {
         Ok(Self {
             file,
             shared,
+            stream,
             end,
             pin,
             hot_start,
@@ -160,9 +404,15 @@ impl Prefix {
                 .ok_or_else(|| "Truncated cold prefix".into())
         }
     }
+    pub(super) fn cold_size(&self) -> u64 {
+        self.end + self.stream.as_ref().map_or(0, |s| s.total)
+    }
     pub(super) fn hot_offset(&self, logical: u64) -> Result<u64> {
         if self.file.metadata()?.len() != self.shared.as_ref().map_or(self.end, |r| r.index_len()) {
             return Err("Cold journal length changed".into());
+        }
+        if self.stream.is_some() && logical >= self.end {
+            return Ok(self.hot_start);
         }
         logical
             .checked_sub(self.end)
@@ -173,6 +423,10 @@ impl Prefix {
 
 pub(super) fn usage(log: &Log) -> Result<Value> {
     let hot = log.file.metadata()?.len();
+    let mut stream_bytes = 0;
+    let mut segment_limit = 0;
+    let mut cursor_bytes = 0;
+    let mut segments = 0;
     let mut mode = "full";
     let (mut prefix_bytes, mut index, mut object_refs) = (0, 0, 0);
     if let Some(cold) = &log.cold {
@@ -181,7 +435,18 @@ pub(super) fn usage(log: &Log) -> Result<Value> {
         }
         prefix_bytes = cold.end;
         if let Some(shared) = &cold.shared {
-            mode = if cold.floor.is_some() {
+            mode = if let Some(stream) = &cold.stream {
+                stream.validate(
+                    log.offset
+                        .checked_sub(cold.end)
+                        .ok_or("Invalid stream offset")?,
+                )?;
+                stream_bytes = stream.total;
+                segment_limit = stream.limit;
+                segments = stream.total.div_ceil(segment_limit);
+                cursor_bytes = stream.rows_end;
+                "stream"
+            } else if cold.floor.is_some() {
                 "retained"
             } else {
                 "shared"
@@ -199,13 +464,20 @@ pub(super) fn usage(log: &Log) -> Result<Value> {
     } else {
         prefix_bytes
     };
-    Ok(json!({
+    let mut usage = json!({
         "mode":mode, "logicalBytes":log.offset.to_string(), "hotBytes":hot.to_string(),
         "coldLogicalBytes":prefix_bytes.to_string(), "coldIndexBytes":index.to_string(),
         "coldObjectReferenceBytes":object_refs.to_string(),
-        "referencedBytes":(hot + referenced).to_string(),
+        "referencedBytes":(hot + referenced+stream_bytes+cursor_bytes).to_string(),
         "scope":"file lengths with references counted per occurrence, excludes allocation overhead"
-    }))
+    });
+    if segment_limit > 0 {
+        usage["segmentLimitBytes"] = json!(segment_limit.to_string());
+        usage["segments"] = json!(segments);
+        usage["streamBytes"] = json!(stream_bytes.to_string());
+        usage["commitBytes"] = json!(cursor_bytes.to_string());
+    }
+    Ok(usage)
 }
 
 fn new_private(path: &Path) -> std::io::Result<File> {
@@ -297,6 +569,7 @@ enum Layout<'a> {
     Tiered(&'a Path),
     Shared(&'a Path),
     Retained(&'a Path, u64),
+    Stream(&'a Path, u64),
 }
 
 pub(super) fn prepare(
@@ -431,6 +704,14 @@ pub(super) fn automatic(
     minimum: u64,
     stage: Option<(&Path, &Path)>,
 ) -> Result<Value> {
+    if journal
+        .log
+        .cold
+        .as_ref()
+        .is_some_and(|c| c.stream.is_some())
+    {
+        return Err("Active journal already uses stream placement".into());
+    }
     if budget == 0 || minimum == 0 {
         return Err("Require positive active byte budget and block floor".into());
     }
@@ -556,6 +837,7 @@ fn produce(
     };
     let mut stats = None;
     let mut retained = None;
+    let mut segment_limit = None;
     let root = match layout {
         Layout::Retained(root, keep) => {
             directory(root)?;
@@ -599,6 +881,28 @@ fn produce(
             verify(&mut journal.log, &path, None)?;
             Some(root)
         }
+        Layout::Stream(root, limit) => {
+            validate_limit(limit)?;
+            directory(root)?;
+            let canonical = root.canonicalize()?;
+            let source = dir.canonicalize()?;
+            if canonical.starts_with(&source)
+                || source.starts_with(&canonical)
+                || output
+                    .parent()
+                    .ok_or("Missing marker directory")?
+                    .canonicalize()?
+                    .starts_with(&canonical)
+                || fs::read_dir(root)?.next().is_some()
+            {
+                return Err(
+                    "Use an empty stream directory isolated from the seat and marker".into(),
+                );
+            }
+            stats = Some(shared_history::build(&mut journal.log, &first, root, true)?);
+            segment_limit = Some(limit);
+            Some(root)
+        }
         Layout::Shared(root) => {
             directory(root)?;
             if output
@@ -624,9 +928,19 @@ fn produce(
         hot
     } else if let Some(root) = root {
         let mut marker = first.clone();
-        marker.extend_from_slice(if stats.is_some() { SHARED } else { MAGIC });
+        marker.extend_from_slice(if segment_limit.is_some() {
+            STREAM
+        } else if stats.is_some() {
+            SHARED
+        } else {
+            MAGIC
+        });
         marker.extend_from_slice(&bytes.to_be_bytes());
         marker.extend_from_slice(&journal.log.checksum);
+        if let Some(limit) = segment_limit {
+            marker.extend_from_slice(&limit.to_be_bytes());
+            Stream::create(root, &journal.log.checksum, &marker)?;
+        }
         vault::create(output, &marker)?;
         verify(&mut journal.log, output, Some(root))?;
         marker.len() as u64
@@ -641,6 +955,22 @@ fn produce(
     });
     if let Some(stats) = stats {
         stats.report(&mut report, hot);
+    }
+    if let Some(limit) = segment_limit {
+        report["format"] = json!("OTH-STORAGE-39");
+        report["segmentLimitBytes"] = json!(limit.to_string());
+        report["commitBytes"] = json!(hot.to_string());
+        report["addedBytes"] = json!(
+            report["addedBytes"]
+                .as_str()
+                .ok_or("Missing staged size")?
+                .parse::<u64>()?
+                .checked_add(hot)
+                .ok_or("Staged size overflow")?
+                .to_string()
+        );
+        report["archivePin"] = json!(pin);
+        report["archiveHeight"] = json!(head.height);
     }
     if let Some((_, split, height, keep)) = retained {
         report["format"] = json!("OTH-STORAGE-35");
@@ -671,7 +1001,38 @@ fn authenticated(dir: &Path, commitment: &str, pin: &str) -> Result<(Enrollment,
     Ok((cfg, journal))
 }
 
+pub(super) fn prepare_stream(
+    journal: Journal,
+    dir: &Path,
+    cfg: &Enrollment,
+    pin: &str,
+    output: &Path,
+    root: &Path,
+    limit: u64,
+) -> Result<Value> {
+    produce(journal, dir, cfg, pin, output, Layout::Stream(root, limit))
+}
+
 pub fn storage(args: &[String]) -> Result<()> {
+    if let [op, dir, cfg, pin, dest, root, limit] = args
+        && op == "stream"
+    {
+        let limit = positive(limit)?;
+        validate_limit(limit)?;
+        let dir = Path::new(dir);
+        let (cfg, journal) = authenticated(dir, cfg, pin)?;
+        let report = prepare_stream(
+            journal,
+            dir,
+            &cfg,
+            pin,
+            Path::new(dest),
+            Path::new(root),
+            limit,
+        )?;
+        println!("{report}");
+        return Ok(());
+    }
     if let [op, dir, cfg, pin, budget, minimum, extra @ ..] = args
         && matches!(op.as_str(), "auto-plan" | "auto-stage")
     {

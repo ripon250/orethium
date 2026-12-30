@@ -1,6 +1,64 @@
 # Confidential state and delegated proof interfaces
 
-This local extension exposes asynchronous job management and provider interfaces. **No encryption engine, threshold key ceremony, STARK system or quantum protocol is enabled in the distributed node.** Its default provider state is `unavailable`. There is no development bypass to mark an unverified job successful. The node does not make outbound prover calls, accept prover URLs or change ledger balances through these APIs.
+The local Devnet exposes a bounded asynchronous proof queue. By default it reports `unavailable`. An operator can explicitly enable the experimental `OTH-TFHE-ADD-1` profile below. It computes one encrypted addition and checks a transparent STARK. The separate `OTH-BLIND-1` interface is reserved for a future reviewed threshold and zero-knowledge provider. Neither profile lets an RPC caller choose a prover URL, change ledger balances or authorize payments.
+
+## Running encrypted addition
+
+Use the source checkout, Node 24.21 or a compatible newer runtime with both signature algorithms, current stable Rust and an installed native linker. Run `npm ci` in the repository root. The [optional Rust package](../privacy/Cargo.toml) has its own lockfile. Build the optimized program and run the [loopback tests](../privacy/provider.test.mjs) from the root.
+
+```powershell
+$env:CARGO_TARGET_DIR = Join-Path $env:TEMP 'orethium-private-build'
+cargo test --locked --release --manifest-path privacy/Cargo.toml
+cargo build --locked --release --manifest-path privacy/Cargo.toml
+$env:OTH_PRIVATE_ADD = Join-Path $env:CARGO_TARGET_DIR 'release/orethium-private-add.exe'
+node --test privacy/provider.test.mjs
+```
+
+On Linux set `OTH_PRIVATE_ADD` to the equivalent absolute executable path without the `.exe` suffix. The tests generate disposable keys, run both valid and invalid requests and remove their test node. The executable path variable selects the test binary only. Deployment requires an explicit path and a **separately verified** lowercase SHA-256 digest. Protect the executable, libraries and parent directories against modification. A hash check cannot isolate a compromised host or close a replacement race.
+
+The operator supplies the authorized client's **public** suite-04 bundle. Provision this key out of band. Use a dedicated Devnet data directory and the normal vault protections. This example assumes a trusted operator has supplied the named configuration variables. Run as a module in the source root.
+
+```js
+import { start } from './server.mjs'
+import { privateAddition } from './privacy/provider.mjs'
+
+const blindProvider = privateAddition({
+  binary: process.env.OTH_PRIVATE_ADD,
+  sha256: process.env.OTH_PRIVATE_ADD_SHA256,
+  publicKey: process.env.OTH_ADD_AUTHORIZED_PUBLIC_KEY,
+})
+const app = await start({ port: 0, hybridValidators: 4, blindProvider })
+console.log(app.url)
+// Use await app.close() to stop the node.
+```
+
+On the trusted client use a signer with this enrolled public key. Its `signAsync` method signs the supplied bytes with both ML-DSA-65 and SLH-DSA-SHA2-192f and returns the canonical Base64 envelope. Keep the signing handle on the client. The [client helper](../privacy/provider.mjs) sends only the signed encrypted request to the existing session-protected loopback API.
+
+```js
+import { Orethium } from './sdk/index.mjs'
+import { clientAdd, submitWith } from './privacy/provider.mjs'
+
+export async function addLocally(url, publicKey, signer) {
+  const api = new Orethium(url)
+  const { network, tip } = await api.status()
+  return clientAdd({
+    binary: process.env.OTH_PRIVATE_ADD,
+    sha256: process.env.OTH_PRIVATE_ADD_SHA256,
+    publicKey, network, tip,
+    sign: bytes => signer.signAsync(bytes),
+    submit: submitWith(api),
+  }, 3, 3)
+}
+```
+
+### What is verified
+
+1. The local [client process](../privacy/src/main.rs) creates a fresh [TFHE-rs short integer](https://docs.rs/tfhe/1.9.0/tfhe/shortint/index.html) key and encrypts two integers in the range 0–3. The fixed parameter set is `V1_9_PARAM_MESSAGE_2_CARRY_2_KS_PBS_TUNIFORM_2M128`. The only operation is a single native-modulus LWE addition with sufficient carry space. This circuit needs no bootstrapping. Both inputs share one client key. The client holds it in memory until the process exits.
+2. The queue verifies both signatures before admission and again on execution. The exact request contains `format, signerId, network, tip, nonce, expires, ciphertext, authorization`. The Base64 ciphertext contains two arrays of 2,049 little-endian 64-bit words. The SHA3-256 request binding covers the operation, authorized signer, chain, head, random nonce, millisecond deadline and ciphertext. The signature lifetime is at most 60 seconds. The queue keeps nonce records for at least this long while running. Restart clears the in-memory replay cache.
+3. A separate prover process adds the ciphertexts and uses [Winterfell](https://docs.rs/winterfell/0.13.1/winterfell/) to prove the public coefficient relation. The [constraint system](../privacy/src/air.rs) checks that each integer difference between the sum of the input words and the corresponding output word equals either zero or 2^64. The transcript binds all input and output words and the request binding.
+4. A fresh verifier process recomputes every coefficient, checks the fixed proof profile and verifies the STARK. The verified result contains only `format, binding, output, proof`. The client repeats these checks before decrypting. The result from this example is 6. No decryption key or plaintext appears in the job, result or command arguments.
+
+This is experimental encrypted arithmetic on public ciphertexts. It provides no zero-knowledge witness proof, threshold key service, BFK protocol, general smart-contract execution or private OTH transfers. The proof establishes the ciphertext relation only. It does not prove well-formed encryption, hidden input ranges, common key ownership or the identity of the encrypting software. The operator must trust the enrolled client for those properties. The host can observe timing, metadata and local process memory. Treat the native binaries as trusted code. Production deployment would require independent implementation review, including the circuit, parameters, memory controls and replay policy. Review the [TFHE-rs license](https://github.com/zama-ai/tfhe-rs/blob/main/LICENSE) before distribution or commercial use.
 
 ## Why the boundaries matter
 
@@ -24,7 +82,7 @@ Use the session-protected JSON-RPC endpoint `POST /api/rpc` via the [local JavaS
 
 The node returns a 64-character lowercase hexadecimal job ID. Treat it as a bearer capability within the current local session. No private records, adapter errors or input ciphertexts appear in status responses. The adapter result, if enabled, belongs to that job. It cannot authorize payment or modify the chain.
 
-### Envelope schema
+### OTH-BLIND-1 envelope schema
 
 All 10 fields are mandatory and no other fields are accepted. IDs and commitments are exactly 64 lowercase hexadecimal characters. Binary fields use canonical, padded standard Base64 with no whitespace. Each must decode to 1–65,536 bytes.
 
@@ -64,7 +122,7 @@ console.log(await node.rpc('orethium_getBlindProofJob',{jobId}))
 
 An unconfigured queue discards the blobs immediately and moves from `queued` to `unavailable`. With an adapter, active states are `queued`, `running` and `verifying`. The terminal outcomes are `verified`, `rejected`, `failed`, `timed_out`, `cancelled`, `stale` and `unavailable`. A previously verified result becomes stale and inaccessible after the tip changes. A fresh submission needs a fresh nonce.
 
-## Adapter contract
+## OTH-BLIND-1 adapter contract
 
 The implementation is split between [wire types and provider interfaces](confidential.mjs), the [bounded local queue](../services/blind-jobs.mjs), and [RPC dispatch](../services/rpc.mjs). An administrator can supply a vetted local ES module through the programmatic `start({blindProvider: moduleFileURL})` option. The value must be a local `file:` URL pointing to an existing `.mjs` module. No RPC field selects a module. The module exports three classes with zero-argument constructors.
 
@@ -82,7 +140,7 @@ Use the exported `statementId` to identify the canonical statement. The proof ob
 
 The queue holds up to 16 entries including retained results. One job runs at a time. A 30-second deadline includes time in the queue, execution and verification. A terminal entry expires after five minutes. Jobs and results are in memory only. Restarting the node discards them. Nonce checks last only for the retained lifetime, so any future on-chain integration would require its own durable replay checks.
 
-Each stage gets its own Node worker, empty environment, discarded standard output and error streams, a 64 MiB old-generation heap limit, 16 MiB young-generation limit and a 4 MiB stack. Timeouts request worker termination. [Node worker resource controls](https://nodejs.org/docs/latest-v24.x/api/worker_threads.html) govern the JavaScript engine. They cannot constrain all native or external allocations and provide no operating-system isolation. An installed adapter is trusted code with host access. Introducing external delegation would require a separately authorized, isolated and audited provider, secure transport, verifiable client blinding and reviewed proof implementation.
+Each `OTH-BLIND-1` stage gets its own Node worker, empty environment, discarded standard output and error streams, a 64 MiB old-generation heap limit, 16 MiB young-generation limit and a 4 MiB stack. Timeouts request worker termination. [Node worker resource controls](https://nodejs.org/docs/latest-v24.x/api/worker_threads.html) govern the JavaScript engine. They cannot constrain all native or external allocations and provide no operating-system isolation. The encrypted addition profile uses separate native processes with bounded messages, deadlines and discarded diagnostic streams. An installed adapter is trusted code with host access. Introducing external delegation would require a separately authorized, isolated and audited provider, secure transport, verifiable client blinding and reviewed proof implementation.
 
 ## Checks
 

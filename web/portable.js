@@ -128,6 +128,13 @@ export function readHandoff(input,from,valid,extended) {
       exact(a,[...fields,'symbol','to','amount']);
       action={type,network,symbol:symbol(a.symbol),to:recipient(a.to),amount:units(a.amount)};
       break;
+    case 'mine':
+      exact(a,[...fields,'epoch','solution']);
+      if(typeof a.epoch!=='number'||!Number.isSafeInteger(a.epoch)||a.epoch<0||Object.is(a.epoch,-0)||
+         typeof a.solution!=='number'||!Number.isSafeInteger(a.solution)||a.solution<0||a.solution>0xffff_ffff||Object.is(a.solution,-0))
+        throw Error('Check the mining epoch and unsigned 32-bit proof.');
+      action={type,network,epoch:a.epoch,solution:a.solution};
+      break;
     case 'revokeToken':
       exact(a,[...fields,'symbol','spender','expected']);
       action={type,network,symbol:symbol(a.symbol),spender:recipient(a.spender),expected:units(a.expected,Number.MAX_SAFE_INTEGER-1)};
@@ -196,7 +203,7 @@ export function readHandoff(input,from,valid,extended) {
 // The form and both review surfaces share this list. Verification above is
 // independent of the controls and applies equally to imported requests.
 export const handoffFields={
-  stake:['validator','amount'],unstake:['validator','amount'],claimRewards:[],
+  stake:['validator','amount'],unstake:['validator','amount'],claimRewards:[],mine:['epoch','solution'],
   sendToken:['symbol','to','amount'],lockToken:['symbol','amount','unlockAt'],unlockToken:['symbol','id'],
   revokeToken:['symbol','spender','expected'],transferNft:['id','to'],cancelOrder:['id'],
   createEscrow:['to','amount','unlockAt','expiresAt'],claimEscrow:['id'],refundEscrow:['id'],
@@ -217,7 +224,11 @@ export function handoffInput(data,network,toUnits) {
     const value=data[key]?.trim();
     if(!value)throw Error('Complete all action fields.');
     if(key==='amount')action[key]=toUnits(value);
-    else if(key==='yes'){
+    else if(key==='epoch'||key==='solution'){
+      if(!/^(?:0|[1-9][0-9]{0,15})$/.test(value)||!Number.isSafeInteger(Number(value))||
+         (key==='solution'&&Number(value)>0xffff_ffff))throw Error('Check the mining epoch and unsigned 32-bit proof.');
+      action[key]=Number(value);
+    }else if(key==='yes'){
       if(value!=='yes'&&value!=='no')throw Error('Choose yes or no.');
       action.yes=value==='yes';
     }else if(key==='validator'||key==='expected'||key==='unlockAt'||key==='expiresAt'||key==='delayMs'){
@@ -241,6 +252,8 @@ export function handoffDetails(action) {
   if('validator' in action)rows.push(['Validator',String(action.validator)]);
   if('spender' in action)rows.push(['Spender',action.spender],['Allowance revision',String(action.expected)]);
   if('id' in action)rows.push(['Transaction ID',action.id]);
+  if(action.type==='mine')rows.push(['Mining epoch',String(action.epoch)],['Proof',String(action.solution)],
+    ['Reward','Only the signing account can receive this reward. Validators check the proof and available funds.']);
   if('yes' in action)rows.push(['Vote',action.yes?'Yes':'No']);
   if('delayMs' in action)rows.push(['Cancellation window',action.delayMs+' ms · '+action.delayMs/1000+' s']);
   if('unlockAt' in action)rows.push(['Unlock at',utc(action.unlockAt)]);
